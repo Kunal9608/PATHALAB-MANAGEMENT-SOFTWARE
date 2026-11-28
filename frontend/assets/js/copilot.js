@@ -379,13 +379,19 @@ const Copilot = (() => {
       <div class="copilot-drawer" id="copilot-drawer">
         <div class="copilot-header">
           <div class="copilot-brand">
-            ${COPILOT_ICON} PathLab AI
+            <div class="copilot-brand-icon">${COPILOT_ICON}</div>
+            <div>
+              <div>PathLab AI</div>
+              <div class="copilot-brand-sub">Lab Assistant</div>
+            </div>
           </div>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <button class="copilot-reset-btn" id="copilot-reset" title="New Session (Reset Memory)" aria-label="Reset Conversation" style="background:none; border:none; color:inherit; cursor:pointer; opacity:0.75; padding:4px 6px; display:inline-flex; align-items:center; border-radius:4px;">
+          <div class="copilot-header-actions">
+            <button class="copilot-icon-btn" id="copilot-reset" title="New Session (Reset Memory)" aria-label="Reset Conversation">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
             </button>
-            <button class="copilot-close" id="copilot-close" aria-label="Close AI">&times;</button>
+            <button class="copilot-icon-btn" id="copilot-close" aria-label="Close AI">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
           </div>
         </div>
         <div class="copilot-body" id="copilot-messages">
@@ -424,6 +430,10 @@ const Copilot = (() => {
     }
     
     const input = document.getElementById('copilot-input');
+    input.addEventListener('input', () => {
+      input.style.height = 'auto';
+      input.style.height = Math.min(input.scrollHeight, 112) + 'px';
+    });
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();

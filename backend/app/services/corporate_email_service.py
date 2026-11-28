@@ -82,12 +82,11 @@ Kindly review the attached updated invoice and keep it for your financial and ta
 
 For any clarification or assistance, please contact our accounts department.
 
+Note: This is a computer-generated bill. No physical signature or stamp is required.
+
 Thank you for choosing Akriti Diagnostics Center.
 
-Regards,
-Accounts Department
-Akriti Diagnostics Center
-PathLab"""
+Accounts Department — Akriti Diagnostics Center"""
 
     return {
         "subject": subject,

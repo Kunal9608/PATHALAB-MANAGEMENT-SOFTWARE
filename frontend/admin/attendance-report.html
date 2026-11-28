@@ -601,6 +601,7 @@
       canvas.style.display = 'block';
       if (typeof Chart === 'undefined') return;
       if (trendChartInstance) trendChartInstance.destroy();
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
       trendChartInstance = new Chart(canvas.getContext('2d'), {
         type: 'bar',
         data: {
@@ -609,13 +610,13 @@
             {
               label: 'Total Present',
               data: rows.map(r => Number(r.present_count || 0)),
-              backgroundColor: 'rgba(47, 143, 91, 0.75)',
+              backgroundColor: isDark ? '#D4FF24' : '#1558C9',
               borderRadius: 6,
             },
             {
               label: 'Late',
               data: rows.map(r => Number(r.late_count || 0)),
-              backgroundColor: 'rgba(217, 119, 6, 0.75)',
+              backgroundColor: isDark ? '#1558C9' : '#2A2A2A',
               borderRadius: 6,
             },
           ],
@@ -623,8 +624,19 @@
         options: {
           responsive: true,
           maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: isDark ? '#F4F6FB' : '#2A2A2A' } },
+          },
           scales: {
-            y: { beginAtZero: true, ticks: { precision: 0 } },
+            y: {
+              beginAtZero: true,
+              grid: { color: isDark ? 'rgba(28, 36, 56, 0.8)' : 'rgba(192, 192, 192, 0.45)' },
+              ticks: { precision: 0, color: isDark ? '#A3AEBE' : '#52525B' },
+            },
+            x: {
+              grid: { color: isDark ? 'rgba(28, 36, 56, 0.4)' : 'rgba(192, 192, 192, 0.25)' },
+              ticks: { color: isDark ? '#A3AEBE' : '#52525B' },
+            },
           },
         },
       });

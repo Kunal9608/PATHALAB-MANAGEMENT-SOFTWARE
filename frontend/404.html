@@ -20,85 +20,98 @@
   <script src="/assets/js/theme.js"></script>
 
   <style>
-    html, body {
-      display: flex !important;
+    html {
+      display: block !important;
+      width: 100%;
       visibility: visible !important;
       opacity: 1 !important;
     }
-    :root {
-      --error-stage-bg: #F8FAFC;
-    }
-    [data-theme="dark"] {
-      --error-stage-bg: #0B132B;
-    }
-
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: var(--font-body, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-      background-color: var(--color-bg, #F8FAFC);
-      color: var(--color-ink, #0F172A);
-      min-height: 100vh;
-      display: flex;
+      width: 100%;
+      font-family: var(--font-body);
+      background-color: var(--color-bg);
+      background-image: radial-gradient(ellipse at top, rgba(21, 88, 201, 0.08), transparent 60%);
+      color: var(--color-ink);
+      min-height: 100dvh;
+      display: flex !important;
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
       padding: 24px;
       line-height: 1.5;
+      visibility: visible !important;
+      opacity: 1 !important;
+    }
+    [data-theme="dark"] body {
+      background-color: #030407;
+      background-image:
+        radial-gradient(ellipse at top, rgba(21, 88, 201, 0.18), transparent 60%),
+        radial-gradient(ellipse at bottom right, rgba(212, 255, 36, 0.05), transparent 55%);
     }
 
     /* Branded Header */
     .brand-nav {
       width: 100%;
       max-width: 900px;
+      margin: 0 auto;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 12px 0 24px;
+      padding: 8px 0 20px;
     }
     .brand-logo {
       display: inline-flex;
       align-items: center;
       gap: 10px;
       text-decoration: none;
-      color: var(--color-ink, #0F172A);
+      color: var(--color-ink);
       font-weight: 700;
-      font-size: 1.1rem;
-      font-family: var(--font-display, inherit);
+      font-size: 1.05rem;
+      font-family: var(--font-display);
       letter-spacing: -0.01em;
     }
     .brand-logo-icon {
       width: 36px;
       height: 36px;
       border-radius: 10px;
-      background: linear-gradient(135deg, #0A192F 0%, #172A45 100%);
-      color: #38BDF8;
+      background: linear-gradient(135deg, #2A2A2A 0%, #1558C9 100%);
+      color: #ffffff;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 4px 12px rgba(10, 25, 47, 0.15);
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 16px;
+      box-shadow: 0 4px 12px rgba(21, 88, 201, 0.25);
+    }
+    [data-theme="dark"] .brand-logo-icon {
+      background: linear-gradient(135deg, #1558C9 0%, #0E3C8C 100%);
+      border: 1px solid rgba(212, 255, 36, 0.35);
+      box-shadow: 0 4px 14px rgba(21, 88, 201, 0.4);
     }
     .brand-system-tag {
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: 0.08em;
-      font-weight: 600;
-      color: var(--color-ink-muted, #475569);
-      background: var(--color-primary-tint, #F1F5F9);
-      padding: 4px 10px;
-      border-radius: 100px;
-      border: 1px solid var(--color-border, #E2E8F0);
+      font-weight: 700;
+      color: var(--color-ink-muted);
+      background: var(--color-surface);
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--color-border);
     }
 
     /* Error Main Card */
     .error-container {
       width: 100%;
-      max-width: 580px;
-      margin: auto 0;
-      background: var(--color-surface, #FFFFFF);
-      border: 1px solid var(--color-border, #E2E8F0);
+      max-width: 540px;
+      margin: auto;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
       border-radius: 16px;
-      padding: 44px 36px;
-      box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.05), 0 8px 10px -6px rgba(15, 23, 42, 0.03);
+      padding: 40px 34px;
+      box-shadow: var(--shadow-lg);
       text-align: center;
       position: relative;
       overflow: hidden;
@@ -108,32 +121,39 @@
       position: absolute;
       top: 0; left: 0; right: 0;
       height: 4px;
-      background: linear-gradient(90deg, #0A192F 0%, #0284C7 50%, #38BDF8 100%);
+      background: linear-gradient(90deg, #2A2A2A 0%, #1558C9 100%);
+    }
+    [data-theme="dark"] .error-container {
+      background: #0B0E17;
+      border-color: #1C2438;
+    }
+    [data-theme="dark"] .error-container::before {
+      background: linear-gradient(90deg, #1558C9 0%, #D4FF24 100%);
     }
 
     /* Illustration */
     .illustration-wrap {
-      width: 110px;
-      height: 110px;
-      margin: 0 auto 24px;
+      width: 96px;
+      height: 96px;
+      margin: 0 auto 22px;
       border-radius: 50%;
-      background: linear-gradient(135deg, #F0F9FF 0%, #E0F2FE 100%);
+      background: var(--color-primary-tint);
       display: flex;
       align-items: center;
       justify-content: center;
-      color: #0284C7;
-      border: 1px solid #BAE6FD;
-      box-shadow: 0 8px 20px -4px rgba(2, 132, 199, 0.15);
-      position: relative;
+      color: var(--color-primary);
+      border: 1px solid rgba(21, 88, 201, 0.28);
+      box-shadow: 0 8px 20px -4px rgba(21, 88, 201, 0.16);
     }
     [data-theme="dark"] .illustration-wrap {
-      background: rgba(2, 132, 199, 0.12);
-      border-color: rgba(2, 132, 199, 0.3);
-      color: #38BDF8;
+      background: rgba(21, 88, 201, 0.18);
+      border-color: rgba(212, 255, 36, 0.35);
+      color: #D4FF24;
+      box-shadow: 0 0 28px rgba(21, 88, 201, 0.25);
     }
     .illustration-svg {
-      width: 54px;
-      height: 54px;
+      width: 44px;
+      height: 44px;
       transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
     }
     .illustration-wrap:hover .illustration-svg {
@@ -141,46 +161,51 @@
     }
 
     /* Typography */
-    .badge-error {
+    .badge-404 {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
-      color: #0284C7;
-      background: rgba(2, 132, 199, 0.08);
-      border: 1px solid rgba(2, 132, 199, 0.2);
+      color: var(--color-primary);
+      background: var(--color-primary-tint);
+      border: 1px solid rgba(21, 88, 201, 0.28);
       padding: 4px 12px;
-      border-radius: 100px;
+      border-radius: 999px;
       margin-bottom: 14px;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
       text-transform: uppercase;
+    }
+    [data-theme="dark"] .badge-404 {
+      color: #93C5FD;
+      background: rgba(21, 88, 201, 0.2);
+      border-color: rgba(96, 165, 250, 0.35);
     }
     .error-title {
       font-size: 1.75rem;
       font-weight: 800;
-      color: var(--color-ink, #0F172A);
-      font-family: var(--font-display, inherit);
+      color: var(--color-ink);
+      font-family: var(--font-display);
       letter-spacing: -0.02em;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
       line-height: 1.25;
     }
     .error-description {
-      font-size: 0.95rem;
-      color: var(--color-ink-muted, #475569);
+      font-size: 0.94rem;
+      color: var(--color-ink-muted);
       line-height: 1.6;
-      margin-bottom: 22px;
+      margin-bottom: 20px;
     }
 
     /* Requested Path Box */
     .path-display {
-      background: var(--color-primary-tint, #F1F5F9);
-      border: 1px solid var(--color-border, #E2E8F0);
+      background: var(--surface-input);
+      border: 1px solid var(--color-border);
       border-radius: 8px;
       padding: 8px 14px;
-      margin-bottom: 28px;
+      margin-bottom: 24px;
       font-size: 12px;
-      color: var(--color-ink-muted, #475569);
+      color: var(--color-ink-muted);
       display: inline-flex;
       align-items: center;
       gap: 8px;
@@ -190,11 +215,11 @@
       white-space: nowrap;
     }
     .path-display code {
-      font-family: var(--font-mono, monospace);
+      font-family: var(--font-mono);
       font-weight: 600;
-      color: var(--color-ink, #0F172A);
-      background: rgba(0,0,0,0.04);
-      padding: 2px 6px;
+      color: var(--color-ink);
+      background: var(--surface-elevated);
+      padding: 2px 8px;
       border-radius: 4px;
     }
 
@@ -205,71 +230,36 @@
       gap: 10px;
       width: 100%;
     }
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
     .btn-action {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 12px 20px;
-      border-radius: 8px;
-      font-size: 0.925rem;
-      font-weight: 600;
-      text-decoration: none;
-      cursor: pointer;
-      transition: all 0.18s ease;
-      border: 1px solid transparent;
-      user-select: none;
-    }
-    .btn-primary-action {
-      background-color: var(--color-primary, #0A192F);
-      color: #FFFFFF;
-      box-shadow: 0 2px 6px rgba(10, 25, 47, 0.15);
-    }
-    .btn-primary-action:hover {
-      background-color: var(--color-primary-hover, #172A45);
-      transform: translateY(-1px);
-      box-shadow: 0 4px 12px rgba(10, 25, 47, 0.22);
-    }
-    .btn-secondary-action {
-      background-color: var(--color-surface, #FFFFFF);
-      border-color: var(--color-border, #E2E8F0);
-      color: var(--color-ink, #0F172A);
-    }
-    .btn-secondary-action:hover {
-      background-color: var(--color-primary-tint, #F1F5F9);
-      border-color: #CBD5E1;
-    }
-    .btn-ghost-action {
-      background-color: transparent;
-      color: var(--color-ink-muted, #475569);
-      font-size: 0.85rem;
-      padding: 8px 12px;
-    }
-    .btn-ghost-action:hover {
-      color: var(--color-ink, #0F172A);
+      height: 42px;
+      width: 100%;
     }
 
     /* Footer info */
     .error-footer {
       width: 100%;
       max-width: 900px;
+      margin: 0 auto;
       text-align: center;
       padding-top: 20px;
       font-size: 12px;
-      color: var(--color-ink-faint, #94A3B8);
+      color: var(--color-ink-faint);
     }
 
     @media (min-width: 480px) {
       .btn-row {
-        display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 12px;
       }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .illustration-wrap:hover .illustration-svg,
-      .btn-primary-action:hover {
+      .illustration-wrap:hover .illustration-svg {
         transform: none !important;
       }
     }
@@ -280,12 +270,7 @@
   <!-- Top Header -->
   <header class="brand-nav">
     <a href="/" class="brand-logo" id="homeLogoLink">
-      <div class="brand-logo-icon">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M10 2v7.31M14 9.3V2M8.5 2h7M14 9.3a6.5 6.5 0 1 1-4 0"/>
-          <path d="M5.52 16h12.96"/>
-        </svg>
-      </div>
+      <div class="brand-logo-icon">A</div>
       <span>Akriti Diagnostics</span>
     </a>
     <div class="brand-system-tag">PathLab OS</div>
@@ -301,7 +286,7 @@
       </svg>
     </div>
 
-    <div class="badge-error">HTTP 404 • Missing Resource</div>
+    <div class="badge-404">HTTP 404 • Missing Resource</div>
     <h1 class="error-title" id="errorHeading">404 — Page Not Found</h1>
     <p class="error-description">
       The page you're looking for doesn't exist, may have been moved, or the address may be incorrect.
@@ -314,8 +299,8 @@
 
     <div class="action-group">
       <div class="btn-row">
-        <a id="btnDashboard" href="/admin/dashboard" class="btn-action btn-primary-action">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <a id="btnDashboard" href="/admin/dashboard" class="btn btn-primary btn-action">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="7" height="7"></rect>
             <rect x="14" y="3" width="7" height="7"></rect>
             <rect x="14" y="14" width="7" height="7"></rect>
@@ -324,8 +309,8 @@
           <span id="dashboardBtnLabel">Go to Dashboard</span>
         </a>
 
-        <button type="button" id="btnBack" class="btn-action btn-secondary-action">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <button type="button" id="btnBack" class="btn btn-ghost btn-action">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="19" y1="12" x2="5" y2="12"></line>
             <polyline points="12 19 5 12 12 5"></polyline>
           </svg>
@@ -333,7 +318,7 @@
         </button>
       </div>
 
-      <button type="button" id="btnRetry" class="btn-action btn-ghost-action">
+      <button type="button" id="btnRetry" class="btn btn-ghost" style="margin:0 auto;">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="1 4 1 10 7 10"></polyline>
           <polyline points="23 20 23 14 17 14"></polyline>
@@ -381,9 +366,9 @@
           dashboardLabel.textContent = 'Admin Dashboard';
           homeLink.href = '/admin/dashboard';
         } else {
-          dashboardLink.href = '/staff/dashboard';
-          dashboardLabel.textContent = 'Staff Dashboard';
-          homeLink.href = '/staff/dashboard';
+          dashboardLink.href = '/staff/patients';
+          dashboardLabel.textContent = 'Go to Patients';
+          homeLink.href = '/staff/patients';
         }
       } else {
         dashboardLink.href = '/';

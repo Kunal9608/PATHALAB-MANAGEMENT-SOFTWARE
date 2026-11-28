@@ -53,7 +53,7 @@
 
     /* ── Billing Summary Card ─────────────────────────────────────────────── */
     .billing-summary {
-      background: linear-gradient(135deg, var(--color-primary) 0%, #6D0001 100%);
+      background: linear-gradient(135deg, #2A2A2A 0%, #1558C9 100%);
       border-radius: var(--radius-lg);
       padding: 16px 20px;
       color: #fff;
@@ -61,6 +61,10 @@
       display: grid;
       grid-template-columns: 1fr 1fr 1fr;
       gap: 12px;
+    }
+    [data-theme="dark"] .billing-summary {
+      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
+      border: 1px solid rgba(212, 255, 36, 0.25);
     }
     .billing-stat { text-align: center; }
     .billing-stat-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.75; margin-bottom: 4px; }
@@ -82,17 +86,36 @@
 
     /* ── Page header banner ──────────────────────────────────────────────── */
     .patients-header-banner {
-      background: linear-gradient(135deg, #0a192f 0%, #172a45 100%);
+      background: linear-gradient(135deg, #2A2A2A 0%, #1B1B1D 100%);
       border-radius: var(--radius-lg);
       padding: 20px 28px;
       margin-bottom: 24px;
       color: #fff;
       display: flex; align-items: center; justify-content: space-between;
-      border: 1px solid rgba(255,255,255,0.08);
+      border: 1px solid rgba(192,192,192,0.25);
+      border-bottom: 3px solid #1558C9;
       box-shadow: var(--shadow-sm);
     }
+    [data-theme="dark"] .patients-header-banner {
+      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
+      border: 1px solid rgba(212,255,36,0.24);
+    }
     .patients-header-banner h2 { font-size: var(--text-2xl, 1.5rem); font-weight: 700; font-family: var(--font-display); margin: 0 0 4px; color: #ffffff; }
-    .patients-header-banner p  { font-size: var(--text-sm); opacity: 0.85; margin: 0; color: #e6f1ff; }
+    .patients-header-banner p  { font-size: var(--text-sm); opacity: 0.9; margin: 0; color: #E5E5E7; }
+    .banner-cta-btn {
+      background: #1558C9;
+      color: #ffffff;
+      border: none;
+      font-weight: 700;
+      box-shadow: 0 4px 12px rgba(21, 88, 201, 0.32);
+    }
+    .banner-cta-btn:hover { background: #0F44A3; color: #ffffff; }
+    [data-theme="dark"] .banner-cta-btn {
+      background: #D4FF24;
+      color: #030407;
+      box-shadow: 0 4px 14px rgba(212, 255, 36, 0.25);
+    }
+    [data-theme="dark"] .banner-cta-btn:hover { background: #E3FF66; color: #030407; }
 
     /* ── Filters bar improvements ────────────────────────────────────────── */
     .filters-bar-pro {
@@ -115,19 +138,19 @@
       border-radius: var(--radius-md, 8px);
       padding: 12px 14px;
       margin-bottom: 10px;
-      transition: all var(--transition-fast);
+      transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
       box-shadow: 0 1px 2px rgba(0,0,0,0.03);
     }
     .report-card:hover {
-      border-color: var(--color-border-focus, #cbd5e1);
+      border-color: var(--color-border-focus, #C0C0C0);
       box-shadow: var(--shadow-sm);
     }
     [data-theme="dark"] .report-card {
-      background: #111C2E;
-      border-color: #26364B;
+      background: var(--surface, #0B0E17);
+      border-color: var(--border, #1C2438);
     }
     [data-theme="dark"] .report-card:hover {
-      border-color: #3b82f6;
+      border-color: var(--accent, #1558C9);
     }
     .report-card-top {
       display: flex;
@@ -248,13 +271,13 @@
           <p id="scope-notice">Loading your patient scope…</p>
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <a href="/staff/failed-patients" class="btn btn-secondary" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.25);font-weight:600">
+          <a href="/staff/failed-patients" class="btn banner-secondary-btn">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
             Failed Registrations
           </a>
-          <a href="/staff/add-patient" class="btn" style="background:#ffffff;color:#0a192f;border:none;font-weight:700;box-shadow:0 4px 12px rgba(0,0,0,0.15)">
+          <a href="/staff/add-patient" class="btn banner-cta-btn">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            + Add Patient
+            Add Patient
           </a>
         </div>
       </div>
@@ -715,7 +738,7 @@
                     <div class="report-card-meta">
                       <div class="report-card-title-row">
                         <span class="report-card-name" title="${escapeHtml(r.filename)}">${escapeHtml(r.filename)}</span>
-                        ${r.source === 'auto' ? '<span class="discount-chip report-chip" style="background:rgba(109,0,1,0.12);color:var(--color-primary)">Auto</span>' : '<span class="discount-chip report-chip" style="background:var(--color-bg-alt);color:var(--color-ink-muted)">Manual</span>'}
+                        ${r.source === 'auto' ? '<span class="discount-chip report-chip" style="background:var(--color-primary-tint);color:var(--color-primary)">Auto</span>' : '<span class="discount-chip report-chip" style="background:var(--color-bg-alt);color:var(--color-ink-muted)">Manual</span>'}
                       </div>
                       <div class="report-card-sub">
                         <span>v${r.version}</span>
@@ -1458,7 +1481,7 @@
         <strong style="font-size:14px;color:var(--color-ink)">${escapeHtml(code || '')}</strong>
         <span style="color:var(--color-ink-muted);margin-left:8px;font-weight:600">${escapeHtml(name || '')}</span>
       </div>
-      <span class="discount-chip" style="background:rgba(109,0,1,0.12);color:var(--color-primary);font-weight:700">Auto-Report Engine</span>
+      <span class="discount-chip" style="background:var(--color-primary-tint);color:var(--color-primary);font-weight:700">Auto-Report Engine</span>
     `;
 
     const container = document.getElementById('data-entry-tests-container');

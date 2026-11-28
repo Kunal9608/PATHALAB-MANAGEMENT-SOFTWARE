@@ -26,17 +26,34 @@ class NotificationProvider(ABC):
 class EmailProvider(NotificationProvider):
     BRAND = "Akriti Diagnostics Center"
     BRAND_SHORT = "Akriti Diagnostics"
-    # A restrained clinical palette: deep blue ink, soft paper, and one calm teal accent.
+    # Obsidian / Electric Cobalt / Volt Lime dark theme matching the redesigned app UI.
     COLORS = {
-        "ink": "#183243",
-        "body": "#344B59",
-        "muted": "#627581",
-        "accent": "#286C7B",
-        "accent_soft": "#F1F7F9",
-        "border": "#DCE6EB",
-        "page": "#F2F5F7",
-        "surface": "#F8FAFB",
-        "white": "#FFFFFF",
+        "page": "#030407",
+        "surface": "#0B0E17",
+        "surface_elevated": "#111624",
+        "surface_input": "#06080E",
+        "footer": "#07090F",
+        "border": "#1C2438",
+        "border_cobalt": "#1E3A6E",
+        "ink": "#F5F7FA",
+        "body": "#CBD5E1",
+        "muted": "#9BA7C0",
+        "faint": "#677593",
+        "cobalt": "#1558C9",
+        "cobalt_soft": "#0E1D3B",
+        "blue_light": "#93C5FD",
+        "volt": "#D4FF24",
+        "volt_bg": "#1A220A",
+        "volt_border": "#4D6110",
+        "success": "#6EE7B7",
+        "success_bg": "#0A251D",
+        "success_border": "#10B981",
+        "warning": "#FCD34D",
+        "warning_bg": "#241B09",
+        "warning_border": "#D97706",
+        "danger": "#FCA5A5",
+        "danger_bg": "#261015",
+        "danger_border": "#EF4444",
     }
 
     @staticmethod
@@ -55,65 +72,138 @@ class EmailProvider(NotificationProvider):
         # Prevent line breaks in dynamic subject fragments.
         return " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split())[:120]
 
-    def _layout(self, *, preheader: str, title: str, content: str,
-                footer_note: str = "This is an automated message from Akriti Diagnostics Center.") -> str:
-        # Email-client-safe premium layout built with tables and inline CSS.
+    def _layout(
+        self,
+        *,
+        preheader: str,
+        title: str,
+        content: str,
+        badge: str = "LAB NOTIFICATION",
+        badge_tone: str = "cobalt",
+        subtitle: str = "",
+        footer_note: str = "This is an automated message from Akriti Diagnostics Center.",
+    ) -> str:
+        # Email-client-safe dark-theme layout matching Akriti Obsidian/Cobalt/Volt UI.
         safe_preheader = self._escape(preheader)
         safe_title = self._escape(title)
+        safe_badge = self._escape(badge)
+        safe_subtitle = self._escape(subtitle)
         safe_footer = self._escape(footer_note)
         c = self.COLORS
+
+        tone_map = {
+            "cobalt": (c["cobalt_soft"], c["border_cobalt"], c["blue_light"]),
+            "volt": (c["volt_bg"], c["volt_border"], c["volt"]),
+            "success": (c["success_bg"], c["success_border"], c["success"]),
+            "warning": (c["warning_bg"], c["warning_border"], c["warning"]),
+            "danger": (c["danger_bg"], c["danger_border"], c["danger"]),
+        }
+        badge_bg, badge_border, badge_fg = tone_map.get(badge_tone, tone_map["cobalt"])
+        subtitle_html = (
+            f'<div style="margin-top:6px;font-family:\'Segoe UI\',Arial,Helvetica,sans-serif;font-size:13px;line-height:20px;color:{c["body"]};opacity:0.9;">{safe_subtitle}</div>'
+            if safe_subtitle
+            else ""
+        )
+
         return f'''<!doctype html>
-<html lang="en">
+<html lang="en" style="color-scheme:dark;supported-color-schemes:dark;">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <meta name="supported-color-schemes" content="light">
+  <meta name="color-scheme" content="dark">
+  <meta name="supported-color-schemes" content="dark">
   <title>{safe_title}</title>
 </head>
-<body style="margin:0;padding:0;background-color:{c['page']};font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:{c['body']};-webkit-text-size-adjust:100%;">
+<body bgcolor="{c['page']}" style="margin:0;padding:0;background-color:{c['page']};font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:{c['body']};-webkit-text-size-adjust:100%;color-scheme:dark;">
   <div style="display:none!important;visibility:hidden;opacity:0;color:transparent;height:0;width:0;overflow:hidden;mso-hide:all;max-height:0;">{safe_preheader}</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['page']}" style="width:100%;border-collapse:collapse;background-color:{c['page']};">
-    <tr><td align="center" style="padding:28px 12px 30px;">
-      <table role="presentation" width="580" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['white']}" style="width:100%;max-width:580px;border-collapse:separate;border-spacing:0;background-color:{c['white']};border:1px solid {c['border']};border-radius:15px;overflow:hidden;">
-        <tr><td height="4" bgcolor="{c['accent']}" style="height:4px;line-height:4px;font-size:0;background-color:{c['accent']};">&nbsp;</td></tr>
-        <tr><td style="padding:21px 26px 20px;background-color:{c['white']};border-bottom:1px solid {c['border']};">
-          <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;width:100%;">
-            <tr>
-              <td width="42" valign="middle" style="width:42px;padding:0 12px 0 0;">
-                <table role="presentation" width="38" height="38" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['accent_soft']}" style="width:38px;height:38px;border-collapse:separate;border-spacing:0;background-color:{c['accent_soft']};border:1px solid #D8E7EC;border-radius:10px;">
-                  <tr><td align="center" valign="middle" style="font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:38px;font-weight:700;color:{c['accent']};">A</td></tr>
-                </table>
-              </td>
-              <td valign="middle" style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:22px;font-weight:700;letter-spacing:-0.2px;color:{c['ink']};">Akriti Diagnostics Center</td>
-            </tr>
-          </table>
-        </td></tr>
-        <tr><td style="padding:29px 30px 30px;background-color:{c['white']};font-family:'Segoe UI',Arial,Helvetica,sans-serif;">
-          <h1 style="margin:0 0 17px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:25px;line-height:32px;font-weight:700;letter-spacing:-0.45px;color:{c['ink']};">{safe_title}</h1>
-          <div style="font-size:15px;line-height:25px;color:{c['body']};">{content}</div>
-        </td></tr>
-        <tr><td style="padding:18px 26px 20px;background-color:{c['surface']};border-top:1px solid {c['border']};font-family:'Segoe UI',Arial,Helvetica,sans-serif;">
-          <div style="font-size:12px;line-height:19px;color:{c['muted']};">{safe_footer}</div>
-          <div style="padding-top:7px;font-size:12px;line-height:18px;font-weight:700;letter-spacing:0.15px;color:{c['ink']};">DO NOT REPLY TO THIS EMAIL.</div>
-        </td></tr>
+    <tr><td align="center" style="padding:28px 12px 32px;">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface']}" style="width:100%;max-width:600px;border-collapse:separate;border-spacing:0;background-color:{c['surface']};border:1px solid {c['border']};border-radius:14px;overflow:hidden;">
+        <!-- Top Cobalt & Volt Accent Strip -->
+        <tr>
+          <td height="4" bgcolor="{c['cobalt']}" style="height:4px;line-height:4px;font-size:0;background:linear-gradient(90deg,{c['cobalt']} 0%,{c['volt']} 100%);">&nbsp;</td>
+        </tr>
+        <!-- Brand Header Bar -->
+        <tr>
+          <td bgcolor="{c['footer']}" style="padding:18px 26px;background-color:{c['footer']};border-bottom:1px solid {c['border']};">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+              <tr>
+                <td width="44" valign="middle" style="width:44px;padding:0 12px 0 0;">
+                  <table role="presentation" width="38" height="38" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['cobalt']}" style="width:38px;height:38px;border-collapse:separate;border-spacing:0;background-color:{c['cobalt']};background-image:linear-gradient(135deg,#1558C9 0%,#0E3C8C 100%);border:1px solid {c['volt_border']};border-radius:10px;">
+                    <tr><td align="center" valign="middle" style="font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:36px;font-weight:800;color:#FFFFFF;">A</td></tr>
+                  </table>
+                </td>
+                <td valign="middle">
+                  <div style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.2px;color:{c['ink']};">Akriti Diagnostics Center</div>
+                  <div style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:10px;line-height:14px;font-weight:700;letter-spacing:0.9px;text-transform:uppercase;color:{c['faint']};">LAB MANAGEMENT</div>
+                </td>
+                <td align="right" valign="middle">
+                  <span style="display:inline-block;padding:4px 10px;border-radius:999px;background-color:{badge_bg};border:1px solid {badge_border};font-family:Arial,Helvetica,sans-serif;font-size:10px;line-height:14px;font-weight:700;letter-spacing:0.7px;text-transform:uppercase;color:{badge_fg};white-space:nowrap;">{safe_badge}</span>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <!-- Hero Banner -->
+        <tr>
+          <td bgcolor="#0F254E" style="padding:22px 28px;background-color:#0F254E;background-image:linear-gradient(135deg,#0B0E17 0%,#1558C9 100%);border-bottom:2px solid {c['volt']};">
+            <h1 style="margin:0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:23px;line-height:30px;font-weight:700;letter-spacing:-0.4px;color:#FFFFFF;">{safe_title}</h1>
+            {subtitle_html}
+          </td>
+        </tr>
+        <!-- Main Content -->
+        <tr>
+          <td bgcolor="{c['surface']}" style="padding:28px 28px 26px;background-color:{c['surface']};font-family:'Segoe UI',Arial,Helvetica,sans-serif;">
+            <div style="font-size:15px;line-height:24px;color:{c['body']};">{content}</div>
+          </td>
+        </tr>
+        <!-- Footer -->
+        <tr>
+          <td bgcolor="{c['footer']}" style="padding:18px 28px 20px;background-color:{c['footer']};border-top:1px solid {c['border']};font-family:'Segoe UI',Arial,Helvetica,sans-serif;">
+            <div style="font-size:12px;line-height:19px;color:{c['muted']};">{safe_footer}</div>
+            <div style="padding-top:7px;font-size:11px;line-height:17px;font-weight:700;letter-spacing:0.6px;color:{c['ink']};text-transform:uppercase;">DO NOT REPLY TO THIS EMAIL.</div>
+          </td>
+        </tr>
       </table>
     </td></tr>
   </table>
 </body>
 </html>'''
 
-    def _code_panel(self, code: str, label: str = "Your one-time code") -> str:
-        # Compact code focus without loud blocks or unnecessary decoration.
+    def _code_panel(self, code: str, label: str = "Your one-time code", tone: str = "volt") -> str:
+        # Dark recessed verification code card with Volt Lime / semantic accent.
         c = self.COLORS
         safe_label = self._escape(label)
         safe_code = self._escape(code)
-        return f'''<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:22px 0 18px;">
-  <tr><td align="center" bgcolor="{c['accent_soft']}" style="padding:21px 14px 20px;background-color:{c['accent_soft']};border:1px solid #D5E5EA;border-radius:11px;text-align:center;">
-    <div style="text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;font-weight:600;color:{c['muted']};">{safe_label}</div>
-    <div style="padding-top:7px;text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:30px;line-height:39px;font-weight:700;letter-spacing:5px;color:{c['ink']};overflow-wrap:anywhere;">{safe_code}</div>
-    <div style="padding-top:8px;text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:{c['muted']};">Valid for 5 minutes</div>
-  </td></tr>
+        accent_color = c["danger"] if tone == "danger" else (c["warning"] if tone == "warning" else c["volt"])
+        border_color = c["danger_border"] if tone == "danger" else (c["warning_border"] if tone == "warning" else c["border_cobalt"])
+        return f'''<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:22px 0 20px;">
+  <tr>
+    <td align="center" bgcolor="{c['surface_input']}" style="padding:22px 16px;background-color:{c['surface_input']};border:1px solid {border_color};border-top:3px solid {accent_color};border-radius:12px;text-align:center;">
+      <div style="text-align:center;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.9px;text-transform:uppercase;color:{c['muted']};">{safe_label}</div>
+      <div style="padding-top:10px;text-align:center;font-family:'Courier New',Courier,monospace;font-size:32px;line-height:40px;font-weight:700;letter-spacing:6px;color:{accent_color};overflow-wrap:anywhere;">{safe_code}</div>
+      <div style="padding-top:10px;text-align:center;">
+        <span style="display:inline-block;padding:3px 10px;border-radius:999px;background-color:{c['surface_elevated']};border:1px solid {c['border']};font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:16px;font-weight:600;color:{c['muted']};">Valid for 5 minutes</span>
+      </div>
+    </td>
+  </tr>
+</table>'''
+
+    def _callout(self, text: str, tone: str = "cobalt") -> str:
+        c = self.COLORS
+        tone_map = {
+            "cobalt": (c["cobalt_soft"], c["cobalt"], c["body"]),
+            "warning": (c["warning_bg"], c["warning_border"], c["warning"]),
+            "danger": (c["danger_bg"], c["danger_border"], c["danger"]),
+            "success": (c["success_bg"], c["success_border"], c["success"]),
+        }
+        bg, border_left, fg = tone_map.get(tone, tone_map["cobalt"])
+        return f'''<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:16px 0 0;">
+  <tr>
+    <td bgcolor="{bg}" style="padding:12px 15px;background-color:{bg};border:1px solid {c['border']};border-left:3px solid {border_left};border-radius:8px;font-size:13px;line-height:20px;color:{fg};">
+      {text}
+    </td>
+  </tr>
 </table>'''
 
     def _render_template(self, event_type: str, context: Dict[str, Any]):
@@ -132,81 +222,136 @@ class EmailProvider(NotificationProvider):
 
         if event_type == "otp":
             subject = "Your verification code | Akriti Diagnostics"
-            content = f'''<p style="margin:0 0 8px;font-weight:600;color:{c['ink']};">Hello {name},</p>
-<p style="margin:0;color:{c['body']};">Use this code to complete verification in Akriti Diagnostics Center.</p>
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
+<p style="margin:0;color:{c['body']};">Use this one-time code to complete verification in Akriti Diagnostics Center.</p>
 {self._code_panel(raw_otp)}
-<p style="margin:0 0 11px;font-size:13px;line-height:21px;color:{c['muted']};">For your security, do not share this code with anyone.</p>
-<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">Didn't request a code? You can safely ignore this email.</p>'''
+<p style="margin:0 0 8px;font-size:13px;line-height:21px;color:{c['muted']};">For your security, do not share this code with anyone.</p>
+<p style="margin:0;font-size:13px;line-height:21px;color:{c['faint']};">Didn't request a code? You can safely ignore this email.</p>'''
             text_body = f"Hello {raw_name},\n\nYour verification code is: {raw_otp}\n\nUse it in Akriti Diagnostics Center to complete verification. It is valid for 5 minutes. Do not share it with anyone. If you did not request it, ignore this email."
-            html_body = self._layout(preheader="Your verification code is inside. It is valid for 5 minutes.", title="Your verification code", content=content)
+            html_body = self._layout(
+                preheader="Your verification code is inside. It is valid for 5 minutes.",
+                title="Your verification code",
+                subtitle="One-time security verification",
+                badge="VERIFICATION",
+                badge_tone="volt",
+                content=content,
+            )
 
         elif event_type == "password_reset":
             subject = "Password reset code | Akriti Diagnostics"
-            content = f'''<p style="margin:0 0 8px;font-weight:600;color:{c['ink']};">Hello {name},</p>
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
 <p style="margin:0;color:{c['body']};">We received a request to reset your password. Enter the code below on the password-reset screen to continue.</p>
-{self._code_panel(raw_otp, "Password reset code")}
-<p style="margin:0 0 11px;font-size:13px;line-height:21px;color:{c['muted']};">This code expires in 5 minutes. Keep it private and do not forward this email.</p>
-<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">If you didn't request a password reset, don't use the code. Contact your administrator through a trusted channel if you're concerned about your account.</p>'''
+{self._code_panel(raw_otp, "Password reset code", tone="warning")}
+<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">This code expires in 5 minutes. Keep it private and do not forward this email.</p>
+{self._callout("If you didn't request a password reset, don't use this code and contact your administrator through a trusted channel immediately.", tone="warning")}'''
             text_body = f"Hello {raw_name},\n\nYour password reset code is: {raw_otp}\n\nEnter it on the password-reset screen. It expires in 5 minutes. Do not share it. If you did not request a reset, do not use the code and contact your administrator through a trusted channel if concerned."
-            html_body = self._layout(preheader="Use this code on the password-reset screen. It expires in 5 minutes.", title="Reset your password", content=content)
+            html_body = self._layout(
+                preheader="Use this code on the password-reset screen. It expires in 5 minutes.",
+                title="Reset your password",
+                subtitle="Account credential recovery request",
+                badge="SECURITY",
+                badge_tone="warning",
+                content=content,
+            )
 
         elif event_type == "password_change":
             subject = "Confirm your password change | Akriti Diagnostics"
-            content = f'''<p style="margin:0 0 8px;font-weight:600;color:{c['ink']};">Hello {name},</p>
-<p style="margin:0;color:{c['body']};">Enter this code in the app to confirm your password-change request.</p>
-{self._code_panel(raw_otp, "Password change code")}
-<p style="margin:0 0 11px;font-size:13px;line-height:21px;color:{c['muted']};">The code expires in 5 minutes. Do not share it with anyone.</p>
-<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">If you did not request this change, do not use the code. Contact your administrator through a trusted channel.</p>'''
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
+<p style="margin:0;color:{c['body']};">Enter this verification code in the app to confirm your password-change request.</p>
+{self._code_panel(raw_otp, "Password change code", tone="volt")}
+<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">The code expires in 5 minutes. Do not share it with anyone.</p>
+{self._callout("If you did not request this change, do not use the code and contact your administrator through a trusted channel.", tone="warning")}'''
             text_body = f"Hello {raw_name},\n\nYour password-change code is: {raw_otp}\n\nEnter it in the app to confirm your request. It expires in 5 minutes. Do not share it. If you did not request this change, do not use the code and contact your administrator through a trusted channel."
-            html_body = self._layout(preheader="Confirm your password-change request with this code.", title="Confirm password change", content=content)
+            html_body = self._layout(
+                preheader="Confirm your password-change request with this code.",
+                title="Confirm password change",
+                subtitle="Security verification for credential update",
+                badge="PASSWORD UPDATE",
+                badge_tone="volt",
+                content=content,
+            )
 
         elif event_type == "delete_verify":
             subject = "Confirm your deletion request | Akriti Diagnostics"
-            content = f'''<p style="margin:0 0 8px;font-weight:600;color:{c['ink']};">Hello {name},</p>
-<p style="margin:0 0 16px;color:{c['body']};">A verification code was requested for a patient-data deletion action. Only continue if you started this request in the application.</p>
-{self._code_panel(raw_otp, "Deletion confirmation code")}
-<p style="margin:0 0 11px;font-size:13px;line-height:21px;color:{c['muted']};">This code expires in 5 minutes. Entering it verifies the request; it does not, by itself, mean deletion has completed.</p>
-<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">If you did not start this request, do not use or share the code. Contact your administrator through a trusted channel immediately.</p>'''
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
+<p style="margin:0;color:{c['body']};">A verification code was requested for a patient-data deletion action. Only continue if you started this request in the application.</p>
+{self._code_panel(raw_otp, "Deletion confirmation code", tone="danger")}
+<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">This code expires in 5 minutes. Entering it verifies the request; it does not, by itself, mean deletion has completed.</p>
+{self._callout("If you did not start this request, do not use or share this code. Contact your administrator through a trusted channel immediately.", tone="danger")}'''
             text_body = f"Hello {raw_name},\n\nA code was requested to verify a patient-data deletion action: {raw_otp}\n\nOnly use it if you started the request in the application. It expires in 5 minutes. The code does not itself confirm that deletion is complete. If you did not start this request, do not use or share the code and contact your administrator."
-            html_body = self._layout(preheader="A verification code was requested for a sensitive action.", title="Confirm deletion request", content=content, footer_note="This email contains a sensitive verification code. Keep it private.")
+            html_body = self._layout(
+                preheader="A verification code was requested for a sensitive action.",
+                title="Confirm deletion request",
+                subtitle="High-sensitivity action authorization",
+                badge="SENSITIVE ACTION",
+                badge_tone="danger",
+                content=content,
+                footer_note="This email contains a sensitive verification code. Keep it private.",
+            )
 
         elif event_type == "welcome_staff":
             subject = "Your staff account is ready | Akriti Diagnostics"
-            content = f'''<p style="margin:0 0 8px;font-weight:600;color:{c['ink']};">Welcome, {name}.</p>
-<p style="margin:0 0 18px;color:{c['body']};">Your staff account has been created. Use the temporary credential below to sign in to the system.</p>
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Welcome, {name}.</p>
+<p style="margin:0 0 18px;color:{c['body']};">Your Akriti Diagnostics staff account has been provisioned. Use the temporary credential below to sign in to the system.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;">
-  <tr><td bgcolor="{c['surface']}" style="padding:16px 18px;background-color:{c['surface']};border:1px solid {c['border']};border-radius:10px;">
-    <div style="font-size:12px;line-height:18px;color:{c['muted']};">Temporary password</div>
-    <div style="padding-top:7px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:700;color:{c['ink']};overflow-wrap:anywhere;word-break:break-word;">{temp_password}</div>
-  </td></tr>
+  <tr>
+    <td bgcolor="{c['surface_input']}" style="padding:18px 20px;background-color:{c['surface_input']};border:1px solid {c['border_cobalt']};border-left:3px solid {c['volt']};border-radius:10px;">
+      <div style="font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{c['muted']};">Temporary Password</div>
+      <div style="padding-top:8px;font-family:'Courier New',Courier,monospace;font-size:18px;line-height:26px;font-weight:700;color:{c['volt']};overflow-wrap:anywhere;word-break:break-word;">{temp_password}</div>
+    </td>
+  </tr>
 </table>
-<p style="margin:0 0 10px;font-size:13px;line-height:21px;color:{c['muted']};">Change this password after signing in if prompted. Never share it or reuse it on another service.</p>
-<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">If you were not expecting this account, contact your administrator before signing in.</p>'''
+<p style="margin:0 0 8px;font-size:13px;line-height:21px;color:{c['muted']};">Change this password immediately after signing in if prompted. Never share it or reuse it on another service.</p>
+<p style="margin:0;font-size:13px;line-height:21px;color:{c['faint']};">If you were not expecting this account, contact your administrator before signing in.</p>'''
             text_body = f"Welcome, {raw_name}.\n\nYour staff account has been created. Temporary password: {raw_temp_password}\n\nChange this password after signing in if prompted. Never share it or reuse it on another service. If you were not expecting this account, contact your administrator before signing in."
-            html_body = self._layout(preheader="Your Akriti Diagnostics staff account has been created.", title="Your staff account is ready", content=content, footer_note="This email contains a temporary sign-in credential. Store it securely.")
+            html_body = self._layout(
+                preheader="Your Akriti Diagnostics staff account has been created.",
+                title="Your staff account is ready",
+                subtitle="Welcome to Akriti Diagnostics Center",
+                badge="NEW ACCOUNT",
+                badge_tone="cobalt",
+                content=content,
+                footer_note="This email contains a temporary sign-in credential. Store it securely.",
+            )
 
         elif event_type in ("report_ready", "report_released"):
             subject = "Your diagnostic report is ready | Akriti Diagnostics"
             has_attachment = bool(context.get("attachment_bytes") and context.get("attachment_name"))
             if raw_patient_code:
-                report_reference = f'''<tr><td style="padding:13px 16px;border-bottom:1px solid {c['border']};font-size:13px;line-height:20px;color:{c['muted']};">Patient ID</td><td align="right" style="padding:13px 16px;border-bottom:1px solid {c['border']};font-size:14px;line-height:20px;font-weight:700;color:{c['ink']};">{patient_code}</td></tr>'''
+                report_reference = f'''<tr>
+  <td style="padding:13px 16px;border-bottom:1px solid {c['border']};font-size:13px;line-height:20px;color:{c['muted']};">Patient ID</td>
+  <td align="right" style="padding:13px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:14px;line-height:20px;font-weight:700;color:{c['ink']};">{patient_code}</td>
+</tr>'''
             else:
                 report_reference = ""
             if has_attachment:
-                report_message = "Your diagnostic report is attached as a PDF. Open the attachment to view your report."
+                report_message = "Your official diagnostic report is attached to this email as a PDF document."
             else:
                 report_message = "Your diagnostic report has been prepared. Please contact the laboratory reception to receive a copy."
-            content = f'''<p style="margin:0 0 8px;font-weight:600;color:{c['ink']};">Dear {patient_name},</p>
-<p style="margin:0 0 18px;color:{c['body']};">Your diagnostic report is ready.</p>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;border:1px solid {c['border']};border-radius:10px;">
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {patient_name},</p>
+<p style="margin:0 0 18px;color:{c['body']};">Your diagnostic test report has been finalized and is ready for review.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['border']};border-radius:10px;overflow:hidden;">
   {report_reference}
-  <tr><td style="padding:13px 16px;font-size:13px;line-height:20px;color:{c['muted']};">Status</td><td align="right" style="padding:13px 16px;font-size:14px;line-height:20px;font-weight:700;color:{c['accent']};">Ready</td></tr>
+  <tr>
+    <td style="padding:13px 16px;font-size:13px;line-height:20px;color:{c['muted']};">Report Status</td>
+    <td align="right" style="padding:13px 16px;">
+      <span style="display:inline-block;padding:3px 10px;border-radius:999px;background-color:{c['success_bg']};border:1px solid {c['success_border']};font-size:12px;line-height:16px;font-weight:700;color:{c['success']};">● Ready</span>
+    </td>
+  </tr>
 </table>
-<p style="margin:0 0 13px;color:{c['body']};">{report_message}</p>
-<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">Please keep your report private and share it only with the appropriate healthcare professional. If you received this email by mistake, contact the laboratory through a trusted channel.</p>'''
+<p style="margin:0 0 12px;color:{c['body']};">{report_message}</p>
+<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">Please keep your report private and share it only with your healthcare professional. If you received this email by mistake, contact the laboratory through a trusted channel.</p>'''
             attachment_text = "Your report PDF is attached to this email." if has_attachment else "Contact the laboratory reception to receive a copy of your report."
             text_body = f"Dear {raw_patient_name},\n\nYour diagnostic report is ready.\n" + (f"Patient ID: {raw_patient_code}\n" if raw_patient_code else "") + f"Status: Ready\n\n{attachment_text}\n\nPlease keep your report private and share it only with the appropriate healthcare professional. If you received this email by mistake, contact the laboratory through a trusted channel."
-            html_body = self._layout(preheader="Your diagnostic report is ready.", title="Your report is ready", content=content, footer_note="Confidential: this message and any attached report are intended only for the recipient.")
+            html_body = self._layout(
+                preheader="Your diagnostic report is ready.",
+                title="Your report is ready",
+                subtitle="Diagnostic laboratory report update",
+                badge="REPORT READY",
+                badge_tone="success",
+                content=content,
+                footer_note="Confidential: this message and any attached report are intended only for the recipient.",
+            )
 
         elif event_type == "corporate_invoice":
             raw_inv = self._value(context, "invoice_number")
@@ -224,30 +369,46 @@ class EmailProvider(NotificationProvider):
                 due_amt = self._escape(self._value(context, "outstanding_amount"))
                 due_date = self._escape(self._value(context, "due_date"))
 
-                content = f'''<p style="margin:0 0 8px;font-weight:600;color:{c['ink']};">Dear {comp_name},</p>
-<p style="margin:0 0 16px;color:{c['body']};">Greetings from Akriti Diagnostics Center.</p>
-<p style="margin:0 0 16px;color:{c['body']};">Please find attached the invoice for the diagnostic services provided during <b>{camp_name}</b>.</p>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;border:1px solid {c['border']};border-radius:10px;">
-  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Invoice Number</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;font-weight:700;color:{c['ink']};">{inv_no}</td></tr>
-  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Invoice Date</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;color:{c['body']};">{inv_date}</td></tr>
-  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Total Invoice Amount</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;font-weight:700;color:{c['ink']};">₹{grand_tot}</td></tr>
-  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Amount Paid</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;color:{c['body']};">₹{amt_paid}</td></tr>
-  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Outstanding Amount</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;font-weight:700;color:{c['accent']};">₹{due_amt}</td></tr>
-  <tr><td style="padding:11px 16px;font-size:13px;color:{c['muted']};">Due Date</td><td align="right" style="padding:11px 16px;font-size:14px;font-weight:700;color:{c['ink']};">{due_date}</td></tr>
+                content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
+<p style="margin:0 0 10px;color:{c['body']};">Greetings from Akriti Diagnostics Center.</p>
+<p style="margin:0 0 18px;color:{c['body']};">Please find attached the commercial invoice for the diagnostic services provided during <strong style="color:{c['ink']};">{camp_name}</strong>.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['border']};border-radius:10px;overflow:hidden;">
+  <tr><td style="padding:12px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Invoice Number</td><td align="right" style="padding:12px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:14px;font-weight:700;color:{c['blue_light']};">{inv_no}</td></tr>
+  <tr><td style="padding:12px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Invoice Date</td><td align="right" style="padding:12px 16px;border-bottom:1px solid {c['border']};font-size:14px;color:{c['ink']};">{inv_date}</td></tr>
+  <tr><td style="padding:12px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Total Invoice Amount</td><td align="right" style="padding:12px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:14px;font-weight:700;color:{c['ink']};">₹{grand_tot}</td></tr>
+  <tr><td style="padding:12px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Amount Paid</td><td align="right" style="padding:12px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:14px;color:{c['success']};">₹{amt_paid}</td></tr>
+  <tr><td style="padding:12px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Outstanding Balance</td><td align="right" style="padding:12px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:15px;font-weight:700;color:{c['volt']};">₹{due_amt}</td></tr>
+  <tr><td style="padding:12px 16px;font-size:13px;color:{c['muted']};">Due Date</td><td align="right" style="padding:12px 16px;font-size:14px;font-weight:700;color:{c['ink']};">{due_date}</td></tr>
 </table>
-<p style="margin:0 0 13px;color:{c['body']};">Kindly review the attached invoice and arrange payment as per the agreed terms.</p>
-<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">For any clarification or assistance, please contact our accounts department.</p>'''
-                html_body = self._layout(preheader=f"Invoice {inv_no} from Akriti Diagnostics Center.", title=f"Tax Invoice {inv_no}", content=content, footer_note="Official commercial invoice from Akriti Diagnostics Center.")
+<p style="margin:0 0 10px;color:{c['body']};">Kindly review the attached invoice PDF and arrange payment as per the agreed terms.</p>
+<p style="margin:0 0 12px;font-size:13px;line-height:21px;color:{c['muted']};">For any clarification or assistance, please contact our accounts department.</p>
+<div style="padding:10px 14px;background-color:{c['surface_input']};border:1px solid {c['border']};border-radius:8px;font-size:12px;line-height:18px;color:{c['muted']};">This is a <strong style="color:{c['ink']};">computer-generated bill</strong>. No physical signature or stamp is required.</div>'''
+                html_body = self._layout(
+                    preheader=f"Invoice {inv_no} from Akriti Diagnostics Center.",
+                    title=f"Tax Invoice {inv_no}",
+                    subtitle="Corporate & Institutional Billing",
+                    badge="INVOICE",
+                    badge_tone="cobalt",
+                    content=content,
+                    footer_note="Computer-generated official invoice from Akriti Diagnostics Center. No physical signature required.",
+                )
 
-            text_body = context.get("text_content") or f"Dear {raw_comp},\n\nPlease find attached the invoice for diagnostic services.\nInvoice Number: {raw_inv}\nTotal: ₹{self._value(context, 'grand_total')}\nAmount Paid: ₹{self._value(context, 'paid_amount')}\nOutstanding Amount: ₹{self._value(context, 'outstanding_amount')}\nDue Date: {self._value(context, 'due_date')}\n\nKindly review and arrange payment.\n\nRegards,\nAccounts Department\nAkriti Diagnostics Center"
+            text_body = context.get("text_content") or f"Dear {raw_comp},\n\nPlease find attached the invoice for diagnostic services.\nInvoice Number: {raw_inv}\nTotal: ₹{self._value(context, 'grand_total')}\nAmount Paid: ₹{self._value(context, 'paid_amount')}\nOutstanding Amount: ₹{self._value(context, 'outstanding_amount')}\nDue Date: {self._value(context, 'due_date')}\n\nKindly review and arrange payment.\n\nNote: This is a computer-generated bill. No physical signature or stamp is required.\n\nAccounts Department — Akriti Diagnostics Center"
 
         else:
             # Do not expose arbitrary context values in generic notification emails.
             subject = "A notification from Akriti Diagnostics"
-            content = f'''<p style="margin:0 0 8px;font-weight:600;color:{c['ink']};">Hello {name},</p>
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
 <p style="margin:0;color:{c['body']};">You have received a notification from Akriti Diagnostics Center. If action is needed, sign in through your usual trusted application entry point.</p>'''
             text_body = f"Hello {raw_name},\n\nYou have received a notification from Akriti Diagnostics Center. If action is needed, sign in through your usual trusted application entry point."
-            html_body = self._layout(preheader="A notification from Akriti Diagnostics Center.", title="You have a notification", content=content)
+            html_body = self._layout(
+                preheader="A notification from Akriti Diagnostics Center.",
+                title="You have a notification",
+                subtitle="System alert",
+                badge="NOTICE",
+                badge_tone="cobalt",
+                content=content,
+            )
 
         text_body = text_body.rstrip() + "\n\nThis is an automated message from Akriti Diagnostics Center.\nDO NOT REPLY TO THIS EMAIL."
         return subject, html_body, text_body

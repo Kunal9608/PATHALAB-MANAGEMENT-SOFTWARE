@@ -33,12 +33,19 @@ const PatientForm = (() => {
       .replace(/'/g, '&#39;');
   }
 
+  function sortTestsAlpha(tests) {
+    if (!Array.isArray(tests)) return [];
+    return tests.slice().sort((a, b) =>
+      String(a && a.name ? a.name : '').localeCompare(String(b && b.name ? b.name : ''), 'en', { sensitivity: 'base' })
+    );
+  }
+
   // ── Load tests from API with Stale-While-Revalidate caching ────────────────
   async function loadTests() {
     const cached = localStorage.getItem('akriti_tests_cache');
     if (cached) {
       try {
-        allTests = JSON.parse(cached);
+        allTests = sortTestsAlpha(JSON.parse(cached));
       } catch (_) {}
     }
     
@@ -55,7 +62,7 @@ const PatientForm = (() => {
   async function revalidateTests() {
     try {
       const res = await API.get('/api/v1/tests?page_size=1000');
-      const latestTests = (res.items || res || []).filter(t => t.is_active !== false);
+      const latestTests = sortTestsAlpha((res.items || res || []).filter(t => t.is_active !== false));
       const latestStr = JSON.stringify(latestTests);
       
       if (JSON.stringify(allTests) !== latestStr) {
@@ -105,7 +112,7 @@ const PatientForm = (() => {
         return;
       }
 
-      // Group by category for better UX
+      // Group by category and sort both categories and tests alphabetically (A-Z)
       const groups = {};
       filtered.forEach(t => {
         const cat = t.category || 'General';
@@ -113,7 +120,11 @@ const PatientForm = (() => {
         groups[cat].push(t);
       });
 
-      cont.innerHTML = Object.entries(groups).map(([cat, tests]) => `
+      const sortedEntries = Object.keys(groups)
+        .sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }))
+        .map(cat => [cat, sortTestsAlpha(groups[cat])]);
+
+      cont.innerHTML = sortedEntries.map(([cat, tests]) => `
         <div class="test-group-label" style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--color-ink-faint);padding:10px 14px 4px;border-top:1px solid var(--color-border);user-select:none">${escapeHtml(cat)}</div>
         ${tests.map(t => `
           <div class="test-option ${selectedTests.has(String(t.id)) ? 'selected' : ''}" data-id="${t.id}" style="cursor:pointer;user-select:none">

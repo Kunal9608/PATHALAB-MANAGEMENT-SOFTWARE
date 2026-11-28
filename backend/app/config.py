@@ -200,7 +200,7 @@ class Settings(BaseSettings):
     # Email
     MAIL_USERNAME: str = ""
     MAIL_PASSWORD: str = ""
-    MAIL_FROM: str = "kunaldixit.2995@gmail.com"
+    MAIL_FROM: str = "accounts@akritidc.in"
     MAIL_FROM_NAME: str = "Akriti Diagnostics Center"
     MAIL_PORT: int = 587
     MAIL_SERVER: str = "smtp.gmail.com"
@@ -215,10 +215,10 @@ class Settings(BaseSettings):
 
 
     # Lab
-    LAB_UPI_VPA: str = "kunal90069@ptsbi"
+    LAB_UPI_VPA: str = "akritidc@upi"
     LAB_NAME: str = "AKRITI DIAGNOSTICS CENTER"
     LAB_ADDRESS: str = "NEAR, PUSHPANJALI MOTORS, PIRPAINDI ROAD, GODDA 814133 JHARKHAND"
-    LAB_PHONE: str = "9934527801"
+    LAB_PHONE: str = "9876543210"
     LAB_GSTIN: str = ""
 
     # --- LLM / AI Copilot Settings ---
@@ -298,7 +298,7 @@ class Settings(BaseSettings):
     DISABLE_PGVECTOR: bool = True
 
     # Seed
-    ADMIN_SEED_EMAIL: str = "kunaldixit.2995@gmail.com"
+    ADMIN_SEED_EMAIL: str = "admin@akritidc.in"
     ADMIN_SEED_TEMP_PASSWORD: str = ""
 
     # Google reCAPTCHA
@@ -349,7 +349,7 @@ class Settings(BaseSettings):
     WHATSAPP_ENABLED: bool = True
     WHATSAPP_SERVICE_URL: str = "http://127.0.0.1:8005"
     WHATSAPP_SERVICE_PORT: int = 8005
-    WHATSAPP_SERVICE_TOKEN: str = "pathlab_wa_sec_token_9f83a21b47c0e6"
+    WHATSAPP_SERVICE_TOKEN: str = ""
     WHATSAPP_SESSION_PATH: str = "WHATSAPP/session"
     WHATSAPP_OTP_EXPIRY_SECONDS: int = 300
     WHATSAPP_OTP_RESEND_COOLDOWN_SECONDS: int = 60

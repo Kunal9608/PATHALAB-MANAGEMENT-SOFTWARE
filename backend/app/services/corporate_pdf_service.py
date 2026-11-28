@@ -3,7 +3,7 @@ Corporate & Government Bulk Invoicing PDF Generator.
 Engineered using ReportLab Flowables & Platypus.
 Minimalist, high-readability Black & White clinical/accounting design.
 Supports dynamic live lab settings, multi-page item tables, automated Indian Rupee words,
-authorized DMLT signature, payment settlement receipts, and audit verification.
+computer-generated invoice declaration, payment settlement receipts, and audit verification.
 """
 import io
 import os
@@ -498,70 +498,62 @@ def generate_corporate_invoice_pdf(invoice, lab_settings: dict = None) -> bytes:
         ]
         story.append(KeepTogether(pay_block))
 
-    story.append(Spacer(1, 12))
+    story.append(Spacer(1, 14))
 
-    # 6. Authorized Signatory Block
-    sig_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "dr_signature.png")
-    sig_flowable = None
-    if os.path.exists(sig_path):
-        try:
-            from reportlab.lib.utils import ImageReader
-            from reportlab.platypus import Image
-            img_reader = ImageReader(sig_path)
-            iw, ih = img_reader.getSize()
-            target_height = 28
-            target_width = (iw * target_height) / ih
-            sig_flowable = Image(sig_path, width=target_width, height=target_height)
-            sig_flowable.hAlign = 'CENTER'
-        except Exception:
-            sig_flowable = Spacer(1, 28)
-    else:
-        sig_flowable = Spacer(1, 28)
-
-    sig_name_style = ParagraphStyle(
-        'SigNameCenterBW',
-        parent=styles['Normal'],
-        fontName='Helvetica-Bold',
-        fontSize=9.5,
+    # 6. Computer-Generated Invoice Declaration (No physical signature required)
+    cg_title_style = ParagraphStyle(
+        "ComputerGenTitleBW",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=9,
         leading=12,
         textColor=c_black,
-        alignment=TA_CENTER
+        alignment=TA_CENTER,
     )
-    sig_sub_style = ParagraphStyle(
-        'SigSubCenterBW',
-        parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=8,
-        leading=10.5,
+    cg_sub_style = ParagraphStyle(
+        "ComputerGenSubBW",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=7.8,
+        leading=11,
+        textColor=c_charcoal,
+        alignment=TA_CENTER,
+    )
+    cg_meta_style = ParagraphStyle(
+        "ComputerGenMetaBW",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=7.2,
+        leading=10,
         textColor=c_muted,
-        alignment=TA_CENTER
+        alignment=TA_CENTER,
     )
 
-    left_sig_block = [
-        Paragraph("<b>Rajeev Ranjan</b>", sig_name_style),
-        Paragraph("DMLT (Lab In-Charge)", sig_sub_style),
-        Paragraph(_safe_str(lab_name), sig_sub_style)
-    ]
-
-    right_sig_block = [
-        Paragraph(f"For <b>{_safe_str(lab_name)}</b>", sig_sub_style),
+    cg_notice_block = [
+        Paragraph("THIS IS A COMPUTER-GENERATED BILL", cg_title_style),
         Spacer(1, 2),
-        sig_flowable,
-        Paragraph("Authorized Signatory", sig_name_style),
-        Paragraph("Electronically Verified &amp; Authenticated", sig_sub_style)
+        Paragraph(
+            f"Electronically generated commercial tax invoice issued by <b>{_safe_str(lab_name)}</b>. "
+            "No physical signature or stamp is required.",
+            cg_sub_style,
+        ),
+        Paragraph(
+            f"For billing verification or inquiries, contact {_safe_str(lab_email)} | Phone: {_safe_str(lab_phone)}",
+            cg_meta_style,
+        ),
     ]
 
-    sign_table = Table([[left_sig_block, right_sig_block]], colWidths=[261, 262])
-    sign_table.setStyle(TableStyle([
-        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-        ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
-        ('LEFTPADDING', (0, 0), (-1, -1), 0),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-        ('TOPPADDING', (0, 0), (-1, -1), 3),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
-        ('LINEABOVE', (0, 0), (-1, -1), 0.5, c_border),
+    notice_table = Table([[cg_notice_block]], colWidths=[523])
+    notice_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), c_light_header),
+        ('BOX', (0, 0), (-1, -1), 0.75, c_border),
+        ('LINEABOVE', (0, 0), (-1, -1), 1.2, c_dark_border),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
     ]))
-    story.append(KeepTogether(sign_table))
+    story.append(KeepTogether(notice_table))
 
     # Build document with dynamic page numbering
     doc.build(story, canvasmaker=NumberedCanvas)

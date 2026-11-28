@@ -140,8 +140,8 @@
           datasets: [{
             label: 'Revenue',
             data: rev.data.map(d => d.revenue),
-            backgroundColor: isDark ? 'rgba(37, 99, 235, 0.85)' : 'rgba(10, 25, 47, 0.85)',
-            hoverBackgroundColor: isDark ? '#60A5FA' : '#172A45',
+            backgroundColor: isDark ? 'rgba(212, 255, 36, 0.85)' : 'rgba(21, 88, 201, 0.88)',
+            hoverBackgroundColor: isDark ? '#1558C9' : '#2A2A2A',
             borderRadius: 4,
           }],
         },
@@ -150,12 +150,12 @@
           plugins: { legend: { display: false } },
           scales: {
             y: {
-              grid: { color: isDark ? 'rgba(38, 54, 75, 0.6)' : 'rgba(226, 232, 240, 0.8)' },
-              ticks: { color: isDark ? '#B0BED0' : '#475569', callback: v => '₹' + v.toLocaleString('en-IN') }
+              grid: { color: isDark ? 'rgba(28, 36, 56, 0.8)' : 'rgba(192, 192, 192, 0.45)' },
+              ticks: { color: isDark ? '#A3AEBE' : '#52525B', callback: v => '₹' + v.toLocaleString('en-IN') }
             },
             x: {
-              grid: { color: isDark ? 'rgba(38, 54, 75, 0.4)' : 'rgba(226, 232, 240, 0.6)' },
-              ticks: { color: isDark ? '#B0BED0' : '#475569' }
+              grid: { color: isDark ? 'rgba(28, 36, 56, 0.5)' : 'rgba(192, 192, 192, 0.3)' },
+              ticks: { color: isDark ? '#A3AEBE' : '#52525B' }
             }
           },
         },
@@ -190,8 +190,8 @@
           datasets: [{
             label: 'Revenue',
             data: rev.data.map(d => d.revenue),
-            backgroundColor: isDark ? 'rgba(37, 99, 235, 0.85)' : 'rgba(10, 25, 47, 0.85)',
-            hoverBackgroundColor: isDark ? '#60A5FA' : '#172A45',
+            backgroundColor: isDark ? 'rgba(212, 255, 36, 0.85)' : 'rgba(21, 88, 201, 0.88)',
+            hoverBackgroundColor: isDark ? '#1558C9' : '#2A2A2A',
             borderRadius: 4,
           }],
         },
@@ -200,12 +200,12 @@
           plugins: { legend: { display: false } },
           scales: {
             y: {
-              grid: { color: isDark ? 'rgba(38, 54, 75, 0.6)' : 'rgba(226, 232, 240, 0.8)' },
-              ticks: { color: isDark ? '#B0BED0' : '#475569', callback: v => '₹' + v.toLocaleString('en-IN') }
+              grid: { color: isDark ? 'rgba(28, 36, 56, 0.8)' : 'rgba(192, 192, 192, 0.45)' },
+              ticks: { color: isDark ? '#A3AEBE' : '#52525B', callback: v => '₹' + v.toLocaleString('en-IN') }
             },
             x: {
-              grid: { color: isDark ? 'rgba(38, 54, 75, 0.4)' : 'rgba(226, 232, 240, 0.6)' },
-              ticks: { color: isDark ? '#B0BED0' : '#475569' }
+              grid: { color: isDark ? 'rgba(28, 36, 56, 0.5)' : 'rgba(192, 192, 192, 0.3)' },
+              ticks: { color: isDark ? '#A3AEBE' : '#52525B' }
             }
           },
         },
@@ -238,7 +238,7 @@
           labels: ['Cash', 'QR/UPI'],
           datasets: [{
             data: [split.cash_amount, split.qr_amount],
-            backgroundColor: isDark ? ['#0D9488', '#38BDF8'] : ['#0A192F', '#0284C7'],
+            backgroundColor: isDark ? ['#D4FF24', '#1558C9'] : ['#1558C9', '#2A2A2A'],
             borderWidth: 0
           }],
         },
@@ -249,7 +249,7 @@
             legend: {
               position: 'bottom',
               labels: {
-                color: isDark ? '#F1F5F9' : '#0F172A',
+                color: isDark ? '#F4F6FB' : '#2A2A2A',
                 font: { family: 'Inter', size: 12 }
               }
             }

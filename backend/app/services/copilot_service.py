@@ -35,10 +35,15 @@ from backend.app.services.copilot_retriever import (
     retrieve_by_patient_name,
     retrieve_doctors,
     retrieve_corporate_billing,
+    retrieve_attendance_summary,
+    retrieve_failed_registrations,
+    retrieve_security_activity,
+    retrieve_lab_overview,
 )
 from backend.app.models.audit_log import AuditLog
 from backend.app.models.patient import Patient
 from backend.app.models.test import Test
+from backend.app.models.doctor import Doctor
 
 logger = logging.getLogger(__name__)
 
@@ -76,10 +81,11 @@ TIME & DATE HANDLING RULES:
 [Logged-In User Profile]:
 Name: {current_user.name}, Email: {getattr(current_user, 'email', 'N/A')}, Role: {role_val}, Staff Code: {getattr(current_user, 'staff_code', 'N/A')}, View Scope: {v_scope}, Registered On: {user_created}.
 
-ROLE BASED ACCESS RULES:
-- Admin can access everything (patients, tests, reports, and financial revenue/analytics).
-- Staff can ONLY access records they are authorized to view.
-- If user lacks permission for patient or financial data, reply: "You do not have permission to access this information."
+ROLE BASED ACCESS RULES (STRICT READ-ONLY):
+- Admin has read-only access to all operational lab data: patients, reports, test catalog, referring doctors (including commissions), staff directory & counts, attendance logs, revenue/expenses/dues, corporate billing, active sessions/login history, and audit logs. (Important Documents Vault is always blocked.)
+- Staff has read-only access ONLY to: their authorized patients (all if View Scope is 'all', otherwise only patients they collected), available test catalog & parameters, referring doctors (names & clinics only, NO commissions), their own attendance, their own failed offline registrations, and their own profile/sessions.
+- Staff CANNOT view other staff members, revenue/expenses/profit, doctor commissions, corporate billing, or system audit logs.
+- If user lacks permission for restricted data, reply: "You do not have permission to access this information."
 
 EXPERT PATHLAB & CLINICAL DIAGNOSTIC SCOPE:
 You are an expert PathLab AI Assistant for Akriti Diagnostics Center. You expertly handle:
@@ -98,10 +104,10 @@ You are an expert PathLab AI Assistant for Akriti Diagnostics Center. You expert
    - If a question is completely unrelated to medical, health, pathology, biology, or the lab system (e.g. movies, programming code, cricket scores), politely redirect: "I specialize in Akriti Diagnostics Lab Management and Clinical Pathology. How can I help you with our lab tests or patient records?"
 
 STRICT ANTI-HALLUCINATION POLICY:
-- Backend database is always the ONLY source of truth for all patients, staff, doctors, and financial data.
-- NEVER invent, assume, or fabricate staff profiles, doctor names, departments (e.g. Hematology, Pathology), attendance, verified report counts, or credentials.
-- If a staff member, doctor, patient, test, or revenue record is NOT explicitly provided in verified backend data, reply firmly: "No record found for this identifier in Akriti Diagnostics database."
-- When CRITICAL LIVE DATA is provided below, ALWAYS use that exact data.
+- Backend database is always the ONLY source of truth for all patients, staff, doctors, attendance, and financial data.
+- NEVER invent, assume, or fabricate staff profiles, doctor names, departments, attendance, counts, or credentials.
+- When a specific identifier (like a Patient ID, Staff Code, or Test Code) is NOT found in the backend, reply firmly: "No record found for this identifier in Akriti Diagnostics database."
+- When CRITICAL LIVE DATA is provided below, ALWAYS use those exact verified numbers and records.
 - NEVER output <think> or </think> tags.
 
 PRESENTATION & CLEAN FORMATTING GUIDELINES (STRICT):
@@ -232,7 +238,13 @@ def check_pathlab_domain_scope(message: str) -> Tuple[bool, Optional[str]]:
         "receipt", "appointment", "abnormal", "organ", "liver", "kidney", "heart",
         "infection", "fever", "pain", "medical", "disease", "health", "symptom",
         "finding", "findings", "parameter", "unit", "mg/dl", "g/dl", "range",
-        "corporate", "company", "camp", "camps", "invoice", "invoices", "bulk"
+        "corporate", "company", "camp", "camps", "invoice", "invoices", "bulk",
+        "organization", "organizations", "attendance", "present", "absent",
+        "check in", "check out", "checkin", "checkout", "kiosk", "face",
+        "session", "sessions", "login", "audit", "expense", "expenses",
+        "profit", "loss", "kharcha", "kamai", "aamdani", "udhar", "baki",
+        "failed", "offline", "summary", "overview", "dashboard", "vault",
+        "kitna", "kitne", "kitni", "total"
     ]
 
     has_clinical_context = any(kw in msg_lower for kw in clinical_lab_keywords)
@@ -292,12 +304,33 @@ async def build_copilot_context_async(
     if not is_in_scope and rejection:
         return system_prompt, rejection, None
 
+    # 0.0 IMPORTANT DOCUMENTS VAULT (Strictly blocked for AI Copilot)
+    if any(k in msg_lower for k in ["important document", "important documents", "vault", "encrypted document"]):
+        return system_prompt, "Security Policy: Encrypted Important Documents Vault records cannot be accessed via AI Copilot.", None
+
+    # 0.05 OWN PROFILE / OWN STAFF CODE (Allowed for both Admin & Staff)
+    if any(k in msg_lower for k in ["my profile", "my staff code", "mera staff code", "meri profile", "mera profile", "who am i"]):
+        from backend.app.services.copilot_retriever import _format_staff_profile
+        d = _format_staff_profile(current_user)
+        direct_response = (
+            f"**Your Account Profile**\n\n"
+            f"• Name: {d['name']}\n"
+            f"• Staff Code: {d['staff_code']}\n"
+            f"• Role: {d['role']}\n"
+            f"• Status: {d['status']}\n"
+            f"• Mobile: {d['mobile']}\n"
+            f"• Email: {d['email']}\n"
+            f"• View Scope: {d['view_scope']}\n"
+            f"• Registered On: {d['registered_on']}"
+        )
+        return system_prompt, direct_response, None
+
     # 0. STAFF IDENTIFIER LOOKUP (e.g. STAFF26003, STAFF26001, etc.)
     staff_matches = STAFF_ID_SCAN_REGEX.findall(message)
     if staff_matches:
         target_staff = staff_matches[0]
         result = await retrieve_staff(db, target_staff, current_user)
-        if result.status == LookupStatus.not_found:
+        if result.status in (LookupStatus.not_found, LookupStatus.forbidden):
             return system_prompt, result.message, result
         if result.status != LookupStatus.success or not result.data:
             return system_prompt, result.message or f"Unable to retrieve staff record for '{target_staff}'.", result
@@ -322,7 +355,7 @@ async def build_copilot_context_async(
     if phone_candidates and is_staff_intent:
         target_phone = phone_candidates[0]
         result = await retrieve_staff_by_phone(db, target_phone, current_user)
-        if result.status == LookupStatus.not_found:
+        if result.status in (LookupStatus.not_found, LookupStatus.forbidden):
             return system_prompt, result.message, result
         if result.status != LookupStatus.success or not result.data:
             return system_prompt, result.message or f"Unable to retrieve staff record for '{target_phone}'.", result
@@ -345,13 +378,15 @@ async def build_copilot_context_async(
     staff_name_match = re.search(r'\b(?:find staff|search staff|staff named|staff member)\s+([A-Za-z\s]{2,40})', message, re.IGNORECASE)
     if not staff_name_match:
         strict_s = re.match(r'^(?:staff)\s+([A-Za-z]{2,20}(?:\s+[A-Za-z]{2,20}){0,2})$', msg_trimmed, re.IGNORECASE)
-        if strict_s and not any(k in msg_lower for k in ["list", "all", "members", "directory"]):
+        if strict_s and not any(k in msg_lower for k in ["list", "all", "members", "directory", "count", "total", "kitna", "kitne"]):
             staff_name_match = strict_s
 
     if staff_name_match:
         s_cand = staff_name_match.group(1).strip()
-        if s_cand.lower() not in ["list", "all", "members", "directory", "details", "info"]:
+        if s_cand.lower() not in ["list", "all", "members", "directory", "details", "info", "count", "total", "kitna", "kitne", "hai", "h", "hain"]:
             result = await retrieve_staff_by_name(db, s_cand, current_user)
+            if result.status in (LookupStatus.not_found, LookupStatus.forbidden):
+                return system_prompt, result.message, result
             if result.status == LookupStatus.success and result.data:
                 if isinstance(result.data, dict):
                     d = result.data
@@ -371,18 +406,69 @@ async def build_copilot_context_async(
                     items = [f"• {s['name']} — Staff Code: {s['staff_code']} | Mobile: {s['mobile']} | Status: {s['status']}" for s in result.data]
                     direct_response = f"**Found {len(items)} staff member(s) matching '{s_cand}':**\n\n" + "\n".join(items)
                     return system_prompt, direct_response, result
-            elif result.status == LookupStatus.not_found:
-                return system_prompt, result.message, result
 
-    # 0.5. ALL STAFF DIRECTORY
-    staff_list_keywords = ["staff list", "all staff", "list of staff", "staff members", "lab staff", "show staff"]
-    if any(k in msg_lower for k in staff_list_keywords):
+    # 0.4 ATTENDANCE SUMMARY & LOOKUP (Admin: all staff; Staff: own only)
+    attendance_keywords = ["attendance", "present", "absent", "check in", "check out", "checkin", "checkout", "kitne staff aaye", "kaun aaya", "aaj kaun"]
+    if any(k in msg_lower for k in attendance_keywords):
+        is_admin = getattr(current_user, 'role', None) == RoleEnum.admin
+        if not is_admin and any(k in msg_lower for k in ["all staff", "other staff", "sabhi staff", "kitne staff aaye", "kaun aaya", "absent"]):
+            return system_prompt, "You do not have permission to view other staff members' attendance.", None
+        result = await retrieve_attendance_summary(db, current_user)
+        if result.status == LookupStatus.success and result.data:
+            d = result.data
+            if d["scope"] == "own":
+                if not d["events"]:
+                    return system_prompt, f"**Your Attendance ({d['date']})**\n\n• Status: Not checked in yet today.", result
+                ev_lines = [f"• {ev['event'].replace('_', ' ').title()}: {ev['time']}" for ev in d["events"]]
+                return system_prompt, f"**Your Attendance ({d['date']})**\n\n" + "\n".join(ev_lines), result
+            else:
+                lines = [
+                    f"**Staff Attendance Summary ({d['date']})**",
+                    f"• Total Active Staff: {d['total_active_staff']}",
+                    f"• Present Today: {d['present_count']}",
+                    f"• Not Checked In: {d['absent_count']}",
+                ]
+                if d["present_staff"]:
+                    lines.append("\n**Checked In Today:**")
+                    for ps in d["present_staff"][:15]:
+                        out_part = f" | Out: {ps['check_out']}" if ps["check_out"] else ""
+                        lines.append(f"• {ps['name']} ({ps['staff_code']}) — In: {ps['check_in']}{out_part}")
+                if d["absent_staff"]:
+                    lines.append("\n**Not Checked In:**")
+                    lines.append("• " + ", ".join(f"{a['name']} ({a['staff_code']})" for a in d["absent_staff"][:15]))
+                return system_prompt, "\n".join(lines), result
+        elif result.message:
+            return system_prompt, result.message, result
+
+    # 0.5. ALL STAFF DIRECTORY & STAFF COUNTS (Admin Only)
+    staff_list_keywords = [
+        "staff list", "all staff", "list of staff", "staff members", "lab staff",
+        "show staff", "total staff", "how many staff", "kitna staff", "kitne staff",
+        "staff count", "active staff", "inactive staff", "staff directory",
+        "staff hai", "staff h", "staff hain"
+    ]
+    if any(k in msg_lower for k in staff_list_keywords) or (
+        "staff" in msg_lower and any(w in msg_lower for w in ["total", "count", "how many", "kitna", "kitne", "list", "all", "sabhi", "sab"])
+    ):
         result = await retrieve_all_staff(db, current_user)
+        if result.status == LookupStatus.forbidden:
+            return system_prompt, result.message, result
         if result.status == LookupStatus.success and result.data is not None:
             if not result.data:
-                return system_prompt, "No staff members found in the system.", result
-            items = [f"• {s['name']} — Staff Code: {s['staff_code']} | Status: {s['status']} | Email: {s['email']}" for s in result.data]
-            direct_response = f"**Akriti Diagnostics Staff Directory ({len(items)} members)**\n\n" + "\n".join(items)
+                return system_prompt, "Total Staff: 0 — No staff members found in the system.", result
+            total_cnt = len(result.data)
+            active_cnt = sum(1 for s in result.data if s["status"] == "Active")
+            inactive_cnt = total_cnt - active_cnt
+            face_cnt = sum(1 for s in result.data if s.get("face_registered"))
+            items = [
+                f"• {s['name']} — {s['staff_code']} | {s['status']} | Mobile: {s['mobile']} | Face: {'Enrolled' if s.get('face_registered') else 'Pending'}"
+                for s in result.data
+            ]
+            direct_response = (
+                f"**Akriti Diagnostics Staff Directory**\n\n"
+                f"• Total Staff: {total_cnt} (Active: {active_cnt}, Inactive: {inactive_cnt}, Face Enrolled: {face_cnt})\n\n"
+                + "\n".join(items)
+            )
             return system_prompt, direct_response, result
 
     # 1. EXACT PATIENT IDENTIFIER LOOKUP
@@ -632,12 +718,18 @@ async def build_copilot_context_async(
                     return system_prompt, direct_msg, result
 
     # 3. TEST CATALOG LOOKUP & RATE LIST
-    test_catalog_keywords = ["all tests", "test list", "rate list", "test rates", "test catalog", "test prices", "price list", "show tests", "list of tests"]
+    test_catalog_keywords = [
+        "all tests", "test list", "rate list", "test rates", "test catalog",
+        "test prices", "price list", "show tests", "list of tests",
+        "available tests", "total tests", "how many tests", "kitne test", "kitna test"
+    ]
     if any(k in msg_lower for k in test_catalog_keywords):
         result = await retrieve_all_tests(db)
-        if result.status == LookupStatus.success and result.data:
+        if result.status == LookupStatus.success and result.data is not None:
             items = [f"• {t['name']} ({t['test_code']}) — Rs {t['price']} [{t['category']}]" for t in result.data]
-            direct_msg = f"**Akriti Diagnostics Official Test Catalog & Rates ({len(items)} tests)**\n\n" + "\n".join(items)
+            direct_msg = f"**Akriti Diagnostics Official Test Catalog & Rates ({len(items)} available tests)**\n\n" + "\n".join(items[:60])
+            if len(items) > 60:
+                direct_msg += f"\n\n...and {len(items) - 60} more tests in the catalog."
             return system_prompt, direct_msg, result
 
     # Specific Test Query (by code or known test keywords)
@@ -681,8 +773,22 @@ async def build_copilot_context_async(
         elif test_matches: # If explicitly searched by code and not found
             return system_prompt, result.message or f"No laboratory test exists with code '{test_candidate}' in the test catalog.", result
 
+    # 3.4 FAILED OFFLINE REGISTRATIONS (Strictly Creator-Isolated for Admin & Staff)
+    if any(k in msg_lower for k in ["failed registration", "failed registrations", "failed patient", "failed patients", "offline failed"]):
+        result = await retrieve_failed_registrations(db, current_user)
+        if result.status == LookupStatus.success and result.data:
+            d = result.data
+            if d["count"] == 0:
+                return system_prompt, "You have **0 failed offline registrations** in your account.", result
+            lines = [f"**Your Failed Registrations ({d['count']})**\n"]
+            for it in d["items"][:10]:
+                lines.append(f"• {it['temp_ref_id']} — {it['patient_name']} ({it['mobile']}) | Reason: {it['reason']}")
+            return system_prompt, "\n".join(lines), result
+        elif result.message:
+            return system_prompt, result.message, result
+
     # 3.5. DOCTORS DIRECTORY & LOOKUP
-    doctor_catalog_keywords = ["doctor list", "all doctors", "referring doctors", "show doctors", "list of doctors"]
+    doctor_catalog_keywords = ["doctor list", "all doctors", "referring doctors", "show doctors", "list of doctors", "total doctors", "how many doctors", "kitne doctor", "kitna doctor"]
     if any(k in msg_lower for k in doctor_catalog_keywords):
         result = await retrieve_doctors(db, current_user)
         if result.status == LookupStatus.success and result.data:
@@ -795,7 +901,11 @@ async def build_copilot_context_async(
                 return system_prompt, direct_msg, result
 
     # 4. FINANCIAL ANALYTICS (Admin Only)
-    finance_keywords = ["revenue", "earning", "collection", "profit", "loss", "expense", "expenses", "turnover", "sales"]
+    finance_keywords = [
+        "revenue", "earning", "collection", "profit", "loss", "expense", "expenses",
+        "turnover", "sales", "kamai", "kharcha", "aamdani", "udhar", "baki",
+        "total due", "outstanding due", "patient due"
+    ]
     if any(k in msg_lower for k in finance_keywords):
         if getattr(current_user, 'role', None) != RoleEnum.admin:
             return system_prompt, "You do not have permission to access financial information.", None
@@ -818,12 +928,15 @@ async def build_copilot_context_async(
                 f"Today Revenue: Rs {d['today_revenue']} | Expenses: Rs {d['today_expense']} | Net: Rs {d['today_net']}.\n"
                 f"Yesterday Revenue: Rs {d['yesterday_revenue']} | Expenses: Rs {d['yesterday_expense']} | Net: Rs {d['yesterday_net']}.\n"
                 f"This Month Revenue: Rs {d['month_revenue']} | Expenses: Rs {d['month_expense']} | Net: Rs {d['month_net']}.\n"
-                f"Total Revenue: Rs {d['total_revenue']} | Total Expenses: Rs {d['total_expense']} | Net: Rs {d['total_net']}."
+                f"Total Revenue: Rs {d['total_revenue']} | Total Expenses: Rs {d['total_expense']} | Net: Rs {d['total_net']}.\n"
+                f"Total Outstanding Patient Dues: Rs {d.get('total_patient_due', 0)}."
             )
             if "specific_date" in d:
                 fin_text += f"\nRevenue for date {d['specific_date']}: Rs {d['specific_date_revenue']}."
             system_prompt += fin_text
             return system_prompt, None, result
+        elif result.status == LookupStatus.service_unavailable:
+            return system_prompt, result.message, result
 
     # 5. PENDING REPORTS
     pending_keywords = ["pending report", "pending reports", "pending status", "due report", "remaining report", "not ready"]
@@ -902,8 +1015,23 @@ async def build_copilot_context_async(
         system_prompt += f"\n\nCRITICAL LIVE DATA:\n[Audit Logs (Top {len(log_items)})]:\n" + "\n".join(log_items)
         return system_prompt, None, None
 
+    # 6.5 ACTIVE SESSIONS & LOGIN HISTORY (Admin: system-wide; Staff: own only)
+    if any(k in msg_lower for k in ["active session", "active sessions", "login history", "failed login", "recent login"]):
+        result = await retrieve_security_activity(db, current_user)
+        if result.status == LookupStatus.success and result.data:
+            d = result.data
+            title = "System Security & Session Activity" if d["scope"] == "admin" else "Your Active Sessions & Login History"
+            lines = [f"**{title}**\n", f"• Active Sessions: {d['active_sessions_count']}"]
+            if d["recent_logins"]:
+                lines.append("\n**Recent Login Attempts:**")
+                for l in d["recent_logins"][:6]:
+                    lines.append(f"• {l['email']} — {l['outcome']} ({l['time']})")
+            return system_prompt, "\n".join(lines), result
+        elif result.message:
+            return system_prompt, result.message, result
+
     # 7. GENERAL ACCESSIBLE PATIENT SUMMARY (If asking "how many patients", "show patients", "total patients")
-    patient_overview_triggers = ["how many patients", "total patients", "patient count", "show patients", "list patients", "all patients", "kitne patient", "kitne mareez"]
+    patient_overview_triggers = ["how many patients", "total patients", "patient count", "show patients", "list patients", "all patients", "kitne patient", "kitne mareez", "kitna patient", "today patient", "aaj kitne patient"]
     if any(k in msg_lower for k in patient_overview_triggers) and not target_candidate:
         query = db.query(Patient).filter(Patient.deleted_at.is_(None))
         if getattr(current_user, 'role', None) == RoleEnum.staff and getattr(current_user, 'view_scope', None) != ViewScopeEnum.all:
@@ -916,10 +1044,19 @@ async def build_copilot_context_async(
 
     # 8. GENERAL TEST CATALOG SEARCH
     if any(k in msg_lower for k in ["test", "tests", "price", "panel", "catalog"]):
-        active_tests = db.query(Test).filter(Test.is_active == True).limit(8).all()
+        total_active_tests = db.query(Test).filter(Test.is_active == True).count()
+        active_tests = db.query(Test).filter(Test.is_active == True).order_by(Test.test_code.asc()).limit(12).all()
         t_summary = ", ".join([f"{t.name} (Code: {t.test_code}, Rs {t.price})" for t in active_tests])
-        system_prompt += f"\n\nCRITICAL LIVE DATA:\n[Sample Active Tests]: {t_summary}"
+        extra = f"\n[Doctors Count]: Total active doctors = {db.query(Doctor).filter(Doctor.is_active == True).count()}" if "doctor" in msg_lower else ""
+        system_prompt += f"\n\nCRITICAL LIVE DATA:\n[Tests Catalog Overview]: Total active tests = {total_active_tests}. Sample Active Tests: {t_summary}{extra}"
         return system_prompt, None, None
+
+    # 9. ROLE-SCOPED LAB OVERVIEW GROUNDING (Prevents false "No record found" on summary/count queries)
+    try:
+        overview = await retrieve_lab_overview(db, current_user)
+        system_prompt += f"\n\nCRITICAL LIVE DATA (Verified Role-Scoped Lab Overview):\n{overview}"
+    except Exception as ov_err:
+        logger.warning(f"Failed to attach lab overview context: {ov_err}")
 
     return system_prompt, None, None
 

@@ -8,11 +8,22 @@ from backend.app.models.test_price_history import TestPriceHistory
 from backend.app.models.doctor import Doctor
 
 
+def _test_order_by():
+    """Order tests sequentially by Test ID (TEST26001, TEST26002, ...), with nulls last."""
+    from sqlalchemy import func
+    return (
+        Test.test_code.is_(None),
+        func.length(Test.test_code),
+        Test.test_code.asc(),
+        Test.name.asc(),
+    )
+
+
 def get_all_tests(db: Session, active_only: bool = True) -> List[Test]:
     q = db.query(Test)
     if active_only:
         q = q.filter(Test.is_active == True)
-    return q.order_by(Test.name).all()
+    return q.order_by(*_test_order_by()).all()
 
 
 def get_tests_paginated(
@@ -22,19 +33,33 @@ def get_tests_paginated(
     page: int = 1,
     page_size: int = 30,
 ) -> Tuple[List[Test], int]:
+    from sqlalchemy import or_
     from sqlalchemy.orm import selectinload
     query = db.query(Test).options(selectinload(Test.parameters))
     if active_only:
         query = query.filter(Test.is_active == True)
     if q:
-        query = query.filter(Test.name.ilike(f"%{q.strip()}%"))
+        pattern = f"%{q.strip()}%"
+        search_filter = or_(
+            Test.name.ilike(pattern),
+            Test.test_code.ilike(pattern),
+            Test.category.ilike(pattern),
+        )
+        query = query.filter(search_filter)
     count_q = db.query(Test.id)
     if active_only:
         count_q = count_q.filter(Test.is_active == True)
     if q:
-        count_q = count_q.filter(Test.name.ilike(f"%{q.strip()}%"))
+        pattern = f"%{q.strip()}%"
+        count_q = count_q.filter(
+            or_(
+                Test.name.ilike(pattern),
+                Test.test_code.ilike(pattern),
+                Test.category.ilike(pattern),
+            )
+        )
     total = count_q.count()
-    items = query.order_by(Test.name).offset((page - 1) * page_size).limit(page_size).all()
+    items = query.order_by(*_test_order_by()).offset((page - 1) * page_size).limit(page_size).all()
     return items, total
 
 

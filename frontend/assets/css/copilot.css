@@ -1,16 +1,15 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Outfit:wght@500;600;700;800&display=swap');
+/* Copilot Drawer CSS — Unified Graphite/Cobalt (Light) & Obsidian/Cobalt/Volt (Dark) */
 
-/* Copilot Drawer CSS */
 .copilot-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: rgba(3, 4, 7, 0.52);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   z-index: 999998;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.3s ease;
+  transition: opacity 0.25s ease;
 }
 
 .copilot-overlay.open {
@@ -24,66 +23,109 @@
   bottom: 0;
   right: -460px;
   width: 460px;
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  box-shadow: -12px 0 35px rgba(0, 0, 0, 0.15);
+  background: var(--color-bg, #FFFFFF);
+  box-shadow: -16px 0 44px rgba(15, 23, 42, 0.18);
   z-index: 999999;
   display: flex;
   flex-direction: column;
-  transition: right 0.35s cubic-bezier(0.16, 1, 0.3, 1);
-  border-left: 1px solid var(--color-border);
-  font-family: 'Plus Jakarta Sans', 'Outfit', system-ui, -apple-system, sans-serif;
+  transition: right 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  border-left: 1px solid var(--color-border, #C0C0C0);
+  font-family: var(--font-body, 'Inter', system-ui, -apple-system, sans-serif);
 }
 
 [data-theme="dark"] .copilot-drawer {
-  background: rgba(17, 28, 46, 0.98);
-  border-left-color: var(--border, #26364B);
-}
-[data-theme="dark"] .copilot-header {
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.1) 0%, rgba(17, 28, 46, 0.5) 100%);
-  border-bottom-color: var(--border, #26364B);
+  background: #030407;
+  border-left-color: #1C2438;
+  box-shadow: -20px 0 56px rgba(0, 0, 0, 0.85);
 }
 
 .copilot-drawer.open {
   right: 0;
 }
 
+/* ── Header (Matches Page Hero Banners) ──────────────────────────────────── */
 .copilot-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 18px 22px;
-  border-bottom: 1px solid var(--color-border);
-  background: linear-gradient(135deg, rgba(109, 0, 1, 0.06) 0%, transparent 100%);
+  padding: 16px 20px;
+  background: linear-gradient(135deg, #2A2A2A 0%, #1B1B1D 100%);
+  border-bottom: 3px solid #1558C9;
+  color: #FFFFFF;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .copilot-header {
+  background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
+  border-bottom: 2px solid #D4FF24;
 }
 
 .copilot-brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+  font-family: var(--font-display, 'Plus Jakarta Sans', sans-serif);
   font-weight: 700;
-  font-size: 1.15rem;
-  color: var(--color-ink);
-  letter-spacing: 0.3px;
+  font-size: 1rem;
+  color: #FFFFFF;
+  letter-spacing: -0.01em;
 }
 
-.copilot-close {
-  background: none;
-  border: none;
-  font-size: 1.6rem;
-  color: var(--color-ink-muted);
+.copilot-brand-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: rgba(21, 88, 201, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .copilot-brand-icon {
+  background: rgba(212, 255, 36, 0.14);
+  border-color: rgba(212, 255, 36, 0.45);
+  color: #D4FF24;
+}
+
+.copilot-brand-sub {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+  margin-top: 1px;
+}
+
+.copilot-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.copilot-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  line-height: 1;
-  transition: color 0.2s, transform 0.2s;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 }
 
-.copilot-close:hover {
-  color: var(--color-ink);
-  transform: scale(1.1);
+.copilot-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.4);
+  transform: translateY(-1px);
 }
 
+/* ── Topbar Ask AI Trigger Pill ──────────────────────────────────────────── */
 .topbar-right {
   display: flex !important;
   align-items: center !important;
@@ -91,21 +133,21 @@
 }
 
 .ask-ai-badge {
-  background: linear-gradient(135deg, #0a192f 0%, #1a2e4c 100%);
+  background: linear-gradient(135deg, #2A2A2A 0%, #1558C9 100%);
   color: #FFFFFF !important;
-  padding: 8px 18px;
-  border-radius: 20px;
+  padding: 8px 16px;
+  border-radius: 999px;
   font-family: var(--font-body, system-ui, sans-serif);
   font-weight: 700;
-  font-size: 13.5px;
-  letter-spacing: 0.3px;
-  box-shadow: 0 3px 10px rgba(10, 25, 47, 0.25);
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  box-shadow: 0 3px 10px rgba(21, 88, 201, 0.26);
   white-space: nowrap;
   display: inline-flex !important;
   align-items: center !important;
   gap: 7px;
-  transition: transform 0.2s, box-shadow 0.2s;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  border: 1px solid rgba(255, 255, 255, 0.18);
   outline: none;
   cursor: pointer !important;
   visibility: visible !important;
@@ -113,36 +155,47 @@
 }
 
 [data-theme="dark"] .ask-ai-badge {
-  background: linear-gradient(135deg, #1e3a8a 0%, #0a192f 100%);
-  box-shadow: 0 3px 10px rgba(10, 25, 47, 0.4);
+  background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
+  border: 1px solid rgba(212, 255, 36, 0.35);
+  box-shadow: 0 3px 14px rgba(21, 88, 201, 0.36);
 }
 
 .ask-ai-badge:hover {
   transform: translateY(-1.5px);
-  box-shadow: 0 5px 12px rgba(0,0,0,0.25);
+  box-shadow: 0 6px 16px rgba(21, 88, 201, 0.38);
 }
 
+[data-theme="dark"] .ask-ai-badge:hover {
+  border-color: rgba(212, 255, 36, 0.65);
+  box-shadow: 0 6px 18px rgba(21, 88, 201, 0.5);
+}
+
+/* ── Chat Body ───────────────────────────────────────────────────────────── */
 .copilot-body {
   flex: 1;
   overflow-y: auto;
-  padding: 22px;
+  padding: 20px 18px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  font-family: 'Plus Jakarta Sans', sans-serif;
+  gap: 14px;
+  background: var(--color-bg, #FFFFFF);
+}
+
+[data-theme="dark"] .copilot-body {
+  background: #030407;
 }
 
 .copilot-msg {
   max-width: 90%;
-  padding: 10px 14px;
+  padding: 11px 15px;
   border-radius: 12px;
-  font-size: 0.91rem;
+  font-size: 0.9rem;
   font-weight: 500;
   font-family: var(--font-body, system-ui, sans-serif);
-  line-height: 1.45;
+  line-height: 1.5;
   word-wrap: break-word;
   white-space: normal;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.05));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -156,24 +209,52 @@
   max-width: 98% !important;
 }
 
-/* Patient Card Component in Copilot */
+.copilot-msg.system {
+  align-self: flex-start;
+  background: var(--color-surface, #ECEEF2);
+  border: 1px solid var(--color-border, #C0C0C0);
+  color: var(--color-ink, #2A2A2A);
+  border-bottom-left-radius: 4px;
+}
+
+[data-theme="dark"] .copilot-msg.system {
+  background: #0B0E17;
+  border-color: #1C2438;
+  color: #F5F7FA;
+}
+
+.copilot-msg.user {
+  align-self: flex-end;
+  background: linear-gradient(135deg, #1558C9 0%, #0F44A3 100%);
+  color: #FFFFFF;
+  border-bottom-right-radius: 4px;
+  box-shadow: 0 4px 12px rgba(21, 88, 201, 0.25);
+}
+
+[data-theme="dark"] .copilot-msg.user {
+  background: linear-gradient(135deg, #1558C9 0%, #1D68E5 100%);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  box-shadow: 0 4px 14px rgba(21, 88, 201, 0.35);
+}
+
+/* ── Patient Card Component inside Copilot ───────────────────────────────── */
 .copilot-patient-card {
-  background: var(--color-surface, #ffffff);
-  border: 1.5px solid rgba(0, 0, 0, 0.08);
+  background: var(--color-surface, #ECEEF2);
+  border: 1px solid var(--color-border, #C0C0C0);
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: 14px;
   margin: 2px 0;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
   font-family: var(--font-body, system-ui, sans-serif);
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-sm);
 }
 
 [data-theme="dark"] .copilot-patient-card {
-  background: var(--surface-elevated, #162338);
-  border-color: var(--border, #26364B);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  background: #0B0E17;
+  border-color: #1C2438;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
 }
 
 .cpc-header {
@@ -181,12 +262,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border, #C0C0C0);
 }
 
 [data-theme="dark"] .cpc-header {
-  border-bottom-color: rgba(255, 255, 255, 0.08);
+  border-bottom-color: #1C2438;
 }
 
 .cpc-patient-meta {
@@ -197,29 +278,32 @@
 }
 
 .cpc-patient-name {
-  font-weight: 800;
-  font-size: 0.97rem;
-  color: var(--color-ink, #0f172a);
+  font-family: var(--font-display, 'Plus Jakarta Sans', sans-serif);
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: var(--color-ink, #2A2A2A);
   letter-spacing: -0.2px;
 }
 
 [data-theme="dark"] .cpc-patient-name {
-  color: #FFFFFF;
+  color: #F5F7FA;
 }
 
 .cpc-patient-code {
-  font-family: monospace;
-  font-size: 0.78rem;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.76rem;
   font-weight: 700;
-  background: rgba(0, 0, 0, 0.06);
-  color: var(--color-ink-muted, #475569);
-  padding: 2px 6px;
-  border-radius: 4px;
+  background: var(--color-primary-tint);
+  color: var(--color-primary);
+  border: 1px solid rgba(21, 88, 201, 0.25);
+  padding: 2px 7px;
+  border-radius: 5px;
 }
 
 [data-theme="dark"] .cpc-patient-code {
-  background: rgba(255, 255, 255, 0.1);
-  color: #94a3b8;
+  background: rgba(21, 88, 201, 0.2);
+  color: #93C5FD;
+  border-color: rgba(21, 88, 201, 0.4);
 }
 
 .cpc-badges {
@@ -230,61 +314,68 @@
 }
 
 .cpc-badge {
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   font-weight: 700;
   padding: 2px 8px;
-  border-radius: 12px;
-  letter-spacing: 0.2px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
 .cpc-badge-default {
-  background: rgba(100, 116, 139, 0.12);
-  color: #475569;
+  background: rgba(42, 42, 42, 0.08);
+  color: var(--color-ink-muted);
+}
+
+[data-theme="dark"] .cpc-badge-default {
+  background: rgba(255, 255, 255, 0.08);
+  color: #9BA7C0;
 }
 
 .cpc-badge-info {
-  background: rgba(37, 99, 235, 0.12);
-  color: #1d4ed8;
+  background: var(--color-info-tint);
+  color: var(--color-info);
 }
 
 [data-theme="dark"] .cpc-badge-info {
-  background: rgba(59, 130, 246, 0.2);
-  color: #93c5fd;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7DD3FC;
 }
 
 .cpc-badge-success {
-  background: rgba(22, 163, 74, 0.12);
-  color: #15803d;
+  background: var(--color-success-tint);
+  color: var(--color-success);
 }
 
 [data-theme="dark"] .cpc-badge-success {
-  background: rgba(34, 197, 94, 0.2);
-  color: #86efac;
+  background: rgba(16, 185, 129, 0.16);
+  color: #6EE7B7;
 }
 
 .cpc-badge-warning {
-  background: rgba(217, 119, 6, 0.12);
-  color: #b45309;
+  background: var(--color-warning-tint);
+  color: var(--color-warning);
 }
 
 [data-theme="dark"] .cpc-badge-warning {
-  background: rgba(245, 158, 11, 0.2);
-  color: #fde047;
+  background: rgba(245, 158, 11, 0.18);
+  color: #FCD34D;
 }
 
 .cpc-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px 8px;
-  background: rgba(0, 0, 0, 0.025);
-  padding: 8px 10px;
+  gap: 5px 10px;
+  background: var(--surface-input, #FFFFFF);
+  border: 1px solid var(--color-border, #C0C0C0);
+  padding: 9px 11px;
   border-radius: 8px;
   font-size: 0.82rem;
 }
 
 [data-theme="dark"] .cpc-grid {
-  background: rgba(255, 255, 255, 0.04);
+  background: #06080E;
+  border-color: #1C2438;
 }
 
 .cpc-cell {
@@ -297,127 +388,128 @@
 }
 
 .cpc-k {
-  color: var(--color-ink-muted, #64748b);
+  color: var(--color-ink-faint);
   font-weight: 600;
-  font-size: 0.77rem;
+  font-size: 0.76rem;
   flex-shrink: 0;
 }
 
 .cpc-v {
-  color: var(--color-ink, #0f172a);
+  color: var(--color-ink);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 [data-theme="dark"] .cpc-v {
-  color: #f1f5f9;
+  color: #F5F7FA;
 }
 
 .cpc-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .cpc-section-label {
   font-weight: 700;
-  font-size: 0.74rem;
-  color: var(--color-ink-muted, #64748b);
+  font-size: 0.72rem;
+  color: var(--color-ink-muted);
   text-transform: uppercase;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.04em;
 }
 
 .cpc-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
 }
 
 .cpc-chip {
-  background: rgba(0, 0, 0, 0.04);
-  border: 1px solid rgba(0, 0, 0, 0.07);
-  padding: 2px 7px;
-  border-radius: 4px;
-  font-size: 0.78rem;
+  background: var(--surface-input, #FFFFFF);
+  border: 1px solid var(--color-border, #C0C0C0);
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 0.77rem;
   font-weight: 600;
-  color: var(--color-ink, #334155);
-  line-height: 1.35;
+  color: var(--color-ink);
+  line-height: 1.4;
 }
 
 [data-theme="dark"] .cpc-chip {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.1);
-  color: #e2e8f0;
+  background: #111624;
+  border-color: #1C2438;
+  color: #E2E8F0;
 }
 
 .cpc-finance-bar {
   display: flex;
   align-items: center;
   justify-content: space-around;
-  background: rgba(0, 0, 0, 0.03);
-  padding: 6px 10px;
+  background: var(--surface-input, #FFFFFF);
+  padding: 8px 10px;
   border-radius: 8px;
   font-size: 0.8rem;
-  border: 1px solid rgba(0, 0, 0, 0.04);
+  border: 1px solid var(--color-border, #C0C0C0);
 }
 
 [data-theme="dark"] .cpc-finance-bar {
-  background: rgba(255, 255, 255, 0.035);
-  border-color: rgba(255, 255, 255, 0.07);
+  background: #06080E;
+  border-color: #1C2438;
 }
 
 .cpc-fin-item {
   display: flex;
   flex-direction: column;
   align-items: center;
-  line-height: 1.25;
+  line-height: 1.3;
 }
 
 .cpc-fin-lbl {
   font-size: 0.67rem;
   font-weight: 700;
-  color: var(--color-ink-muted, #64748b);
+  color: var(--color-ink-faint);
   text-transform: uppercase;
 }
 
 .cpc-fin-val {
+  font-family: var(--font-mono, monospace);
   font-size: 0.88rem;
-  font-weight: 800;
-  color: var(--color-ink, #0f172a);
+  font-weight: 700;
+  color: var(--color-ink);
 }
 
 [data-theme="dark"] .cpc-fin-val {
-  color: #f8fafc;
+  color: #F5F7FA;
 }
 
 .cpc-fin-sep {
   width: 1px;
   height: 20px;
-  background: rgba(0, 0, 0, 0.08);
+  background: var(--color-border, #C0C0C0);
 }
 
 [data-theme="dark"] .cpc-fin-sep {
-  background: rgba(255, 255, 255, 0.1);
+  background: #1C2438;
 }
 
 .cpc-abnormal-banner {
   display: flex;
   align-items: center;
   gap: 6px;
-  background: rgba(217, 119, 6, 0.1);
-  border: 1px solid rgba(217, 119, 6, 0.25);
-  color: #b45309;
+  background: var(--color-warning-tint);
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  color: var(--color-warning);
   font-size: 0.78rem;
   font-weight: 600;
-  padding: 5px 8px;
+  padding: 6px 10px;
   border-radius: 6px;
 }
 
 [data-theme="dark"] .cpc-abnormal-banner {
-  background: rgba(245, 158, 11, 0.15);
-  border-color: rgba(245, 158, 11, 0.3);
-  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #FCD34D;
 }
 
 .cpc-footer {
@@ -427,56 +519,74 @@
   padding-top: 2px;
 }
 
-.cpc-btn-report {
+.cpc-btn-report,
+.copilot-report-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: linear-gradient(135deg, #0a192f 0%, #1b3052 100%);
-  color: #ffffff !important;
+  background: linear-gradient(135deg, #1558C9 0%, #0F44A3 100%);
+  color: #FFFFFF !important;
   font-weight: 700;
   font-size: 0.8rem;
-  padding: 6px 13px;
-  border-radius: 6px;
+  padding: 7px 14px;
+  border-radius: 7px;
   text-decoration: none !important;
-  box-shadow: 0 2px 6px rgba(10, 25, 47, 0.2);
+  margin: 3px 0;
+  box-shadow: 0 2px 8px rgba(21, 88, 201, 0.25);
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.cpc-btn-report:hover {
+.cpc-btn-report:hover,
+.copilot-report-btn:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 10px rgba(10, 25, 47, 0.3);
+  box-shadow: 0 5px 14px rgba(21, 88, 201, 0.36);
+}
+
+[data-theme="dark"] .cpc-btn-report,
+[data-theme="dark"] .copilot-report-btn {
+  background: linear-gradient(135deg, #D4FF24 0%, #BCE810 100%);
+  color: #030407 !important;
+  box-shadow: 0 2px 10px rgba(212, 255, 36, 0.28);
+}
+
+[data-theme="dark"] .cpc-btn-report:hover,
+[data-theme="dark"] .copilot-report-btn:hover {
+  box-shadow: 0 5px 16px rgba(212, 255, 36, 0.4);
+  color: #030407 !important;
 }
 
 .cpc-report-pending {
   font-size: 0.78rem;
   font-weight: 600;
-  color: var(--color-ink-muted, #64748b);
+  color: var(--color-ink-muted);
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 
+/* ── Markdown & Typography inside Bubbles ────────────────────────────────── */
 .copilot-msg strong {
   font-weight: 700;
   color: inherit;
 }
 
 .copilot-section-header {
-  font-size: 0.96rem;
+  font-family: var(--font-display, sans-serif);
+  font-size: 0.95rem;
   font-weight: 700;
   color: var(--color-ink);
   margin-top: 10px;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
   display: flex;
   align-items: center;
   gap: 6px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-  padding-bottom: 3px;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 4px;
 }
 
 [data-theme="dark"] .copilot-section-header {
-  color: #F9FAFB;
-  border-bottom-color: rgba(255, 255, 255, 0.08);
+  color: #F5F7FA;
+  border-bottom-color: #1C2438;
 }
 
 .copilot-section-header:first-child {
@@ -487,15 +597,19 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  margin: 3px 0;
-  line-height: 1.45;
+  margin: 4px 0;
+  line-height: 1.48;
 }
 
 .copilot-bullet {
-  color: var(--color-primary, #8B0000);
+  color: var(--color-primary, #1558C9);
   font-weight: 700;
   user-select: none;
   flex-shrink: 0;
+}
+
+[data-theme="dark"] .copilot-bullet {
+  color: #D4FF24;
 }
 
 .copilot-num {
@@ -506,216 +620,188 @@
 }
 
 .copilot-inline-code {
-  background: rgba(0, 0, 0, 0.07);
+  background: var(--color-primary-tint);
+  color: var(--color-primary);
   padding: 2px 6px;
   border-radius: 4px;
-  font-family: monospace;
-  font-weight: 700;
-  font-size: 0.88em;
+  font-family: var(--font-mono, monospace);
+  font-weight: 600;
+  font-size: 0.86em;
 }
 
 [data-theme="dark"] .copilot-inline-code {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(21, 88, 201, 0.22);
   color: #93C5FD;
+}
+
+.copilot-code-block {
+  background: var(--surface-input);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  overflow-x: auto;
+}
+
+[data-theme="dark"] .copilot-code-block {
+  background: #06080E;
+  border-color: #1C2438;
 }
 
 .copilot-svg-icon {
   display: inline-block;
   vertical-align: middle;
-  color: var(--color-primary, #8B0000);
+  color: var(--color-primary, #1558C9);
   flex-shrink: 0;
   margin-top: 2px;
 }
 
 [data-theme="dark"] .copilot-svg-icon {
-  color: #F87171;
+  color: #60A5FA;
 }
 
 .copilot-svg-icon-alert {
   display: inline-block;
   vertical-align: middle;
-  color: #D97706;
+  color: var(--color-warning);
   flex-shrink: 0;
 }
 
 .copilot-card-header {
-  font-size: 1.02rem;
+  font-family: var(--font-display, sans-serif);
+  font-size: 1rem;
   font-weight: 700;
   color: var(--color-ink);
   margin-bottom: 8px;
   padding-bottom: 6px;
-  border-bottom: 1.5px solid rgba(0, 0, 0, 0.08);
+  border-bottom: 1.5px solid var(--color-border);
   display: flex;
   align-items: center;
   gap: 7px;
 }
 
 [data-theme="dark"] .copilot-card-header {
-  color: #FFFFFF;
-  border-bottom-color: rgba(255, 255, 255, 0.12);
+  color: #F5F7FA;
+  border-bottom-color: #1C2438;
 }
 
 .copilot-card-header .copilot-svg-icon {
   margin-top: 0;
 }
 
-.copilot-report-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: linear-gradient(135deg, #0a192f 0%, #1b3052 100%);
-  color: #FFFFFF !important;
-  font-weight: 600;
-  font-size: 0.84rem;
-  padding: 5px 12px;
-  border-radius: 6px;
-  text-decoration: none !important;
-  margin: 3px 0;
-  box-shadow: 0 2px 6px rgba(10, 25, 47, 0.2);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.copilot-report-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 10px rgba(10, 25, 47, 0.3);
-  color: #FFFFFF !important;
-}
-
 .copilot-badge-abnormal {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: rgba(217, 119, 6, 0.12);
-  color: #B45309;
+  background: var(--color-warning-tint);
+  color: var(--color-warning);
   font-weight: 700;
   font-size: 0.78rem;
   padding: 2px 7px;
   border-radius: 4px;
-  border: 1px solid rgba(217, 119, 6, 0.3);
+  border: 1px solid rgba(217, 119, 6, 0.32);
   margin-left: 4px;
 }
 
-[data-theme="dark"] .copilot-badge-abnormal {
-  background: rgba(245, 158, 11, 0.18);
-  color: #FBBF24;
-  border-color: rgba(245, 158, 11, 0.4);
-}
-
 .copilot-link {
-  color: var(--color-primary, #8B0000);
+  color: var(--color-primary, #1558C9);
   text-decoration: underline;
   font-weight: 600;
 }
 
-.copilot-msg.system {
-  align-self: flex-start;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  color: var(--color-ink);
-  border-bottom-left-radius: 3px;
-  font-weight: 500;
+[data-theme="dark"] .copilot-link {
+  color: #60A5FA;
 }
 
-[data-theme="dark"] .copilot-msg.system {
-  background: var(--surface-elevated, #162338);
-  border-color: var(--border, #26364B);
-  color: var(--ink, #F1F5F9);
-}
-
-.copilot-msg.user {
-  align-self: flex-end;
-  background: linear-gradient(135deg, #0a192f 0%, #1b3052 100%);
-  color: #FFFFFF;
-  border-bottom-right-radius: 3px;
-  font-weight: 500;
-}
-
-[data-theme="dark"] .copilot-msg.user {
-  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
-  color: #FFFFFF;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
-}
-
+/* ── Footer Input Area ───────────────────────────────────────────────────── */
 .copilot-footer {
-  padding: 16px 20px;
+  padding: 14px 18px;
   border-top: 1px solid var(--color-border);
   display: flex;
-  gap: 12px;
-  background: var(--color-surface);
-  align-items: center;
+  gap: 10px;
+  background: var(--color-surface, #ECEEF2);
+  align-items: flex-end;
+  flex-shrink: 0;
 }
 
 [data-theme="dark"] .copilot-footer {
-  background: var(--surface, #111C2E);
-  border-top-color: var(--border, #26364B);
+  background: #07090F;
+  border-top-color: #1C2438;
 }
 
 .copilot-footer textarea {
   flex: 1;
   resize: none;
   border: 1.5px solid var(--color-border);
-  border-radius: 12px;
-  padding: 12px 14px;
-  font-family: 'Plus Jakarta Sans', sans-serif;
-  font-weight: 600;
-  font-size: 0.95rem;
-  background: transparent;
+  border-radius: 10px;
+  padding: 10px 13px;
+  min-height: 44px;
+  max-height: 112px;
+  font-family: var(--font-body, 'Inter', sans-serif);
+  font-weight: 500;
+  font-size: 0.92rem;
+  line-height: 1.4;
+  background: var(--surface-input, #FFFFFF);
   color: var(--color-ink);
   outline: none;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 [data-theme="dark"] .copilot-footer textarea {
-  background: var(--surface-input, #0D1728);
-  border-color: var(--border, #26364B);
-  color: var(--ink, #F1F5F9);
+  background: #06080E;
+  border-color: #1C2438;
+  color: #F5F7FA;
 }
 
 .copilot-footer textarea::placeholder {
   font-weight: 500;
-  color: var(--color-ink-muted);
-  opacity: 0.85;
-}
-
-[data-theme="dark"] .copilot-footer textarea::placeholder {
-  color: var(--ink-faint, #8798AE);
-  opacity: 1;
+  color: var(--color-ink-faint);
 }
 
 .copilot-footer textarea:focus {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgba(139, 0, 0, 0.15);
+  border-color: var(--color-primary, #1558C9);
+  box-shadow: 0 0 0 3px var(--color-primary-tint);
 }
 
 [data-theme="dark"] .copilot-footer textarea:focus {
-  border-color: var(--accent, #60A5FA);
-  box-shadow: 0 0 0 3px var(--accent-tint, rgba(96, 165, 250, 0.15));
+  border-color: #D4FF24;
+  box-shadow: 0 0 0 3px rgba(212, 255, 36, 0.16);
 }
 
 .copilot-footer button {
-  background: linear-gradient(135deg, #0a192f 0%, #1b3052 100%);
-  color: white;
+  background: linear-gradient(135deg, #1558C9 0%, #0F44A3 100%);
+  color: #FFFFFF;
   border: none;
-  border-radius: 12px;
-  width: 46px;
-  height: 46px;
+  border-radius: 10px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: transform 0.2s, opacity 0.2s;
-  box-shadow: 0 3px 8px rgba(10, 25, 47, 0.25);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: 0 2px 8px rgba(21, 88, 201, 0.28);
+}
+
+.copilot-footer button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px rgba(21, 88, 201, 0.38);
 }
 
 [data-theme="dark"] .copilot-footer button {
-  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
-  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.4);
+  background: linear-gradient(135deg, #D4FF24 0%, #BCE810 100%);
+  color: #030407;
+  box-shadow: 0 2px 12px rgba(212, 255, 36, 0.28);
 }
 
-.copilot-footer button:hover {
-  transform: scale(1.04);
-  opacity: 0.95;
+[data-theme="dark"] .copilot-footer button:hover:not(:disabled) {
+  box-shadow: 0 5px 16px rgba(212, 255, 36, 0.42);
+}
+
+.copilot-footer button:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 /* Responsive adjustments */
@@ -723,7 +809,7 @@
   .copilot-drawer { width: 420px; right: -420px; }
 }
 @media (max-width: 768px) {
-  .copilot-drawer { width: 85%; right: -85%; }
+  .copilot-drawer { width: 88%; right: -88%; }
 }
 @media (max-width: 480px) {
   .copilot-drawer { width: 100%; right: -100%; border-left: none; }

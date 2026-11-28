@@ -19,18 +19,18 @@
       max-width: 460px;
       margin: 48px auto;
       padding: 40px 36px;
-      background: var(--surface, #111C2E);
-      border: 1px solid var(--border, #26364B);
+      background: var(--surface, #0B0E17);
+      border: 1px solid var(--border, #1C2438);
       border-radius: var(--radius-xl, 18px);
-      box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.04);
+      box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04);
       text-align: center;
       position: relative;
-      transition: all var(--transition-base);
+      transition: border-color var(--transition-base), box-shadow var(--transition-base);
     }
     [data-theme="light"] .locked-state-card {
-      background: #FFFFFF;
-      border-color: #E2E8F0;
-      box-shadow: 0 16px 36px rgba(15, 23, 42, 0.08);
+      background: var(--surface, #ECEEF2);
+      border-color: #C0C0C0;
+      box-shadow: 0 16px 36px rgba(42, 42, 42, 0.10);
     }
     .locked-badge-pill {
       display: inline-flex;
@@ -42,46 +42,46 @@
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.06em;
-      background: rgba(96, 165, 250, 0.12);
-      border: 1px solid rgba(96, 165, 250, 0.28);
-      color: var(--accent, #60A5FA);
+      background: rgba(21, 88, 201, 0.16);
+      border: 1px solid rgba(21, 88, 201, 0.4);
+      color: #93C5FD;
       margin-bottom: 22px;
     }
     [data-theme="light"] .locked-badge-pill {
-      background: rgba(10, 25, 47, 0.06);
-      border-color: rgba(10, 25, 47, 0.14);
-      color: #0A192F;
+      background: rgba(21, 88, 201, 0.09);
+      border-color: rgba(21, 88, 201, 0.25);
+      color: #1558C9;
     }
     .locked-icon-wrapper {
       width: 72px;
       height: 72px;
       border-radius: 50%;
-      background: radial-gradient(circle, rgba(96, 165, 250, 0.2) 0%, rgba(96, 165, 250, 0.04) 70%);
-      border: 1.5px solid rgba(96, 165, 250, 0.35);
-      color: var(--accent, #60A5FA);
+      background: radial-gradient(circle, rgba(21, 88, 201, 0.25) 0%, rgba(21, 88, 201, 0.06) 70%);
+      border: 1.5px solid rgba(212, 255, 36, 0.42);
+      color: #93C5FD;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       margin-bottom: 20px;
-      box-shadow: 0 0 28px rgba(96, 165, 250, 0.16);
+      box-shadow: 0 0 28px rgba(21, 88, 201, 0.24);
     }
     [data-theme="light"] .locked-icon-wrapper {
-      background: radial-gradient(circle, rgba(10, 25, 47, 0.1) 0%, rgba(10, 25, 47, 0.02) 70%);
-      border-color: rgba(10, 25, 47, 0.2);
-      color: #0A192F;
-      box-shadow: 0 0 20px rgba(10, 25, 47, 0.06);
+      background: radial-gradient(circle, rgba(21, 88, 201, 0.12) 0%, rgba(21, 88, 201, 0.02) 70%);
+      border-color: rgba(21, 88, 201, 0.28);
+      color: #1558C9;
+      box-shadow: 0 0 20px rgba(21, 88, 201, 0.08);
     }
     .locked-title {
       font-family: var(--font-display, sans-serif);
       font-size: 22px;
       font-weight: 700;
-      color: var(--ink, #F1F5F9);
+      color: var(--ink, #F4F6FB);
       margin: 0 0 8px 0;
       letter-spacing: -0.01em;
     }
     .locked-desc {
       font-size: 13.5px;
-      color: var(--ink-muted, #B0BED0);
+      color: var(--ink-muted, #A3AEBE);
       line-height: 1.6;
       margin: 0 0 28px 0;
     }
@@ -90,9 +90,9 @@
       width: 100%;
     }
     .vault-password-input {
-      background: var(--surface-input, #0D1728) !important;
-      color: var(--ink, #F1F5F9) !important;
-      border: 1.5px solid var(--border, #26364B) !important;
+      background: var(--surface-input, #06080E) !important;
+      color: var(--ink, #F4F6FB) !important;
+      border: 1.5px solid var(--border, #1C2438) !important;
       border-radius: var(--radius-md, 8px) !important;
       height: 46px !important;
       font-size: 15px !important;
@@ -103,20 +103,20 @@
       outline: none !important;
     }
     .vault-password-input::placeholder {
-      color: var(--ink-faint, #8798AE) !important;
+      color: var(--ink-faint, #6E7A91) !important;
     }
     .vault-password-input:focus {
-      border-color: var(--accent, #60A5FA) !important;
-      box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25) !important;
+      border-color: var(--accent-volt, #D4FF24) !important;
+      box-shadow: 0 0 0 3px rgba(212, 255, 36, 0.18) !important;
     }
     [data-theme="light"] .vault-password-input {
-      background: #F8FAFC !important;
-      color: #0F172A !important;
-      border-color: #CBD5E1 !important;
+      background: #FFFFFF !important;
+      color: #2A2A2A !important;
+      border-color: #C0C0C0 !important;
     }
     [data-theme="light"] .vault-password-input:focus {
-      border-color: #0A192F !important;
-      box-shadow: 0 0 0 3px rgba(10, 25, 47, 0.12) !important;
+      border-color: #1558C9 !important;
+      box-shadow: 0 0 0 3px rgba(21, 88, 201, 0.14) !important;
     }
     .pw-toggle-btn {
       position: absolute;
@@ -127,7 +127,7 @@
       border: none;
       padding: 6px;
       cursor: pointer;
-      color: var(--ink-faint, #8798AE);
+      color: var(--ink-faint, #6E7A91);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -135,30 +135,39 @@
       transition: color var(--transition-fast), background var(--transition-fast);
     }
     .pw-toggle-btn:hover {
-      color: var(--ink, #F1F5F9);
+      color: var(--ink, #F4F6FB);
       background: rgba(255, 255, 255, 0.06);
     }
     .btn-unlock {
-      background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
-      color: #ffffff !important;
+      background: linear-gradient(135deg, #D4FF24 0%, #BCE810 100%) !important;
+      color: #030407 !important;
       height: 46px !important;
       font-size: 14.5px !important;
-      font-weight: 600 !important;
+      font-weight: 700 !important;
       border-radius: var(--radius-md, 8px) !important;
       border: none !important;
-      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35) !important;
+      box-shadow: 0 4px 16px rgba(212, 255, 36, 0.28) !important;
       cursor: pointer !important;
       display: inline-flex !important;
       align-items: center !important;
       justify-content: center !important;
       gap: 8px !important;
       width: 100% !important;
-      transition: all var(--transition-fast) !important;
+      transition: background var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast) !important;
     }
     .btn-unlock:hover {
-      background: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%) !important;
-      box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45) !important;
+      background: linear-gradient(135deg, #E2FF59 0%, #D4FF24 100%) !important;
+      box-shadow: 0 6px 20px rgba(212, 255, 36, 0.4) !important;
       transform: translateY(-1px) !important;
+    }
+    [data-theme="light"] .btn-unlock {
+      background: linear-gradient(135deg, #1558C9 0%, #0F44A3 100%) !important;
+      color: #ffffff !important;
+      box-shadow: 0 4px 14px rgba(21, 88, 201, 0.28) !important;
+    }
+    [data-theme="light"] .btn-unlock:hover {
+      background: linear-gradient(135deg, #1D68E5 0%, #1558C9 100%) !important;
+      box-shadow: 0 6px 18px rgba(21, 88, 201, 0.36) !important;
     }
     .btn-unlock:active {
       transform: scale(0.99) translateY(0) !important;
@@ -228,9 +237,10 @@
       color: var(--color-primary);
     }
     .filter-chip.active {
-      background: var(--color-primary);
-      color: #fff;
-      border-color: var(--color-primary);
+      background: var(--primary-action);
+      color: var(--on-primary, #ffffff);
+      border-color: var(--primary-action);
+      font-weight: 700;
     }
 
     /* ── Grid & Cards ────────────────────────────────────────── */
@@ -350,7 +360,7 @@
         <div id="vault-unlock-container" style="max-width:340px;margin:0 auto;text-align:left;">
           <div class="form-field mb-4">
             <label class="form-label" for="vault-passphrase" style="font-size:13px;font-weight:600;color:var(--ink-muted);margin-bottom:6px;display:block;">
-              Admin Account Password <span style="color:var(--color-eosin,#F43F5E);">*</span>
+              Admin Account Password <span style="color:var(--color-error,#EF4444);">*</span>
             </label>
             <div class="input-wrap-relative">
               <input type="password" class="vault-password-input" id="vault-passphrase" placeholder="Enter your login password" autocomplete="current-password" autofocus>

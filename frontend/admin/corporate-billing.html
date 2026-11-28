@@ -52,12 +52,12 @@
     }
     .tab-btn:hover { color: var(--color-ink); }
     .tab-btn.active {
-      color: var(--color-primary, #6D0001);
-      border-bottom-color: var(--color-primary, #6D0001);
+      color: var(--color-primary);
+      border-bottom-color: var(--color-primary);
     }
     [data-theme="dark"] .tab-btn.active {
-      color: var(--accent, #60A5FA);
-      border-bottom-color: var(--accent, #60A5FA);
+      color: #93C5FD;
+      border-bottom-color: var(--accent-volt, #D4FF24);
     }
 
     /* ── Action buttons & Popover menu ────────────────────────────────────── */
@@ -70,7 +70,14 @@
       position: relative;
     }
     .row-dropdown-menu {
-      box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.1);
+      background: var(--color-surface) !important;
+      border-color: var(--color-border) !important;
+      box-shadow: var(--shadow-popover, 0 10px 25px -5px rgba(0,0,0,0.12));
+    }
+    [data-theme="dark"] .row-dropdown-menu {
+      background: var(--surface-elevated, #111624) !important;
+      border-color: var(--border, #1C2438) !important;
+      box-shadow: var(--shadow-popover, 0 16px 36px rgba(0, 0, 0, 0.75)) !important;
     }
     .dropdown-item {
       display: flex;
@@ -78,27 +85,43 @@
       width: 100%;
       padding: 8px 14px;
       text-align: left;
-      font-size: 12px;
+      font-size: 12.5px;
       font-weight: 500;
       color: var(--color-ink);
-      background: none;
+      background: transparent;
       border: none;
       cursor: pointer;
-      transition: background var(--transition-fast);
+      transition: background var(--transition-fast), color var(--transition-fast);
       white-space: nowrap;
     }
     .dropdown-item:hover {
-      background: var(--color-surface-subtle, #F8FAFC);
+      background: var(--color-primary-tint);
+      color: var(--color-primary);
+    }
+    [data-theme="dark"] .dropdown-item {
+      color: var(--ink, #F5F7FA);
+    }
+    [data-theme="dark"] .dropdown-item:hover {
+      background: rgba(21, 88, 201, 0.24);
+      color: #FFFFFF;
     }
     .dropdown-item.text-error {
       color: var(--color-error);
     }
     .dropdown-item.text-error:hover {
-      background: rgba(239, 68, 68, 0.08);
+      background: var(--color-error-tint, rgba(220, 38, 38, 0.1));
+      color: var(--color-error);
+    }
+    [data-theme="dark"] .dropdown-item.text-error {
+      color: #FCA5A5;
+    }
+    [data-theme="dark"] .dropdown-item.text-error:hover {
+      background: rgba(239, 68, 68, 0.18);
+      color: #FEE2E2;
     }
 
     .corp-header-banner {
-      background: linear-gradient(135deg, #0a192f 0%, #172a45 100%);
+      background: linear-gradient(135deg, #2A2A2A 0%, #1B1B1D 100%);
       border-radius: var(--radius-lg);
       padding: 20px 28px;
       margin-bottom: 24px;
@@ -106,8 +129,13 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(192, 192, 192, 0.25);
+      border-bottom: 3px solid #1558C9;
       box-shadow: var(--shadow-sm);
+    }
+    [data-theme="dark"] .corp-header-banner {
+      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
+      border: 1px solid rgba(212, 255, 36, 0.25);
     }
     .corp-header-banner h2 {
       font-size: var(--text-2xl, 1.5rem);
@@ -118,9 +146,12 @@
     }
     .corp-header-banner p {
       font-size: var(--text-sm);
-      opacity: 0.85;
+      opacity: 0.9;
       margin: 0;
-      color: #e6f1ff;
+      color: #E5E5E7;
+    }
+    [data-theme="dark"] .corp-header-banner p {
+      color: #E2E8F0;
     }
 
     /* ── Wizard Line Items & Summary ────────────────────────────────────────── */
@@ -138,15 +169,15 @@
     }
     [data-theme="dark"] .bill-item-row,
     html[data-theme="dark"] .bill-item-row {
-      background: #0D1728 !important;
-      border-color: #26364B !important;
-      color: #F1F5F9 !important;
+      background: var(--surface, #0B0E17) !important;
+      border-color: var(--border, #1C2438) !important;
+      color: var(--ink, #F4F6FB) !important;
     }
     [data-theme="dark"] .bill-item-row:hover,
     html[data-theme="dark"] .bill-item-row:hover {
-      border-color: #3b82f6 !important;
+      border-color: var(--accent, #1558C9) !important;
     }
-    .bill-item-row:hover { border-color: var(--color-border-strong, #CBD5E1); }
+    .bill-item-row:hover { border-color: var(--color-border-strong, #C0C0C0); }
 
     [data-theme="dark"] .bill-item-row input,
     [data-theme="dark"] .bill-item-row select,
@@ -158,25 +189,25 @@
     html[data-theme="dark"] .summary-grid input,
     html[data-theme="dark"] .summary-grid select,
     html[data-theme="dark"] .summary-grid textarea {
-      background: #111C2E !important;
-      border-color: #26364B !important;
-      color: #F1F5F9 !important;
+      background: var(--surface-input, #06080E) !important;
+      border-color: var(--border, #1C2438) !important;
+      color: var(--ink, #F4F6FB) !important;
     }
 
     .summary-grid {
       display: grid;
       grid-template-columns: 1.2fr 1fr;
       gap: 20px;
-      background: var(--color-bg, #F8FAFC);
+      background: var(--surface-elevated, #E3E6EC);
       border: 1px solid var(--color-border);
       border-radius: var(--radius-lg);
       padding: 16px 20px;
     }
     [data-theme="dark"] .summary-grid,
     html[data-theme="dark"] .summary-grid {
-      background: #0D1728 !important;
-      border-color: #26364B !important;
-      color: #F1F5F9 !important;
+      background: var(--surface, #0B0E17) !important;
+      border-color: var(--border, #1C2438) !important;
+      color: var(--ink, #F4F6FB) !important;
     }
 
     [data-theme="dark"] #wiz-company-details-card,
@@ -185,9 +216,9 @@
     html[data-theme="dark"] #wiz-company-details-card,
     html[data-theme="dark"] .payment-summary-box,
     html[data-theme="dark"] .email-attachment-box {
-      background: #0D1728 !important;
-      border-color: #26364B !important;
-      color: #F1F5F9 !important;
+      background: var(--surface, #0B0E17) !important;
+      border-color: var(--border, #1C2438) !important;
+      color: var(--ink, #F4F6FB) !important;
     }
 
     .summary-table { width: 100%; font-size: 13px; }
@@ -196,16 +227,274 @@
       font-size: 16px;
       font-weight: 700;
       border-top: 1.5px solid var(--color-border);
-      color: var(--color-primary, #6D0001);
+      color: var(--color-primary);
     }
     [data-theme="dark"] .summary-table td,
     html[data-theme="dark"] .summary-table td {
-      color: #F1F5F9 !important;
+      color: var(--ink, #F4F6FB) !important;
     }
     [data-theme="dark"] .summary-table .total-row,
     html[data-theme="dark"] .summary-table .total-row {
-      color: #60A5FA !important;
-      border-top-color: #26364B !important;
+      color: #93C5FD !important;
+      border-top-color: var(--border, #1C2438) !important;
+    }
+
+    /* ── View Invoice Modal Redesigned Sheet ──────────────────────────────── */
+    .inv-sheet {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .inv-hero {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 20px;
+      flex-wrap: wrap;
+      padding: 20px 22px;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(135deg, rgba(21, 88, 201, 0.08) 0%, rgba(21, 88, 201, 0.02) 100%);
+      border: 1px solid var(--color-border);
+      border-top: 3px solid var(--color-primary);
+    }
+    [data-theme="dark"] .inv-hero {
+      background: linear-gradient(135deg, rgba(21, 88, 201, 0.18) 0%, #0B0E17 100%);
+      border-color: var(--border, #1C2438);
+      border-top-color: #60A5FA;
+    }
+    .inv-brand-name {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      color: var(--color-ink);
+    }
+    .inv-brand-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--color-ink-muted);
+      line-height: 1.5;
+    }
+    .inv-hero-right {
+      text-align: right;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+    }
+    .inv-doc-type {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--color-primary);
+    }
+    .inv-number-pill {
+      font-family: var(--font-mono);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--color-ink);
+    }
+    .inv-date-chips {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      margin-top: 4px;
+      font-size: 11.5px;
+      color: var(--color-ink-muted);
+    }
+    .inv-date-chip {
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+    }
+    .inv-kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    .inv-kpi-card {
+      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    [data-theme="dark"] .inv-kpi-card {
+      background: var(--surface-input, #06080E);
+      border-color: var(--border, #1C2438);
+    }
+    .inv-kpi-lbl {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--color-ink-muted);
+    }
+    .inv-kpi-val {
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--color-ink);
+    }
+    .inv-meta-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .inv-meta-card {
+      padding: 15px 18px;
+      border-radius: var(--radius-md);
+      background: var(--surface-input);
+      border: 1px solid var(--color-border);
+      font-size: 12.5px;
+      line-height: 1.6;
+    }
+    [data-theme="dark"] .inv-meta-card {
+      background: var(--surface, #0B0E17);
+      border-color: var(--border, #1C2438);
+    }
+    .inv-meta-kicker {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--color-primary);
+      margin-bottom: 6px;
+    }
+    .inv-meta-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--color-ink);
+      margin-bottom: 3px;
+    }
+    .inv-items-card {
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      overflow-x: auto;
+      background: var(--color-surface);
+    }
+    [data-theme="dark"] .inv-items-card {
+      background: var(--surface, #0B0E17);
+      border-color: var(--border, #1C2438);
+    }
+    .inv-items-card .data-table {
+      margin: 0;
+      width: 100%;
+    }
+    .inv-footer-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 0.9fr;
+      gap: 16px;
+      align-items: start;
+    }
+    .inv-info-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .inv-info-box {
+      padding: 12px 15px;
+      border-radius: var(--radius-md);
+      background: var(--surface-input);
+      border: 1px solid var(--color-border);
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--color-ink-muted);
+    }
+    [data-theme="dark"] .inv-info-box {
+      background: var(--surface, #0B0E17);
+      border-color: var(--border, #1C2438);
+    }
+    .inv-info-box strong {
+      color: var(--color-ink);
+    }
+    .inv-ledger-card {
+      padding: 15px 18px;
+      border-radius: var(--radius-md);
+      background: var(--surface-input);
+      border: 1px solid var(--color-border);
+    }
+    [data-theme="dark"] .inv-ledger-card {
+      background: var(--surface, #0B0E17);
+      border-color: var(--border, #1C2438);
+    }
+    .inv-ledger-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .inv-ledger-table td {
+      padding: 5px 0;
+      color: var(--color-ink-muted);
+    }
+    .inv-ledger-table td:last-child {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: var(--color-ink);
+    }
+    .inv-ledger-total td {
+      padding-top: 9px;
+      padding-bottom: 7px;
+      border-top: 1.5px solid var(--color-primary);
+      font-size: 14px;
+      font-weight: 800 !important;
+      color: var(--color-primary) !important;
+    }
+    .inv-ledger-outstanding td {
+      padding-top: 8px;
+      border-top: 1px dashed var(--color-border);
+      font-size: 13.5px;
+      font-weight: 700 !important;
+    }
+    .inv-payments-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .inv-payment-pill {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      font-size: 11.5px;
+    }
+    .inv-computer-note {
+      text-align: center;
+      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      background: var(--surface-input);
+      border: 1px dashed var(--color-border);
+      font-size: 12px;
+      color: var(--color-ink-muted);
+    }
+    [data-theme="dark"] .inv-computer-note {
+      background: var(--surface-input, #06080E);
+      border-color: var(--border, #1C2438);
+    }
+    .inv-computer-note-title {
+      font-size: 11.5px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--color-ink);
+      margin-bottom: 2px;
+    }
+    @media (max-width: 720px) {
+      .inv-kpi-strip, .inv-meta-grid, .inv-footer-grid { grid-template-columns: 1fr; }
+      .inv-hero-right { align-items: flex-start; text-align: left; }
+      .inv-date-chips { justify-content: flex-start; }
     }
 
     /* Print only invoice view */
@@ -260,14 +549,14 @@
           <h2>Corporate &amp; Government Bulk Billing</h2>
           <p>Consolidated commercial invoicing for employee screening, industrial camps, and institutions</p>
         </div>
-        <div style="display:flex;gap:10px;align-items:center">
-          <button class="btn btn-secondary btn-sm" id="btn-add-company-top" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.25)">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn banner-secondary-btn" id="btn-add-company-top">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
             Add Organization
           </button>
-          <button class="btn btn-primary btn-sm" id="btn-create-invoice-top" style="background:#dc2626;border-color:#dc2626">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            + New Corporate Bill
+          <button class="btn banner-cta-btn" id="btn-create-invoice-top">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            New Corporate Bill
           </button>
         </div>
       </div>
@@ -286,6 +575,11 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
           Invoices Directory
         </button>
+        <button class="tab-btn" id="tab-drafts-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          Draft Bills
+          <span class="badge badge-neutral" id="drafts-count-badge" style="font-size:11px;padding:1px 7px">0</span>
+        </button>
         <button class="tab-btn" id="tab-orgs-btn">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
           Organizations &amp; Clients
@@ -294,6 +588,14 @@
 
       <!-- TAB 1: Invoices View -->
       <div id="tab-content-invoices">
+        <!-- Active Organization Filter Chip -->
+        <div id="inv-org-filter-chip" style="display:none;margin-bottom:14px;padding:9px 14px;border-radius:var(--radius-md);background:var(--color-primary-tint);border:1px solid var(--color-primary);align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div style="font-size:13px;color:var(--color-ink)">
+            Showing invoices for organization: <b id="inv-org-filter-name" style="color:var(--color-primary)"></b>
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost" onclick="clearCompanyFilter()">Show All Organizations ×</button>
+        </div>
+
         <!-- Invoices Filters Bar -->
         <div class="filters-bar" style="margin-bottom:20px;gap:12px;flex-wrap:wrap">
           <div class="topbar-search" style="width:280px">
@@ -322,6 +624,20 @@
 
         <!-- Invoices Reusable DataTable Container -->
         <div id="invoices-table-container"></div>
+      </div>
+
+      <!-- TAB 1B: Saved Draft Bills View -->
+      <div id="tab-content-drafts" style="display:none">
+        <div class="filters-bar" style="margin-bottom:20px;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div class="topbar-search" style="width:300px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="draft-search-input" placeholder="Search saved drafts by client, camp, PO…">
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="openCreateInvoiceWizard()">
+            + New Draft Bill
+          </button>
+        </div>
+        <div id="drafts-table-container"></div>
       </div>
 
       <!-- TAB 2: Organizations View -->
@@ -365,7 +681,7 @@
       <!-- SECTION 1: Client Organization Selection -->
       <div style="margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--color-border)">
         <h3 style="font-size:14px;font-weight:700;color:var(--color-ink);margin-bottom:10px;display:flex;align-items:center;gap:6px">
-          <span style="width:20px;height:20px;border-radius:50%;background:var(--color-primary,#6D0001);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11px">1</span>
+          <span style="width:20px;height:20px;border-radius:50%;background:var(--primary-action);color:var(--on-primary,#fff);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700">1</span>
           Select Organization / Client
         </h3>
         <div style="display:grid;grid-template-columns:1fr auto;gap:12px;align-items:flex-end">
@@ -392,7 +708,7 @@
       <!-- SECTION 2: Camp / Diagnostic Event Details -->
       <div style="margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--color-border)">
         <h3 style="font-size:14px;font-weight:700;color:var(--color-ink);margin-bottom:10px;display:flex;align-items:center;gap:6px">
-          <span style="width:20px;height:20px;border-radius:50%;background:var(--color-primary,#6D0001);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11px">2</span>
+          <span style="width:20px;height:20px;border-radius:50%;background:var(--primary-action);color:var(--on-primary,#fff);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700">2</span>
           Camp / Diagnostic Event Information
         </h3>
         <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px;margin-bottom:10px">
@@ -458,7 +774,7 @@
       <div style="margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--color-border)">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
           <h3 style="font-size:14px;font-weight:700;color:var(--color-ink);margin:0;display:flex;align-items:center;gap:6px">
-            <span style="width:20px;height:20px;border-radius:50%;background:var(--color-primary,#6D0001);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11px">3</span>
+            <span style="width:20px;height:20px;border-radius:50%;background:var(--primary-action);color:var(--on-primary,#fff);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700">3</span>
             Diagnostic Billing Line Items
           </h3>
           <div style="display:flex;gap:6px">
@@ -487,7 +803,7 @@
       <!-- SECTION 4: Financial Summary & Charges -->
       <div>
         <h3 style="font-size:14px;font-weight:700;color:var(--color-ink);margin-bottom:10px;display:flex;align-items:center;gap:6px">
-          <span style="width:20px;height:20px;border-radius:50%;background:var(--color-primary,#6D0001);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:11px">4</span>
+          <span style="width:20px;height:20px;border-radius:50%;background:var(--primary-action);color:var(--on-primary,#fff);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700">4</span>
           Tax Configuration &amp; Financial Summary
         </h3>
 
@@ -582,7 +898,7 @@
 <!-- MODAL: INVOICE DETAILS & PREVIEW MODAL                                    -->
 <!-- ========================================================================= -->
 <div class="modal-backdrop" id="invoice-view-modal">
-  <div class="modal" role="dialog" aria-modal="true" style="max-width:860px;width:95%;max-height:92vh;display:flex;flex-direction:column">
+  <div class="modal" role="dialog" aria-modal="true" style="max-width:940px;width:96%;max-height:92vh;display:flex;flex-direction:column">
     <div class="modal-header">
       <div>
         <h2 class="modal-title" id="view-modal-title">Invoice Preview</h2>
@@ -876,10 +1192,14 @@
     companies: [],
     testCatalog: [],
     activeTab: 'invoices',
-    lineItemsCount: 0
+    lineItemsCount: 0,
+    filterCompanyId: null,
+    filterCompanyName: null,
+    editingCampId: null
   };
 
   let invoicesTable = null;
+  let draftsTable = null;
   let orgsTable = null;
 
   // ── Button Loading & UI Feedback Helpers ─────────────────────────────────────
@@ -957,25 +1277,36 @@
   }
 
   // ── Tab Switching ────────────────────────────────────────────────────────────
-  function switchMainTab(tab) {
+  function switchMainTab(tab, opts = {}) {
     state.activeTab = tab;
     document.getElementById('tab-invoices-btn').classList.toggle('active', tab === 'invoices');
+    const draftsBtn = document.getElementById('tab-drafts-btn');
+    if (draftsBtn) draftsBtn.classList.toggle('active', tab === 'drafts');
     document.getElementById('tab-orgs-btn').classList.toggle('active', tab === 'orgs');
     document.getElementById('tab-content-invoices').style.display = tab === 'invoices' ? '' : 'none';
+    const draftsContent = document.getElementById('tab-content-drafts');
+    if (draftsContent) draftsContent.style.display = tab === 'drafts' ? '' : 'none';
     document.getElementById('tab-content-orgs').style.display = tab === 'orgs' ? '' : 'none';
 
     if (tab === 'orgs') {
       const curOrgsContainer = document.getElementById('orgs-table-container');
       if (!orgsTable || !orgsTable.container || !document.contains(orgsTable.container) || orgsTable.container !== curOrgsContainer) {
         initOrgsTable();
-      } else {
+      } else if (!opts.skipReload) {
         orgsTable.load();
+      }
+    } else if (tab === 'drafts') {
+      const curDraftsContainer = document.getElementById('drafts-table-container');
+      if (!draftsTable || !draftsTable.container || !document.contains(draftsTable.container) || draftsTable.container !== curDraftsContainer) {
+        initDraftsTable();
+      } else if (!opts.skipReload) {
+        draftsTable.load();
       }
     } else {
       const curInvContainer = document.getElementById('invoices-table-container');
       if (!invoicesTable || !invoicesTable.container || !document.contains(invoicesTable.container) || invoicesTable.container !== curInvContainer) {
-        initInvoicesTable();
-      } else {
+        initInvoicesTable(opts.skipReload);
+      } else if (!opts.skipReload) {
         invoicesTable.load();
       }
     }
@@ -986,13 +1317,17 @@
     try {
       const stats = await API.get('/api/v1/corporate-billing/dashboard');
       if (!stats) return;
+      const draftsBadge = document.getElementById('drafts-count-badge');
+      if (draftsBadge) draftsBadge.textContent = stats.draft_count ?? 0;
       const kpiGrid = document.getElementById('corp-kpi-grid');
       if (!kpiGrid) return; // Unmounted / user navigated away
       kpiGrid.innerHTML = `
         <div class="ledger-item">
           <div class="ledger-label">Total Invoices</div>
           <div class="ledger-value tabular">${stats.total_invoices}</div>
-          <div class="ledger-sub">Drafts: ${stats.draft_count} | Issued: ${stats.issued_count}</div>
+          <div class="ledger-sub">
+            <a href="javascript:void(0)" onclick="switchMainTab('drafts')" style="color:var(--color-primary);font-weight:600;text-decoration:underline">Drafts: ${stats.draft_count}</a> | Issued: ${stats.issued_count}
+          </div>
         </div>
         <div class="ledger-item">
           <div class="ledger-label">Total Billed</div>
@@ -1016,7 +1351,7 @@
   }
 
   // ── Initialize Invoices Table ────────────────────────────────────────────────
-  function initInvoicesTable() {
+  function initInvoicesTable(skipInitialLoad = false) {
     invoicesTable = new DataTable({
       containerId: 'invoices-table-container',
       columns: [
@@ -1026,7 +1361,7 @@
           width: '150px',
           render: (v, row) => `
             <a href="javascript:void(0)" onclick="viewInvoiceDetails('${row.id}')" style="font-weight:700;font-family:var(--font-mono, monospace);color:var(--color-primary);text-decoration:none">
-              ${escapeHtml(v)}
+              ${escapeHtml(v || 'DRAFT')}
             </a>
           `
         },
@@ -1037,7 +1372,7 @@
             <div>
               <div style="font-weight:600;color:var(--color-ink)">${escapeHtml(v)}</div>
               ${row.camp_name ? `<div class="text-xs text-muted" style="margin-top:2px;display:flex;align-items:center;gap:4px">
-                <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--color-primary,#6D0001)"></span>
+                <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--color-primary)"></span>
                 ${escapeHtml(row.camp_name)}
               </div>` : ''}
             </div>
@@ -1046,77 +1381,49 @@
         {
           key: 'invoice_date',
           label: 'Invoice Date',
-          width: '110px',
+          width: '130px',
           render: v => `<span class="text-sm">${formatDate(v)}</span>`
-        },
-        {
-          key: 'due_date',
-          label: 'Due Date',
-          width: '110px',
-          render: (v, row) => {
-            const isOverdue = row.status === 'overdue' || (row.outstanding_amount > 0 && new Date(v) < new Date());
-            return `<span class="text-sm ${isOverdue ? 'text-error fw-600' : ''}">${formatDate(v)}</span>`;
-          }
         },
         {
           key: 'grand_total',
           label: 'Total',
-          width: '110px',
+          width: '130px',
           render: v => `<span class="tabular fw-600" style="display:block;text-align:right">${formatCurrency(v)}</span>`
-        },
-        {
-          key: 'paid_amount',
-          label: 'Paid',
-          width: '110px',
-          render: v => `<span class="tabular text-success" style="display:block;text-align:right">${formatCurrency(v)}</span>`
-        },
-        {
-          key: 'outstanding_amount',
-          label: 'Outstanding',
-          width: '110px',
-          render: v => `<span class="tabular fw-700 ${v > 0 ? 'text-error' : ''}" style="display:block;text-align:right">${formatCurrency(v)}</span>`
         },
         {
           key: 'status',
           label: 'Status',
-          width: '115px',
+          width: '125px',
           render: v => corpStatusBadge(v)
-        },
-        {
-          key: 'email_status',
-          label: 'Email',
-          width: '80px',
-          render: v => {
-            if (v === 'sent') return `<span class="badge badge-paid" style="font-size:10px">Sent</span>`;
-            if (v === 'failed') return `<span class="badge badge-overdue" style="font-size:10px">Failed</span>`;
-            return `<span class="badge badge-draft" style="font-size:10px">Unsent</span>`;
-          }
         },
         {
           key: null,
           label: 'Actions',
-          width: '210px',
+          width: '260px',
           render: (_, row) => {
-            const canPay = row.status !== 'draft' && row.status !== 'cancelled' && row.outstanding_amount > 0;
-            const canEmail = row.status !== 'draft' && row.status !== 'cancelled';
+            const isDraft = row.status === 'draft';
+            const canPay = !isDraft && row.status !== 'cancelled' && row.outstanding_amount > 0;
+            const canEmail = !isDraft && row.status !== 'cancelled';
             const canCancel = row.status !== 'cancelled' && row.paid_amount == 0;
 
             return `
               <div class="action-btns" style="display:flex;gap:4px;align-items:center;justify-content:flex-end">
                 <button class="btn btn-sm btn-ghost" onclick="viewInvoiceDetails('${row.id}')" title="Preview invoice details">View</button>
-                <button class="btn btn-sm btn-secondary" onclick="downloadInvoicePDF('${row.id}')" title="Download official PDF">
+                ${isDraft ? `<button class="btn btn-sm btn-secondary" onclick="editDraftInvoice('${row.id}')" title="Edit saved draft">Edit</button>` : `<button class="btn btn-sm btn-secondary" onclick="downloadInvoicePDF('${row.id}')" title="Download official PDF">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:2px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                   PDF
-                </button>
+                </button>`}
+                ${isDraft ? `<button class="btn btn-sm btn-primary" onclick="issueDraftInvoice('${row.id}')" title="Formally issue this draft">Issue</button>` : ''}
                 ${canPay ? `<button class="btn btn-sm btn-primary" onclick="openRecordPaymentModal('${row.id}', '${escapeHtml(row.invoice_number)}', ${row.grand_total}, ${row.outstanding_amount})" title="Record incoming payment">Pay</button>` : ''}
                 <div class="more-actions-wrap">
                   <button class="btn btn-sm btn-ghost" style="padding:0 6px" onclick="toggleRowMenu(event, 'row-menu-${row.id}')" title="More options">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/></svg>
                   </button>
-                  <div class="row-dropdown-menu" id="row-menu-${row.id}" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);box-shadow:var(--shadow-md);z-index:100;min-width:160px;padding:4px 0">
+                  <div class="row-dropdown-menu" id="row-menu-${row.id}" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);box-shadow:var(--shadow-md);z-index:100;min-width:165px;padding:4px 0">
+                    ${isDraft ? `<button class="dropdown-item" onclick="downloadInvoicePDF('${row.id}')">Download Draft PDF</button>` : ''}
                     ${canEmail ? `<button class="dropdown-item" onclick="openSendEmailModal('${row.id}')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px;vertical-align:middle"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>Send Email</button>` : ''}
                     <button class="dropdown-item" onclick="duplicateInvoice('${row.id}')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px;vertical-align:middle"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Duplicate</button>
-                    ${canCancel ? `<button class="dropdown-item text-error" onclick="openCancelModal('${row.id}', '${escapeHtml(row.invoice_number)}')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px;vertical-align:middle"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>Cancel Invoice</button>` : ''}
+                    ${canCancel ? `<button class="dropdown-item text-error" onclick="openCancelModal('${row.id}', '${escapeHtml(row.invoice_number || 'DRAFT')}')"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:6px;vertical-align:middle"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>${isDraft ? 'Discard Draft' : 'Cancel Invoice'}</button>` : ''}
                   </div>
                 </div>
               </div>
@@ -1128,6 +1435,7 @@
         const qs = new URLSearchParams({
           page: params.page,
           page_size: params.page_size,
+          ...(state.filterCompanyId && { company_id: state.filterCompanyId }),
           ...(params.search && { search: params.search }),
           ...(params.status && params.status !== 'all' && { status: params.status }),
           ...(params.date_from && { date_from: params.date_from }),
@@ -1138,7 +1446,73 @@
       pageSize: 20,
       emptyMessage: 'No corporate invoices found. Click "New Corporate Bill" to create one.'
     });
-    invoicesTable.load();
+    if (!skipInitialLoad) invoicesTable.load();
+  }
+
+  // ── Initialize Saved Drafts Table ────────────────────────────────────────────
+  function initDraftsTable() {
+    draftsTable = new DataTable({
+      containerId: 'drafts-table-container',
+      columns: [
+        {
+          key: 'invoice_number',
+          label: 'Draft Ref',
+          width: '140px',
+          render: (v, row) => `
+            <a href="javascript:void(0)" onclick="editDraftInvoice('${row.id}')" style="font-weight:700;font-family:var(--font-mono, monospace);color:var(--color-primary);text-decoration:none">
+              ${escapeHtml(v || 'DRAFT')}
+            </a>
+          `
+        },
+        {
+          key: 'company_name',
+          label: 'Company / Organization',
+          render: (v, row) => `
+            <div>
+              <div style="font-weight:600;color:var(--color-ink)">${escapeHtml(v)}</div>
+              ${row.camp_name ? `<div class="text-xs text-muted" style="margin-top:2px">${escapeHtml(row.camp_name)}</div>` : ''}
+            </div>
+          `
+        },
+        {
+          key: 'invoice_date',
+          label: 'Invoice Date',
+          width: '130px',
+          render: v => `<span class="text-sm">${formatDate(v)}</span>`
+        },
+        {
+          key: 'grand_total',
+          label: 'Estimated Total',
+          width: '140px',
+          render: v => `<span class="tabular fw-600" style="display:block;text-align:right">${formatCurrency(v)}</span>`
+        },
+        {
+          key: null,
+          label: 'Actions',
+          width: '280px',
+          render: (_, row) => `
+            <div class="action-btns" style="display:flex;gap:6px;align-items:center;justify-content:flex-end">
+              <button class="btn btn-sm btn-ghost" onclick="viewInvoiceDetails('${row.id}')" title="Preview draft">View</button>
+              <button class="btn btn-sm btn-secondary" onclick="editDraftInvoice('${row.id}')" title="Open draft in editor">Edit Draft</button>
+              <button class="btn btn-sm btn-primary" onclick="issueDraftInvoice('${row.id}')" title="Formally issue official invoice">Issue</button>
+              <button class="btn btn-sm btn-ghost text-error" onclick="openCancelModal('${row.id}', 'DRAFT')" title="Discard draft">Discard</button>
+            </div>
+          `
+        }
+      ],
+      fetchFn: async (params, options = {}) => {
+        const qs = new URLSearchParams({
+          page: params.page,
+          page_size: params.page_size,
+          status: 'draft',
+          ...(params.search && { search: params.search })
+        });
+        return await API.get(`/api/v1/corporate-billing/invoices?${qs.toString()}`, { skipBackgroundRefresh: options.silent });
+      },
+      pageSize: 20,
+      emptyMessage: 'No saved drafts right now. Use "Save as Draft" when creating a corporate bill.'
+    });
+    draftsTable.load();
   }
 
   // ── Initialize Organizations Table ──────────────────────────────────────────
@@ -1218,7 +1592,7 @@
             <div class="action-btns" style="display:flex;gap:4px;justify-content:flex-end">
               <button class="btn btn-sm btn-primary" onclick="createBillForCompany('${row.id}')" title="Generate invoice for this company">+ Bill</button>
               <button class="btn btn-sm btn-secondary" onclick="editCompanyProfile('${row.id}')">Edit</button>
-              <button class="btn btn-sm btn-ghost" onclick="filterInvoicesByCompany('${escapeHtml(row.company_name)}')">Invoices</button>
+              <button class="btn btn-sm btn-ghost" onclick="filterInvoicesByCompany('${row.id}', decodeURIComponent('${encodeURIComponent(row.company_name || '')}'))">Invoices</button>
             </div>
           `
         }
@@ -1252,7 +1626,10 @@
     if (state.testCatalog.length > 0) return;
     try {
       const resp = await API.get('/api/v1/tests');
-      state.testCatalog = Array.isArray(resp) ? resp : (resp && resp.items ? resp.items : []);
+      const rawTests = Array.isArray(resp) ? resp : (resp && resp.items ? resp.items : []);
+      state.testCatalog = rawTests.slice().sort((a, b) =>
+        String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' })
+      );
     } catch (err) {
       console.warn('Could not preload tests catalog:', err);
     }
@@ -1267,11 +1644,14 @@
     } catch (_) {}
   }
 
-  // ── Open Wizard: Create Invoice ──────────────────────────────────────────────
-  async function openCreateInvoiceWizard(sourceInvoice = null) {
-    document.getElementById('edit-invoice-id').value = '';
-    document.getElementById('wizard-modal-title').textContent = 'Create Corporate Invoice';
+  // ── Open Wizard: Create or Edit Draft Invoice ────────────────────────────────
+  async function openCreateInvoiceWizard(sourceInvoice = null, isEditDraft = false) {
+    const isEditing = Boolean(isEditDraft && sourceInvoice && sourceInvoice.id);
+    document.getElementById('edit-invoice-id').value = isEditing ? sourceInvoice.id : '';
+    state.editingCampId = isEditing ? (sourceInvoice.camp_id || null) : null;
+    document.getElementById('wizard-modal-title').textContent = isEditing ? 'Edit Draft Corporate Invoice' : 'Create Corporate Invoice';
     document.getElementById('wiz-save-draft-btn').style.display = '';
+    document.getElementById('wiz-save-draft-btn').textContent = isEditing ? 'Update Draft' : 'Save as Draft';
     document.getElementById('wiz-issue-btn').textContent = 'Issue Official Invoice';
 
     // Open modal immediately for snappy user experience
@@ -1289,23 +1669,30 @@
     const due = new Date(); due.setDate(due.getDate() + 30);
     const dueStr = due.toISOString().split('T')[0];
 
-    document.getElementById('wiz-camp-name').value = '';
-    document.getElementById('wiz-camp-type').value = 'Corporate Health Checkup';
-    document.getElementById('wiz-camp-location').value = '';
-    document.getElementById('wiz-camp-start').value = today;
-    document.getElementById('wiz-camp-end').value = today;
-    document.getElementById('wiz-inv-date').value = today;
-    document.getElementById('wiz-inv-due').value = dueStr;
-    document.getElementById('wiz-po-number').value = '';
-    document.getElementById('wiz-gov-order').value = '';
-    document.getElementById('wiz-participant-count').value = '';
-    document.getElementById('wiz-tax-type').value = 'gst_split';
-    document.getElementById('wiz-addl-charges').value = '0.00';
-    document.getElementById('wiz-addl-desc').value = '';
-    document.getElementById('wiz-notes').value = 'Payment due within 30 days via NEFT/RTGS to Akriti Diagnostics Center.';
-    document.getElementById('wiz-company-details-card').style.display = 'none';
+    const camp = sourceInvoice && sourceInvoice.camp ? sourceInvoice.camp : null;
+    if (sourceInvoice && sourceInvoice.company_id) {
+      document.getElementById('wiz-company-select').value = sourceInvoice.company_id;
+      onCompanySelectChange();
+    } else {
+      document.getElementById('wiz-company-details-card').style.display = 'none';
+    }
 
-    // Clear line items and add default 2 rows
+    document.getElementById('wiz-camp-name').value = camp ? (camp.camp_name || '') : (sourceInvoice?.camp_name || '');
+    document.getElementById('wiz-camp-type').value = camp ? (camp.camp_type || 'Corporate Health Checkup') : 'Corporate Health Checkup';
+    document.getElementById('wiz-camp-location').value = camp ? (camp.location || '') : '';
+    document.getElementById('wiz-camp-start').value = (camp && camp.start_date) || today;
+    document.getElementById('wiz-camp-end').value = (camp && camp.end_date) || today;
+    document.getElementById('wiz-inv-date').value = (sourceInvoice && sourceInvoice.invoice_date) ? String(sourceInvoice.invoice_date).split('T')[0] : today;
+    document.getElementById('wiz-inv-due').value = (sourceInvoice && sourceInvoice.due_date) ? String(sourceInvoice.due_date).split('T')[0] : dueStr;
+    document.getElementById('wiz-po-number').value = sourceInvoice?.po_number || '';
+    document.getElementById('wiz-gov-order').value = sourceInvoice?.government_order_number || '';
+    document.getElementById('wiz-participant-count').value = (camp && (camp.participant_count || camp.employee_count)) || '';
+    document.getElementById('wiz-tax-type').value = sourceInvoice?.tax_type || 'gst_split';
+    document.getElementById('wiz-addl-charges').value = sourceInvoice?.additional_charges != null ? Number(sourceInvoice.additional_charges).toFixed(2) : '0.00';
+    document.getElementById('wiz-addl-desc').value = sourceInvoice?.additional_charges_description || '';
+    document.getElementById('wiz-notes').value = sourceInvoice?.notes || 'Payment due within 30 days via NEFT/RTGS to Akriti Diagnostics Center.';
+
+    // Clear line items and add existing or default 2 rows
     document.getElementById('wiz-items-container').innerHTML = '';
     state.lineItemsCount = 0;
 
@@ -1356,7 +1743,7 @@
       serviceHtml = `
         <select class="form-select item-service-select" style="font-size:12px;height:32px" onchange="onTestSelectChange('${rowId}')">
           <option value="">-- Choose Test --</option>
-          ${state.testCatalog.map(t => `<option value="${t.id}" data-name="${escapeHtml(t.name)}" data-price="${t.price || 0}" data-cat="${escapeHtml(t.category || '')}">${escapeHtml(t.name)} (₹${t.price || 0})</option>`).join('')}
+          ${state.testCatalog.map(t => `<option value="${t.id}" data-name="${escapeHtml(t.name)}" data-price="${t.price || 0}" data-cat="${escapeHtml(t.category || '')}" ${initialData && (initialData.service_id === t.id || initialData.test_id === t.id) ? 'selected' : ''}>${escapeHtml(t.name)} (₹${t.price || 0})</option>`).join('')}
         </select>
         <input type="text" class="form-input item-name-input" style="font-size:12px;height:30px;margin-top:4px" placeholder="Test Name" value="${initialData ? escapeHtml(initialData.service_name || '') : ''}">
       `;
@@ -1583,24 +1970,44 @@
       items: items
     };
 
+    const editId = document.getElementById('edit-invoice-id')?.value?.trim();
     const saveBtn = document.getElementById('wiz-save-draft-btn');
     const issueBtn = document.getElementById('wiz-issue-btn');
     const activeBtn = isIssue ? issueBtn : saveBtn;
-    setButtonLoading(activeBtn, true, isIssue ? 'Issuing Official Invoice...' : 'Saving Draft...');
+    setButtonLoading(activeBtn, true, isIssue ? 'Issuing Official Invoice...' : (editId ? 'Updating Draft...' : 'Saving Draft...'));
 
     try {
-      const draft = await API.post('/api/v1/corporate-billing/invoices/draft', payload, { silent: true });
-      if (!draft || !draft.id) throw new Error('Failed to create draft invoice');
+      let draft;
+      if (editId) {
+        const updatePayload = {
+          company_id: companyId,
+          ...(state.editingCampId ? { camp_id: state.editingCampId } : {}),
+          invoice_date: payload.invoice_date,
+          due_date: payload.due_date,
+          po_number: payload.po_number,
+          government_order_number: payload.government_order_number,
+          tax_type: payload.tax_type,
+          additional_charges: payload.additional_charges,
+          additional_charges_description: payload.additional_charges_description,
+          notes: payload.notes,
+          items: payload.items
+        };
+        draft = await API.put(`/api/v1/corporate-billing/invoices/${editId}/draft`, updatePayload, { silent: true });
+      } else {
+        draft = await API.post('/api/v1/corporate-billing/invoices/draft', payload, { silent: true });
+      }
+      if (!draft || !draft.id) throw new Error('Failed to save draft invoice');
 
       if (isIssue) {
         const issued = await API.post(`/api/v1/corporate-billing/invoices/${draft.id}/issue`, {}, { silent: true });
         Toast.show(`Invoice ${issued.invoice_number} issued successfully!`, 'success');
       } else {
-        Toast.show('Draft invoice saved successfully!', 'success');
+        Toast.show(editId ? 'Draft invoice updated!' : 'Draft invoice saved! Open "Draft Bills" tab to edit or issue it anytime.', 'success');
       }
 
       Modal.close('invoice-wizard-modal');
       if (invoicesTable) invoicesTable.load();
+      if (draftsTable) draftsTable.load();
       loadDashboardKPIs();
     } catch (err) {
       Toast.show(formatValidationErrors(err), 'error');
@@ -1625,94 +2032,191 @@
       document.getElementById('view-modal-title').textContent = `Invoice ${invNum}`;
       document.getElementById('view-modal-sub').textContent = `${inv.company_name || 'Organization'} — ${inv.status.toUpperCase()}`;
 
+      const itemsList = inv.items || [];
       let itemsRows = '';
-      (inv.items || []).forEach((it, idx) => {
-        const taxTot = (parseFloat(it.cgst_amount || 0) + parseFloat(it.sgst_amount || 0) + parseFloat(it.igst_amount || 0));
-        itemsRows += `
-          <tr>
-            <td style="text-align:center">${idx + 1}</td>
-            <td><b>${escapeHtml(it.service_name)}</b><div class="text-muted text-xs">${escapeHtml(it.category || '')}</div></td>
-            <td style="text-align:right">${it.quantity}</td>
-            <td style="text-align:center">${escapeHtml(it.unit)}</td>
-            <td style="text-align:right">${formatCurrency(it.rate)}</td>
-            <td style="text-align:right">${formatCurrency(it.discount_amount)}</td>
-            <td style="text-align:right">${formatCurrency(taxTot)}</td>
-            <td style="text-align:right;font-weight:700">${formatCurrency(it.total_amount)}</td>
-          </tr>
-        `;
-      });
+      if (itemsList.length === 0) {
+        itemsRows = `<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--color-ink-muted)">No billing items recorded.</td></tr>`;
+      } else {
+        itemsList.forEach((it, idx) => {
+          const taxTot = (parseFloat(it.cgst_amount || 0) + parseFloat(it.sgst_amount || 0) + parseFloat(it.igst_amount || 0));
+          const subLine = [it.category, it.description].filter(Boolean).join(' — ');
+          itemsRows += `
+            <tr>
+              <td style="text-align:center;color:var(--color-ink-muted)">${idx + 1}</td>
+              <td>
+                <div style="font-weight:600;color:var(--color-ink)">${escapeHtml(it.service_name)}</div>
+                ${subLine ? `<div class="text-muted text-xs">${escapeHtml(subLine)}</div>` : ''}
+              </td>
+              <td class="tabular" style="text-align:right">${it.quantity}</td>
+              <td style="text-align:center"><span class="inv-date-chip">${escapeHtml(it.unit || 'test')}</span></td>
+              <td class="tabular" style="text-align:right">${formatCurrency(it.rate)}</td>
+              <td class="tabular" style="text-align:right">${formatCurrency(it.discount_amount)}</td>
+              <td class="tabular" style="text-align:right">${formatCurrency(taxTot)}</td>
+              <td class="tabular" style="text-align:right;font-weight:700;color:var(--color-ink)">${formatCurrency(it.total_amount)}</td>
+            </tr>
+          `;
+        });
+      }
+
+      const compObj = inv.company || {};
+      const compAddrParts = [compObj.address_line1, compObj.address_line2, compObj.city, compObj.state].filter(Boolean).join(', ');
+      const compAddrLine = compObj.pin ? `${compAddrParts} - ${compObj.pin}` : compAddrParts;
+
+      const paymentsHtml = (inv.payments && inv.payments.length > 0)
+        ? `
+          <div class="inv-info-box">
+            <strong>Payment Settlement History (${inv.payments.length})</strong>
+            <div class="inv-payments-list">
+              ${inv.payments.map(p => `
+                <div class="inv-payment-pill">
+                  <span>
+                    <b>${formatDate(p.payment_date)}</b> · ${escapeHtml((p.payment_mode || '').replace(/_/g, ' ').toUpperCase())}
+                    ${p.transaction_reference ? `· Ref: <span class="font-mono">${escapeHtml(p.transaction_reference)}</span>` : ''}
+                  </span>
+                  <strong style="color:var(--color-success);font-family:var(--font-mono)">${formatCurrency(p.amount)}</strong>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `
+        : '';
+
+      const outstandingVal = parseFloat(inv.outstanding_amount || 0);
+      const dueColor = outstandingVal > 0 ? 'var(--color-error)' : 'var(--color-success)';
+
+      const draftActionsBanner = inv.status === 'draft'
+        ? `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;border-radius:var(--radius-md);background:var(--color-primary-tint);border:1px solid var(--color-primary)">
+            <span style="font-size:12.5px;font-weight:600;color:var(--color-ink)">This bill is saved as a Draft and has not been issued an official invoice number yet.</span>
+            <div style="display:flex;gap:8px">
+              <button type="button" class="btn btn-sm btn-secondary" onclick="Modal.close('invoice-view-modal'); editDraftInvoice('${inv.id}')">Edit Draft</button>
+              <button type="button" class="btn btn-sm btn-primary" onclick="Modal.close('invoice-view-modal'); issueDraftInvoice('${inv.id}')">Issue Official Invoice</button>
+            </div>
+          </div>
+        `
+        : '';
 
       content.innerHTML = `
-        <div style="display:flex;justify-content:space-between;border-bottom:2px solid var(--color-primary,#6D0001);padding-bottom:12px;margin-bottom:16px">
-          <div>
-            <h2 style="margin:0;color:var(--color-primary,#6D0001);font-size:22px">AKRITI DIAGNOSTICS CENTER</h2>
-            <div class="text-xs text-muted" style="margin-top:4px">Main Market, Near Civil Hospital | Ph: +91-9876543210</div>
-            <div class="text-xs text-muted">GSTIN: 07AAAAA0000A1Z5 | accounts@akritidc.in</div>
+        <div class="inv-sheet">
+          ${draftActionsBanner}
+          <div class="inv-hero">
+            <div>
+              <h2 class="inv-brand-name">AKRITI DIAGNOSTICS CENTER</h2>
+              <div class="inv-brand-sub">
+                Near Pushpanjali Motors, Pirpaindi Road, Godda, Jharkhand - 814133<br>
+                Ph: +91-9934527801 · accounts@akritidc.in · GSTIN: 07AAAAA0000A1Z5
+              </div>
+            </div>
+            <div class="inv-hero-right">
+              <div class="inv-doc-type">Commercial Tax Invoice</div>
+              <div class="inv-number-pill">${escapeHtml(invNum)}</div>
+              <div style="margin:2px 0">${corpStatusBadge(inv.status)}</div>
+              <div class="inv-date-chips">
+                <span class="inv-date-chip">Issued: <b>${formatDate(inv.invoice_date)}</b></span>
+                <span class="inv-date-chip">Due: <b>${formatDate(inv.due_date)}</b></span>
+              </div>
+            </div>
           </div>
-          <div style="text-align:right">
-            <div style="font-size:18px;font-weight:700;color:var(--color-primary,#6D0001)">TAX INVOICE</div>
-            <div style="font-size:14px;font-weight:600">No: ${escapeHtml(invNum)}</div>
-            <div class="text-xs text-muted">Date: ${formatDate(inv.invoice_date)} | Due: ${formatDate(inv.due_date)}</div>
-            <div style="margin-top:4px">${corpStatusBadge(inv.status)}</div>
-          </div>
-        </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:12px;background:var(--color-surface-subtle,#F8FAFC);border:1px solid var(--color-border);border-radius:var(--radius-md);margin-bottom:16px;font-size:13px">
-          <div>
-            <b style="color:var(--color-primary,#6D0001)">BILL TO:</b>
-            <div style="font-size:14px;font-weight:700;margin-top:2px">${escapeHtml(inv.company ? inv.company.company_name : inv.company_name)}</div>
-            <div class="text-muted text-xs">Attn: ${escapeHtml(inv.company ? inv.company.contact_person : '—')}</div>
-            <div class="text-muted text-xs">${escapeHtml(inv.company ? `${inv.company.address_line1}, ${inv.company.city}` : '')}</div>
-            <div class="text-xs">GSTIN: <b>${escapeHtml(inv.company ? (inv.company.gstin || 'N/A') : 'N/A')}</b></div>
+          <div class="inv-kpi-strip">
+            <div class="inv-kpi-card">
+              <span class="inv-kpi-lbl">Grand Total</span>
+              <span class="inv-kpi-val" style="color:var(--color-primary)">${formatCurrency(inv.grand_total)}</span>
+            </div>
+            <div class="inv-kpi-card">
+              <span class="inv-kpi-lbl">Amount Paid</span>
+              <span class="inv-kpi-val" style="color:var(--color-success)">${formatCurrency(inv.paid_amount)}</span>
+            </div>
+            <div class="inv-kpi-card">
+              <span class="inv-kpi-lbl">Balance Outstanding</span>
+              <span class="inv-kpi-val" style="color:${dueColor}">${formatCurrency(inv.outstanding_amount)}</span>
+            </div>
           </div>
-          <div>
-            <b style="color:var(--color-primary,#6D0001)">CAMP &amp; ORDER INFO:</b>
-            <div style="font-weight:600">${escapeHtml(inv.camp ? inv.camp.camp_name : (inv.camp_name || 'Direct Diagnostic Services'))}</div>
-            <div class="text-xs text-muted">Location: ${escapeHtml(inv.camp ? inv.camp.location : '—')}</div>
-            <div class="text-xs">PO #: <b>${escapeHtml(inv.po_number || 'N/A')}</b> | Govt Order: <b>${escapeHtml(inv.government_order_number || 'N/A')}</b></div>
-            <div class="text-xs text-muted">Terms: ${escapeHtml(inv.payment_terms || 'Net 30 Days')}</div>
-          </div>
-        </div>
 
-        <table class="data-table" style="width:100%;margin-bottom:16px;font-size:13px">
-          <thead>
-            <tr>
-              <th style="text-align:center">#</th>
-              <th>Service / Description</th>
-              <th style="text-align:right">Qty</th>
-              <th style="text-align:center">Unit</th>
-              <th style="text-align:right">Rate (₹)</th>
-              <th style="text-align:right">Disc (₹)</th>
-              <th style="text-align:right">Tax (₹)</th>
-              <th style="text-align:right">Amount (₹)</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${itemsRows}
-          </tbody>
-        </table>
+          <div class="inv-meta-grid">
+            <div class="inv-meta-card">
+              <div class="inv-meta-kicker">Bill To (Organization)</div>
+              <div class="inv-meta-title">${escapeHtml(compObj.company_name || inv.company_name || '—')}</div>
+              <div class="text-muted">Attn: <b style="color:var(--color-ink)">${escapeHtml(compObj.contact_person || '—')}</b>${compObj.organization_type ? ` · ${escapeHtml(compObj.organization_type)}` : ''}</div>
+              ${compAddrLine ? `<div class="text-muted">${escapeHtml(compAddrLine)}</div>` : ''}
+              <div style="margin-top:4px">
+                GSTIN: <b class="font-mono">${escapeHtml(compObj.gstin || 'N/A')}</b>
+                ${compObj.pan ? ` · PAN: <b class="font-mono">${escapeHtml(compObj.pan)}</b>` : ''}
+              </div>
+              ${(compObj.phone || compObj.email) ? `<div class="text-muted">${escapeHtml([compObj.phone, compObj.email].filter(Boolean).join(' · '))}</div>` : ''}
+            </div>
 
-        <div style="display:grid;grid-template-columns:1fr 240px;gap:20px">
-          <div style="font-size:12px;color:var(--color-ink-muted)">
-            <div><b>Amount in words:</b> ${escapeHtml(inv.amount_in_words || '')}</div>
-            <div style="margin-top:8px"><b>Bank Details:</b> HDFC Bank | A/C: 50200012345678 | IFSC: HDFC0001234</div>
-            <div><b>UPI VPA:</b> akritidc@upi</div>
-            <div style="margin-top:8px"><b>Notes:</b> ${escapeHtml(inv.notes || 'Thank you for choosing Akriti Diagnostics Center.')}</div>
+            <div class="inv-meta-card">
+              <div class="inv-meta-kicker">Camp / Event &amp; Order Details</div>
+              <div class="inv-meta-title">${escapeHtml(inv.camp ? inv.camp.camp_name : (inv.camp_name || 'Direct Diagnostic Services'))}</div>
+              <div class="text-muted">Location: <b style="color:var(--color-ink)">${escapeHtml(inv.camp ? (inv.camp.location || '—') : '—')}</b></div>
+              <div>PO #: <b class="font-mono">${escapeHtml(inv.po_number || 'N/A')}</b> · Govt Order: <b class="font-mono">${escapeHtml(inv.government_order_number || 'N/A')}</b></div>
+              <div class="text-muted">Payment Terms: <b style="color:var(--color-ink)">${escapeHtml(inv.payment_terms || 'Net 30 Days')}</b></div>
+            </div>
           </div>
-          <div>
-            <table style="width:100%;font-size:13px">
-              <tr><td>Subtotal:</td><td style="text-align:right">${formatCurrency(inv.subtotal)}</td></tr>
-              <tr><td>Discount (-):</td><td style="text-align:right">${formatCurrency(inv.discount)}</td></tr>
-              <tr><td>Taxable:</td><td style="text-align:right">${formatCurrency(inv.taxable_amount)}</td></tr>
-              ${inv.cgst > 0 ? `<tr><td>CGST (+):</td><td style="text-align:right">${formatCurrency(inv.cgst)}</td></tr>` : ''}
-              ${inv.sgst > 0 ? `<tr><td>SGST (+):</td><td style="text-align:right">${formatCurrency(inv.sgst)}</td></tr>` : ''}
-              ${inv.igst > 0 ? `<tr><td>IGST (+):</td><td style="text-align:right">${formatCurrency(inv.igst)}</td></tr>` : ''}
-              ${inv.additional_charges > 0 ? `<tr><td>Addl Charges:</td><td style="text-align:right">${formatCurrency(inv.additional_charges)}</td></tr>` : ''}
-              <tr><td>Round Off:</td><td style="text-align:right">${formatCurrency(inv.round_off)}</td></tr>
-              <tr style="border-top:1.5px solid var(--color-primary,#6D0001);font-weight:700"><td>Grand Total:</td><td style="text-align:right;color:var(--color-primary,#6D0001)">${formatCurrency(inv.grand_total)}</td></tr>
-              <tr><td>Total Paid (-):</td><td style="text-align:right;color:var(--color-success)">${formatCurrency(inv.paid_amount)}</td></tr>
-              <tr style="font-weight:700;border-bottom:2px solid var(--color-ink)"><td>Outstanding:</td><td style="text-align:right;color:${inv.outstanding_amount > 0 ? 'var(--color-error)' : 'var(--color-ink)'}">${formatCurrency(inv.outstanding_amount)}</td></tr>
+
+          <div class="inv-items-card">
+            <table class="data-table" style="font-size:12.5px">
+              <thead>
+                <tr>
+                  <th style="text-align:center;width:44px">#</th>
+                  <th>Service / Test Description</th>
+                  <th style="text-align:right">Qty</th>
+                  <th style="text-align:center">Unit</th>
+                  <th style="text-align:right">Rate (₹)</th>
+                  <th style="text-align:right">Disc (₹)</th>
+                  <th style="text-align:right">Tax (₹)</th>
+                  <th style="text-align:right">Amount (₹)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${itemsRows}
+              </tbody>
             </table>
+          </div>
+
+          <div class="inv-footer-grid">
+            <div class="inv-info-stack">
+              <div class="inv-info-box">
+                <strong>Amount in Words:</strong><br>
+                <span>${escapeHtml(inv.amount_in_words || '—')}</span>
+              </div>
+              <div class="inv-info-box">
+                <strong>Bank &amp; Payment Settlement Details:</strong><br>
+                HDFC Bank Ltd. · A/C: <span class="font-mono">50200012345678</span> · IFSC: <span class="font-mono">HDFC0001234</span><br>
+                UPI VPA: <span class="font-mono">akritidc@upi</span>
+              </div>
+              <div class="inv-info-box">
+                <strong>Notes &amp; Terms:</strong><br>
+                <span>${escapeHtml(inv.notes || inv.terms_and_conditions || 'Payment due within 30 days via NEFT/RTGS to Akriti Diagnostics Center.')}</span>
+              </div>
+              ${paymentsHtml}
+            </div>
+
+            <div class="inv-ledger-card">
+              <div class="inv-meta-kicker" style="margin-bottom:8px">Financial Breakdown</div>
+              <table class="inv-ledger-table">
+                <tr><td>Subtotal</td><td>${formatCurrency(inv.subtotal)}</td></tr>
+                <tr><td>Discount (-)</td><td>${formatCurrency(inv.discount)}</td></tr>
+                <tr><td>Taxable Amount</td><td>${formatCurrency(inv.taxable_amount)}</td></tr>
+                ${inv.cgst > 0 ? `<tr><td>CGST (+)</td><td>${formatCurrency(inv.cgst)}</td></tr>` : ''}
+                ${inv.sgst > 0 ? `<tr><td>SGST (+)</td><td>${formatCurrency(inv.sgst)}</td></tr>` : ''}
+                ${inv.igst > 0 ? `<tr><td>IGST (+)</td><td>${formatCurrency(inv.igst)}</td></tr>` : ''}
+                ${inv.additional_charges > 0 ? `<tr><td>Addl Charges (+)</td><td>${formatCurrency(inv.additional_charges)}</td></tr>` : ''}
+                <tr><td>Round Off</td><td>${formatCurrency(inv.round_off)}</td></tr>
+                <tr class="inv-ledger-total"><td>Grand Total</td><td>${formatCurrency(inv.grand_total)}</td></tr>
+                <tr><td>Total Paid (-)</td><td style="color:var(--color-success)">${formatCurrency(inv.paid_amount)}</td></tr>
+                <tr class="inv-ledger-outstanding">
+                  <td style="color:var(--color-ink)">Balance Outstanding</td>
+                  <td style="color:${dueColor}">${formatCurrency(inv.outstanding_amount)}</td>
+                </tr>
+              </table>
+            </div>
+          </div>
+
+          <div class="inv-computer-note">
+            <div class="inv-computer-note-title">This is a Computer-Generated Bill</div>
+            <div>Electronically generated official commercial tax invoice by Akriti Diagnostics Center. No physical signature or stamp is required.</div>
           </div>
         </div>
       `;
@@ -1852,6 +2356,7 @@
       Toast.show('Invoice cancelled successfully', 'success');
       Modal.close('cancel-invoice-modal');
       if (invoicesTable) invoicesTable.load();
+      if (draftsTable) draftsTable.load();
       loadDashboardKPIs();
     } catch (err) {
       Toast.show(formatValidationErrors(err), 'error');
@@ -1860,17 +2365,51 @@
     }
   }
 
-  // ── Duplicate Invoice ────────────────────────────────────────────────────────
+  // ── Duplicate / Edit Draft / Issue Draft ─────────────────────────────────────
   async function duplicateInvoice(invoiceId) {
     const ok = await Modal.confirm('Duplicate Invoice', 'Duplicate this invoice into a new draft? Line items and company details will be copied.');
     if (!ok) return;
     try {
       await API.post(`/api/v1/corporate-billing/invoices/${invoiceId}/duplicate`, {});
-      Toast.show('Duplicated as new draft bill!', 'success');
+      Toast.show('Duplicated as new draft bill! Opening Draft Bills tab.', 'success');
       if (invoicesTable) invoicesTable.load();
+      if (draftsTable) draftsTable.load();
       loadDashboardKPIs();
+      switchMainTab('drafts');
     } catch (err) {
       Toast.show(err.message || 'Duplication failed', 'error');
+    }
+  }
+
+  async function editDraftInvoice(invoiceId) {
+    try {
+      const inv = await API.get(`/api/v1/corporate-billing/invoices/${invoiceId}`);
+      if (!inv) throw new Error('Draft invoice not found');
+      if (inv.status !== 'draft') {
+        Toast.show('Only draft invoices can be edited.', 'error');
+        return;
+      }
+      await openCreateInvoiceWizard(inv, true);
+    } catch (err) {
+      Toast.show(err.message || 'Failed to open draft for editing', 'error');
+    }
+  }
+
+  async function issueDraftInvoice(invoiceId) {
+    const ok = await Modal.confirm(
+      'Issue Official Commercial Invoice',
+      'Formally issue this draft invoice now? This assigns a sequential official invoice number and locks it in the ledger.',
+      { confirmText: 'Issue Official Invoice' }
+    );
+    if (!ok) return;
+    try {
+      const issued = await API.post(`/api/v1/corporate-billing/invoices/${invoiceId}/issue`, {});
+      Toast.show(`Invoice ${issued.invoice_number} issued successfully!`, 'success');
+      if (invoicesTable) invoicesTable.load();
+      if (draftsTable) draftsTable.load();
+      loadDashboardKPIs();
+    } catch (err) {
+      Toast.show(formatValidationErrors(err), 'error');
     }
   }
 
@@ -1987,12 +2526,47 @@
     }
   }
 
-  function filterInvoicesByCompany(companyName) {
-    switchMainTab('invoices');
-    document.getElementById('inv-search-input').value = companyName;
+  function updateOrgFilterChip() {
+    const chip = document.getElementById('inv-org-filter-chip');
+    const nameEl = document.getElementById('inv-org-filter-name');
+    if (!chip || !nameEl) return;
+    if (state.filterCompanyId) {
+      nameEl.textContent = state.filterCompanyName || 'Selected Organization';
+      chip.style.display = 'flex';
+    } else {
+      chip.style.display = 'none';
+      nameEl.textContent = '';
+    }
+  }
+
+  function clearCompanyFilter() {
+    state.filterCompanyId = null;
+    state.filterCompanyName = null;
+    updateOrgFilterChip();
     if (invoicesTable) {
       invoicesTable.page = 1;
-      invoicesTable.load({ search: companyName });
+      invoicesTable.load({
+        search: document.getElementById('inv-search-input')?.value.trim() || '',
+        status: document.getElementById('inv-status-filter')?.value || 'all',
+        date_from: document.getElementById('inv-from-date')?.value || '',
+        date_to: document.getElementById('inv-to-date')?.value || ''
+      });
+    }
+  }
+
+  function filterInvoicesByCompany(companyId, companyName) {
+    state.filterCompanyId = companyId;
+    state.filterCompanyName = companyName;
+    updateOrgFilterChip();
+    const s = document.getElementById('inv-search-input'); if (s) s.value = '';
+    const st = document.getElementById('inv-status-filter'); if (st) st.value = 'all';
+    const df = document.getElementById('inv-from-date'); if (df) df.value = '';
+    const dt = document.getElementById('inv-to-date'); if (dt) dt.value = '';
+    switchMainTab('invoices', { skipReload: true });
+    if (invoicesTable) {
+      invoicesTable.page = 1;
+      invoicesTable.loading = false;
+      invoicesTable.load({ search: '', status: 'all', date_from: '', date_to: '' });
     }
   }
 
@@ -2017,6 +2591,9 @@
   window.openRecordPaymentModal = openRecordPaymentModal;
   window.openCancelModal = openCancelModal;
   window.duplicateInvoice = duplicateInvoice;
+  window.editDraftInvoice = editDraftInvoice;
+  window.issueDraftInvoice = issueDraftInvoice;
+  window.clearCompanyFilter = clearCompanyFilter;
   window.editCompanyProfile = editCompanyProfile;
   window.openNewCompanyFromWizard = openNewCompanyFromWizard;
   window.createBillForCompany = createBillForCompany;
@@ -2060,6 +2637,9 @@
       const tabInvBtn = document.getElementById('tab-invoices-btn');
       if (tabInvBtn) tabInvBtn.onclick = () => switchMainTab('invoices');
 
+      const tabDraftsBtn = document.getElementById('tab-drafts-btn');
+      if (tabDraftsBtn) tabDraftsBtn.onclick = () => switchMainTab('drafts');
+
       const tabOrgBtn = document.getElementById('tab-orgs-btn');
       if (tabOrgBtn) tabOrgBtn.onclick = () => switchMainTab('orgs');
 
@@ -2081,6 +2661,9 @@
       const resetBtn = document.getElementById('inv-reset-btn');
       if (resetBtn) {
         resetBtn.onclick = () => {
+          state.filterCompanyId = null;
+          state.filterCompanyName = null;
+          updateOrgFilterChip();
           const s = document.getElementById('inv-search-input'); if (s) s.value = '';
           const st = document.getElementById('inv-status-filter'); if (st) st.value = 'all';
           const df = document.getElementById('inv-from-date'); if (df) df.value = '';
@@ -2089,6 +2672,19 @@
           invoicesTable.page = 1;
           invoicesTable.load({ search: '', status: 'all', date_from: '', date_to: '' });
         };
+      }
+
+      let draftSearchTimer = null;
+      const draftSearch = document.getElementById('draft-search-input');
+      if (draftSearch) {
+        draftSearch.addEventListener('input', e => {
+          clearTimeout(draftSearchTimer);
+          draftSearchTimer = setTimeout(() => {
+            if (!draftsTable) return;
+            draftsTable.page = 1;
+            draftsTable.load({ search: e.target.value.trim() });
+          }, 350);
+        });
       }
 
       let searchTimer = null;

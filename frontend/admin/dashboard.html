@@ -150,11 +150,11 @@
         datasets: [{
           label: 'Revenue',
           data: cachedRevData.map(d => d.revenue),
-          borderColor: isDark ? '#60A5FA' : '#0A192F',
-          backgroundColor: isDark ? 'rgba(96, 165, 250, 0.12)' : 'rgba(10, 25, 47, 0.06)',
+          borderColor: isDark ? '#D4FF24' : '#1558C9',
+          backgroundColor: isDark ? 'rgba(21, 88, 201, 0.22)' : 'rgba(21, 88, 201, 0.10)',
           borderWidth: 2,
           pointRadius: 3,
-          pointBackgroundColor: isDark ? '#93C5FD' : '#0A192F',
+          pointBackgroundColor: isDark ? '#D4FF24' : '#2A2A2A',
           fill: true,
           tension: 0.3,
         }],
@@ -164,12 +164,12 @@
         plugins: { legend: { display: false } },
         scales: {
           y: {
-            grid: { color: isDark ? 'rgba(38, 54, 75, 0.6)' : 'rgba(226, 232, 240, 0.8)' },
-            ticks: { color: isDark ? '#B0BED0' : '#475569', callback: v => '₹' + v.toLocaleString('en-IN') }
+            grid: { color: isDark ? 'rgba(28, 36, 56, 0.8)' : 'rgba(192, 192, 192, 0.45)' },
+            ticks: { color: isDark ? '#A3AEBE' : '#52525B', callback: v => '₹' + v.toLocaleString('en-IN') }
           },
           x: {
-            grid: { color: isDark ? 'rgba(38, 54, 75, 0.4)' : 'rgba(226, 232, 240, 0.6)' },
-            ticks: { color: isDark ? '#B0BED0' : '#475569', maxTicksLimit: 10 }
+            grid: { color: isDark ? 'rgba(28, 36, 56, 0.5)' : 'rgba(192, 192, 192, 0.3)' },
+            ticks: { color: isDark ? '#A3AEBE' : '#52525B', maxTicksLimit: 10 }
           },
         },
       },
@@ -207,7 +207,7 @@
         labels: ['Cash', 'QR / UPI'],
         datasets: [{
           data: [cachedSplitData.cash_amount, cachedSplitData.qr_amount],
-          backgroundColor: isDark ? ['#0D9488', '#38BDF8'] : ['#0A192F', '#0284C7'],
+          backgroundColor: isDark ? ['#D4FF24', '#1558C9'] : ['#1558C9', '#2A2A2A'],
           borderWidth: 0,
         }],
       },
@@ -218,7 +218,7 @@
           legend: {
             position: 'bottom',
             labels: {
-              color: isDark ? '#F1F5F9' : '#0F172A',
+              color: isDark ? '#F4F6FB' : '#2A2A2A',
               font: { family: 'Inter', size: 12 }
             }
           },

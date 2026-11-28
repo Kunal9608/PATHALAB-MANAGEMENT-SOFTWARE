@@ -8,98 +8,215 @@
   <title>My Profile — Akriti Diagnostics Center</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧪</text></svg>">
 
-  <meta name="description" content="View and update your profile, change password">
+  <meta name="description" content="View and update your profile, security credentials, and account details">
   <link rel="stylesheet" href="/assets/css/tokens.css">
   <link rel="stylesheet" href="/assets/css/components.css">
   <link rel="stylesheet" href="/assets/css/skeleton.css">
   <link rel="stylesheet" href="/assets/css/layout.css">
   <script src="/assets/js/theme.js"></script>
   <style>
+    /* ── Header Banner (mirrors Corporate Billing, Failed Patients, Patients) ── */
+    .profile-header-banner {
+      background: linear-gradient(135deg, #2A2A2A 0%, #1B1B1D 100%);
+      border-radius: var(--radius-lg);
+      padding: 20px 28px;
+      margin-bottom: 24px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      border: 1px solid rgba(192, 192, 192, 0.28);
+      border-bottom: 3px solid #1558C9;
+      box-shadow: var(--shadow-sm);
+    }
+    [data-theme="dark"] .profile-header-banner {
+      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
+      border: 1px solid rgba(212, 255, 36, 0.25);
+    }
+    .profile-header-banner h2 {
+      font-size: var(--text-2xl, 1.5rem);
+      font-weight: 700;
+      font-family: var(--font-display);
+      margin: 0 0 6px;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .profile-header-banner p {
+      font-size: var(--text-sm);
+      opacity: 0.9;
+      margin: 0;
+      color: #E5E5E7;
+      max-width: 640px;
+      line-height: 1.5;
+    }
+    [data-theme="dark"] .profile-header-banner p {
+      color: #E2E8F0;
+    }
+
+    .profile-banner-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill, 999px);
+      background: rgba(21, 88, 201, 0.28);
+      border: 1px solid rgba(147, 197, 253, 0.45);
+      color: #DBEAFE;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    [data-theme="dark"] .profile-banner-pill {
+      background: rgba(212, 255, 36, 0.14);
+      border-color: rgba(212, 255, 36, 0.38);
+      color: #D4FF24;
+    }
+
+    /* ── Main Profile Grid ────────────────────────────────────────────────── */
     .profile-grid {
       display: grid;
-      grid-template-columns: 300px 1fr;
+      grid-template-columns: 340px 1fr;
       gap: 24px;
       align-items: start;
     }
-    @media (max-width: 900px) { .profile-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 960px) {
+      .profile-grid { grid-template-columns: 1fr; }
+    }
 
-    .profile-card {
-      background: var(--color-surface);
-      border: 1px solid var(--color-border);
-      border-radius: var(--radius-lg);
+    /* ── Left Column: Identity Card ───────────────────────────────────────── */
+    .profile-identity-card {
       overflow: hidden;
+    }
+    .profile-identity-card:hover {
+      transform: none;
     }
 
     .profile-hero {
-      background: linear-gradient(135deg, var(--color-primary) 0%, #6B0001 100%);
-      padding: 36px 24px 24px;
+      background: linear-gradient(135deg, #2A2A2A 0%, #1B1B1D 100%);
+      padding: 24px 20px 20px;
       text-align: center;
       position: relative;
+      border-bottom: 3px solid #1558C9;
+    }
+    [data-theme="dark"] .profile-hero {
+      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
+      border-bottom: 1px solid rgba(212, 255, 36, 0.28);
     }
 
     .profile-avatar-wrap {
       position: relative;
-      display: inline-block;
-      margin-bottom: 16px;
+      display: inline-flex;
+      margin-bottom: 14px;
     }
 
     .profile-avatar {
-      width: 80px;
-      height: 80px;
+      width: 82px;
+      height: 82px;
       border-radius: 50%;
-      background: rgba(255,255,255,0.2);
-      border: 3px solid rgba(255,255,255,0.5);
-      color: #fff;
+      background: rgba(21, 88, 201, 0.35);
+      border: 2.5px solid rgba(255, 255, 255, 0.55);
+      color: #ffffff;
       display: flex;
       align-items: center;
       justify-content: center;
       font-family: var(--font-display);
       font-size: 28px;
       font-weight: 700;
-      letter-spacing: -1px;
-      margin: 0 auto;
+      letter-spacing: -0.5px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    [data-theme="dark"] .profile-avatar {
+      background: rgba(212, 255, 36, 0.14);
+      border-color: rgba(212, 255, 36, 0.6);
+      color: #D4FF24;
+      box-shadow: 0 0 24px rgba(212, 255, 36, 0.18);
+    }
+
+    .profile-avatar-dot {
+      position: absolute;
+      right: 3px;
+      bottom: 3px;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: var(--color-success);
+      border: 2.5px solid #1B1B1D;
+    }
+    [data-theme="dark"] .profile-avatar-dot {
+      border-color: #0B0E17;
+    }
+    .profile-avatar-dot.inactive {
+      background: var(--color-error);
     }
 
     .profile-name {
       font-family: var(--font-display);
-      font-size: var(--text-2xl);
+      font-size: var(--text-xl);
       font-weight: 700;
-      color: #fff;
+      color: #ffffff;
       margin-bottom: 4px;
+      word-break: break-word;
+    }
+
+    .profile-email-sub {
+      font-size: var(--text-xs);
+      color: rgba(255, 255, 255, 0.78);
+      margin-bottom: 12px;
+      word-break: break-all;
     }
 
     .profile-role-badge {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: rgba(255,255,255,0.15);
-      color: rgba(255,255,255,0.9);
-      padding: 3px 12px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      color: #ffffff;
+      padding: 4px 12px;
       border-radius: var(--radius-pill);
-      font-size: var(--text-xs);
-      font-weight: 600;
-      letter-spacing: 0.04em;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
       text-transform: uppercase;
+    }
+    [data-theme="dark"] .profile-role-badge {
+      background: rgba(212, 255, 36, 0.14);
+      border-color: rgba(212, 255, 36, 0.35);
+      color: #D4FF24;
     }
 
     .profile-meta {
-      padding: 20px 24px;
+      padding: 12px 18px;
     }
 
     .profile-meta-row {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       gap: 12px;
-      padding: 10px 0;
+      padding: 9px 8px;
       border-bottom: 1px solid var(--color-border);
       font-size: var(--text-sm);
+      border-radius: var(--radius-sm);
+      transition: background var(--transition-fast);
+    }
+    .profile-meta-row:hover {
+      background: var(--color-bg);
+    }
+    [data-theme="dark"] .profile-meta-row:hover {
+      background: var(--surface-elevated);
     }
     .profile-meta-row:last-child { border-bottom: none; }
 
     .profile-meta-icon {
-      width: 32px;
-      height: 32px;
-      border-radius: var(--radius-sm);
+      width: 34px;
+      height: 34px;
+      border-radius: var(--radius-md);
       background: var(--color-primary-tint);
       color: var(--color-primary);
       display: flex;
@@ -107,69 +224,287 @@
       justify-content: center;
       flex-shrink: 0;
     }
+    [data-theme="dark"] .profile-meta-icon {
+      background: rgba(21, 88, 201, 0.2);
+      color: #93C5FD;
+      border: 1px solid rgba(21, 88, 201, 0.35);
+    }
 
+    .profile-meta-body {
+      min-width: 0;
+      flex: 1;
+    }
     .profile-meta-label {
-      font-size: var(--text-xs);
+      font-size: 10.5px;
       color: var(--color-ink-faint);
-      font-weight: 600;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
+      margin-bottom: 1px;
     }
     .profile-meta-value {
-      font-weight: 500;
-      color: var(--color-ink);
-      word-break: break-all;
-    }
-
-    .section-card {
-      background: var(--color-surface);
-      border: 1px solid var(--color-border);
-      border-radius: var(--radius-lg);
-      padding: 28px;
-      margin-bottom: 20px;
-    }
-
-    .section-card-title {
-      font-family: var(--font-display);
-      font-size: var(--text-xl);
       font-weight: 600;
       color: var(--color-ink);
-      margin-bottom: 20px;
-      padding-bottom: 14px;
-      border-bottom: 1px solid var(--color-border);
+      word-break: break-word;
+      font-size: var(--text-sm);
+    }
+
+    /* ── Right Column: Section Cards ──────────────────────────────────────── */
+    .profile-forms-stack {
       display: flex;
-      align-items: center;
-      gap: 10px;
+      flex-direction: column;
+      gap: 24px;
     }
 
-    .section-card-title svg {
-      color: var(--color-primary);
-    }
-
-    .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 2px 10px;
-      border-radius: var(--radius-pill);
-      font-size: var(--text-xs);
-      font-weight: 600;
-    }
-    .status-pill.active   { background: var(--color-success-tint); color: var(--color-success); }
-    .status-pill.inactive { background: var(--color-error-tint);   color: var(--color-error); }
-
-    .password-strength {
-      height: 4px;
-      border-radius: var(--radius-pill);
-      background: var(--color-border);
-      margin-top: 6px;
+    .profile-section-card {
       overflow: hidden;
     }
-    .password-strength-bar {
-      height: 100%;
+    .profile-section-card:hover {
+      transform: none;
+    }
+
+    .section-header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .section-icon-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: var(--radius-md);
+      background: var(--color-primary-tint);
+      color: var(--color-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    [data-theme="dark"] .section-icon-badge {
+      background: rgba(21, 88, 201, 0.2);
+      color: #93C5FD;
+      border: 1px solid rgba(21, 88, 201, 0.35);
+    }
+
+    .section-subtitle {
+      font-size: var(--text-xs);
+      color: var(--color-ink-muted);
+      margin-top: 2px;
+    }
+
+    .card-footer-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .footer-hint {
+      font-size: var(--text-xs);
+      color: var(--color-ink-faint);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* ── Disabled Email Input Lock ────────────────────────────────────────── */
+    .input-locked-wrap {
+      position: relative;
+    }
+    .input-locked-wrap .form-input[disabled] {
+      opacity: 0.72;
+      cursor: not-allowed;
+      padding-right: 92px;
+      background: var(--surface-elevated);
+    }
+    [data-theme="dark"] .input-locked-wrap .form-input[disabled] {
+      background: var(--surface-input);
+    }
+    .input-lock-tag {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--color-ink-muted);
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      padding: 2px 8px;
       border-radius: var(--radius-pill);
-      transition: width 0.3s ease, background 0.3s ease;
-      width: 0%;
+      pointer-events: none;
+    }
+
+    /* ── Segmented Verification Switcher ──────────────────────────────────── */
+    .verify-segmented {
+      display: inline-grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      max-width: 360px;
+      width: 100%;
+    }
+    [data-theme="dark"] .verify-segmented {
+      background: var(--surface-input);
+      border-color: var(--border);
+    }
+
+    .verify-option {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-xs);
+      font-weight: 600;
+      color: var(--color-ink-muted);
+      cursor: pointer;
+      user-select: none;
+      transition: background var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
+    }
+    .verify-option input[type="radio"] {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .verify-option:hover {
+      color: var(--color-ink);
+    }
+    .verify-option.active {
+      background: #1558C9;
+      color: #ffffff;
+      box-shadow: 0 2px 8px rgba(21, 88, 201, 0.28);
+    }
+    [data-theme="dark"] .verify-option.active {
+      background: #D4FF24;
+      color: #030407;
+      font-weight: 700;
+      box-shadow: 0 2px 10px rgba(212, 255, 36, 0.28);
+    }
+
+    /* ── Password Input & Strength Meter ──────────────────────────────────── */
+    .pw-input-wrap {
+      position: relative;
+    }
+    .pw-input-wrap .form-input {
+      padding-right: 42px;
+    }
+    .password-toggle-btn {
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      padding: 4px;
+      cursor: pointer;
+      color: var(--color-ink-muted);
+      display: flex;
+      align-items: center;
+      border-radius: var(--radius-sm);
+      transition: color var(--transition-fast);
+    }
+    .password-toggle-btn:hover {
+      color: var(--color-ink);
+    }
+
+    .password-strength-segments {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 5px;
+      margin-top: 8px;
+    }
+    .pw-seg {
+      height: 5px;
+      border-radius: var(--radius-pill);
+      background: var(--color-border);
+      transition: background 0.25s ease;
+    }
+    .pw-strength-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 6px;
+      font-size: var(--text-xs);
+      color: var(--color-ink-faint);
+    }
+
+    .otp-input-row {
+      display: flex;
+      gap: 10px;
+      align-items: stretch;
+    }
+    .otp-input-row .form-input {
+      flex: 1;
+      font-family: var(--font-mono);
+      letter-spacing: 0.16em;
+    }
+    .otp-timer-pill {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      font-size: var(--text-xs);
+      color: var(--color-ink-muted);
+    }
+
+    /* ── Staff Right-Column Biometric Card ─────────────────────────────────── */
+    .staff-bio-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .staff-bio-tile {
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+    }
+    [data-theme="dark"] .staff-bio-tile {
+      background: var(--surface-input);
+      border-color: var(--border);
+    }
+    .staff-bio-tile.accent-ok { border-left: 3px solid var(--color-success); }
+    .staff-bio-tile.accent-warn { border-left: 3px solid var(--color-warning); }
+    .staff-bio-tile.accent-blue { border-left: 3px solid var(--color-primary); }
+    .staff-bio-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--color-ink-faint);
+      margin-bottom: 4px;
+    }
+    .staff-bio-value {
+      font-size: var(--text-sm);
+      font-weight: 600;
+      color: var(--color-ink);
+      word-break: break-word;
+    }
+
+    @media (max-width: 640px) {
+      .staff-bio-grid {
+        grid-template-columns: 1fr;
+      }
+      .profile-header-banner {
+        padding: 18px 16px;
+      }
+      .card-footer-actions {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .card-footer-actions .btn {
+        width: 100%;
+      }
     }
   </style>
 </head>
@@ -190,137 +525,115 @@
     <div class="offline-banner" role="status"></div>
 
     <main class="page-content">
-      <div class="page-header">
+      <!-- Hero Header Banner (Consistent with Corporate Billing, Failed Registrations, Patients) -->
+      <div class="profile-header-banner">
         <div>
-          <h2 class="page-title">My Profile</h2>
-          <p class="page-subtitle">Manage your account details and security settings</p>
+          <h2>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            My Profile &amp; Account
+            <span class="profile-banner-pill" id="banner-role-pill">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              Loading…
+            </span>
+          </h2>
+          <p id="profile-banner-subtitle">Manage your personal identity, registered contact details, and password security settings</p>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <a href="/admin/settings" class="btn banner-secondary-btn" id="banner-settings-link">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93l-1.41 1.41M4.93 4.93l1.41 1.41M12 2v2M12 20v2M2 12h2M20 12h2M19.07 19.07l-1.41-1.41M4.93 19.07l1.41-1.41"/></svg>
+            Settings
+          </a>
+          <a href="/admin/dashboard" class="btn banner-cta-btn" id="banner-home-link">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+            Dashboard
+          </a>
         </div>
       </div>
 
+      <!-- Clinical Telemetry Ledger Strip -->
+      <div class="ledger-grid" id="profile-kpi-grid">
+        <div class="ledger-item"><span class="skel skel-label skel-w-12"></span><span class="skel skel-kpi skel-w-16" style="margin:6px 0"></span><span class="skel skel-label skel-w-8"></span></div>
+        <div class="ledger-item"><span class="skel skel-label skel-w-12"></span><span class="skel skel-kpi skel-w-16" style="margin:6px 0"></span><span class="skel skel-label skel-w-8"></span></div>
+        <div class="ledger-item"><span class="skel skel-label skel-w-12"></span><span class="skel skel-kpi skel-w-16" style="margin:6px 0"></span><span class="skel skel-label skel-w-8"></span></div>
+        <div class="ledger-item"><span class="skel skel-label skel-w-12"></span><span class="skel skel-kpi skel-w-16" style="margin:6px 0"></span><span class="skel skel-label skel-w-8"></span></div>
+      </div>
+
       <div class="profile-grid">
-        <!-- Left: Profile Card -->
+        <!-- Left: Identity Summary Card -->
         <div>
-          <div class="profile-card">
+          <div class="card profile-identity-card">
             <div class="profile-hero">
               <div class="profile-avatar-wrap">
                 <div class="profile-avatar" id="profile-avatar">—</div>
+                <span class="profile-avatar-dot" id="profile-avatar-dot" title="Account Status"></span>
               </div>
               <div class="profile-name" id="profile-hero-name">Loading…</div>
-              <div style="margin-top:8px">
+              <div class="profile-email-sub" id="profile-hero-email">—</div>
+              <div>
                 <span class="profile-role-badge" id="profile-hero-role">—</span>
               </div>
             </div>
             <div class="profile-meta" id="profile-meta">
-              <!-- Filled by JS -->
               <div class="skel-table-row"><span class="skel skel-text skel-w-full"></span></div>
               <div class="skel-table-row"><span class="skel skel-text skel-w-20"></span></div>
               <div class="skel-table-row"><span class="skel skel-text skel-w-16"></span></div>
+              <div class="skel-table-row"><span class="skel skel-text skel-w-20"></span></div>
             </div>
           </div>
         </div>
 
         <!-- Right: Edit Forms -->
-        <div>
-          <!-- Edit Profile -->
-          <div class="section-card">
-            <div class="section-card-title">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              Edit Profile
+        <div class="profile-forms-stack" id="profile-forms-stack">
+          <!-- Card 1: Personal Information -->
+          <div class="card profile-section-card">
+            <div class="card-header">
+              <div class="section-header-left">
+                <div class="section-icon-badge">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                </div>
+                <div>
+                  <div class="card-title">Personal Information</div>
+                  <div class="section-subtitle">Update your display name and registered mobile number</div>
+                </div>
+              </div>
             </div>
             <form id="profile-form" novalidate>
-              <div class="form-row mb-4">
-                <div class="form-field">
-                  <label class="form-label" for="edit-name">Full Name <span class="required">*</span></label>
-                  <input class="form-input" type="text" id="edit-name" placeholder="Your full name">
+              <div class="card-body">
+                <div class="form-row mb-4">
+                  <div class="form-field">
+                    <label class="form-label" for="edit-name">Full Name <span class="required">*</span></label>
+                    <input class="form-input" type="text" id="edit-name" placeholder="Your full name" autocomplete="name">
+                  </div>
+                  <div class="form-field">
+                    <label class="form-label" for="edit-mobile">Mobile Number</label>
+                    <input class="form-input" type="tel" id="edit-mobile" placeholder="10-digit mobile" maxlength="10" inputmode="numeric" autocomplete="tel">
+                  </div>
                 </div>
                 <div class="form-field">
-                  <label class="form-label" for="edit-mobile">Mobile Number</label>
-                  <input class="form-input" type="tel" id="edit-mobile" placeholder="10-digit mobile" maxlength="10" inputmode="numeric">
+                  <label class="form-label" for="edit-email">Email Address</label>
+                  <div class="input-locked-wrap">
+                    <input class="form-input" type="email" id="edit-email" disabled>
+                    <span class="input-lock-tag">
+                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                      Locked
+                    </span>
+                  </div>
+                  <span class="form-hint">Email address cannot be modified directly. Contact your administrator if a change is required.</span>
                 </div>
               </div>
-              <div class="form-field mb-4">
-                <label class="form-label" for="edit-email">Email Address</label>
-                <input class="form-input" type="email" id="edit-email" disabled style="opacity:0.6;cursor:not-allowed">
-                <span class="form-hint">Email cannot be changed. Contact admin if needed.</span>
-              </div>
-              <button type="button" class="btn btn-primary" id="save-profile-btn">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-                Save Changes
-              </button>
-            </form>
-          </div>
-
-          <!-- Change Password -->
-          <div class="section-card">
-            <div class="section-card-title">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
-              Change Password
-            </div>
-            <form id="password-form" novalidate>
-              <div class="form-field mb-4">
-                <label class="form-label">Verification Method</label>
-                <div style="display:flex;gap:16px;margin-top:4px">
-                  <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;user-select:none">
-                    <input type="radio" name="verify-method" value="password" checked style="accent-color:var(--color-primary)">
-                    Current Password
-                  </label>
-                  <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;user-select:none">
-                    <input type="radio" name="verify-method" value="otp" style="accent-color:var(--color-primary)">
-                    Email OTP
-                  </label>
-                </div>
-              </div>
-
-              <!-- Current Password Input -->
-              <div class="form-field mb-4" id="current-pw-wrapper">
-                <label class="form-label" for="current-pw">Current Password <span class="required">*</span></label>
-                <div style="position: relative;">
-                  <input class="form-input" type="password" id="current-pw" placeholder="Enter current password" autocomplete="current-password" style="padding-right: 40px;">
-                  <button type="button" class="password-toggle-btn" data-target="current-pw" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 0; cursor: pointer; color: var(--color-ink-muted); display: flex; align-items: center;" aria-label="Show password">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              <div class="card-footer card-footer-actions">
+                <span class="footer-hint">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                  Changes apply immediately across your session
+                </span>
+                <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+                  <button type="button" class="btn btn-ghost" id="reset-profile-btn">Reset</button>
+                  <button type="button" class="btn btn-primary" id="save-profile-btn">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                    Save Changes
                   </button>
                 </div>
               </div>
-
-              <!-- OTP Input -->
-              <div class="form-field mb-4" id="otp-wrapper" style="display:none">
-                <label class="form-label" for="otp-code">Email OTP Code <span class="required">*</span></label>
-                <div style="display:flex;gap:8px">
-                  <input class="form-input" type="text" id="otp-code" placeholder="6-digit OTP code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" style="flex:1">
-                  <button type="button" class="btn btn-secondary" id="request-pw-otp-btn" style="flex-shrink:0;height:36px;font-size:12px;padding:0 12px">
-                    Send OTP
-                  </button>
-                </div>
-                <div id="pw-otp-timer-container" style="display:none;margin-top:6px;font-size:12px;color:var(--color-ink-light);">
-                  <span id="pw-otp-timer-text">Resend OTP in 60s</span>
-                </div>
-              </div>
-              <div class="form-field mb-4">
-                <label class="form-label" for="new-pw">New Password <span class="required">*</span></label>
-                <div style="position: relative;">
-                  <input class="form-input" type="password" id="new-pw" placeholder="Min 6 chars, letter + digit" autocomplete="new-password" style="padding-right: 40px;">
-                  <button type="button" class="password-toggle-btn" data-target="new-pw" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 0; cursor: pointer; color: var(--color-ink-muted); display: flex; align-items: center;" aria-label="Show password">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                  </button>
-                </div>
-                <div class="password-strength" id="pw-strength-wrap" style="margin-top: 6px;">
-                  <div class="password-strength-bar" id="pw-strength-bar"></div>
-                </div>
-                <span class="form-hint" id="pw-strength-label">Enter a password</span>
-              </div>
-              <div class="form-field mb-6">
-                <label class="form-label" for="confirm-pw">Confirm New Password <span class="required">*</span></label>
-                <div style="position: relative;">
-                  <input class="form-input" type="password" id="confirm-pw" placeholder="Repeat new password" autocomplete="new-password" style="padding-right: 40px;">
-                  <button type="button" class="password-toggle-btn" data-target="confirm-pw" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 0; cursor: pointer; color: var(--color-ink-muted); display: flex; align-items: center;" aria-label="Show password">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                  </button>
-                </div>
-              </div>
-              <button type="button" class="btn btn-primary" id="change-pw-btn">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                Update Password
-              </button>
             </form>
           </div>
         </div>
@@ -340,37 +653,182 @@
   const me = await Shell.init({ pageTitle: 'My Profile' });
   if (!me) return;
 
-  // ── Populate hero & meta ───────────────────────────────────────────────────
-  const initials = (me.name || 'U').split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
-  document.getElementById('profile-avatar').textContent = initials;
-  document.getElementById('profile-hero-name').textContent = me.name || '—';
-  document.getElementById('profile-hero-role').textContent = me.role === 'admin' ? '👑 Administrator' : '🧑‍⚕️ Staff';
+  function getInitials(name) {
+    return (name || 'U')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(w => w[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2) || 'U';
+  }
+
+  function formatScope(scope) {
+    if (!scope) return 'Standard';
+    const map = {
+      all: 'All Lab Records',
+      own: 'Creator Isolated (Own)',
+      department: 'Department',
+    };
+    return map[scope] || String(scope).replace(/_/g, ' ');
+  }
+
+  // ── Configure banner links by role ─────────────────────────────────────────
+  const isAdmin = me.role === 'admin';
+  const roleLabel = isAdmin ? 'Administrator' : 'Staff';
+  const settingsLink = document.getElementById('banner-settings-link');
+  const homeLink = document.getElementById('banner-home-link');
+  const rolePill = document.getElementById('banner-role-pill');
+  const bannerSubtitle = document.getElementById('profile-banner-subtitle');
+
+  if (!isAdmin && bannerSubtitle) {
+    bannerSubtitle.textContent = 'Manage your personal identity and registered contact details';
+  }
+
+  if (settingsLink) settingsLink.href = isAdmin ? '/admin/settings' : '/staff/settings';
+  if (homeLink) {
+    homeLink.href = isAdmin ? '/admin/dashboard' : '/staff/patients';
+    homeLink.innerHTML = isAdmin
+      ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg> Dashboard`
+      : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg> Patients`;
+  }
+  if (rolePill) {
+    rolePill.innerHTML = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> ${escapeHtml(roleLabel)}`;
+  }
+
+  // ── Populate KPI Ledger Strip ──────────────────────────────────────────────
+  function renderProfileLedger(user) {
+    const kpiGrid = document.getElementById('profile-kpi-grid');
+    if (!kpiGrid) return;
+    const activeBadge = user.is_active
+      ? `<span class="badge badge-success" style="font-size:13px;padding:4px 10px"><span class="badge-dot"></span>Active</span>`
+      : `<span class="badge badge-error" style="font-size:13px;padding:4px 10px"><span class="badge-dot"></span>Inactive</span>`;
+
+    const faceBadge = user.face_registered
+      ? `<span class="badge badge-success" style="font-size:13px;padding:4px 10px"><span class="badge-dot"></span>Enrolled</span>`
+      : `<span class="badge badge-warning" style="font-size:13px;padding:4px 10px"><span class="badge-dot"></span>Pending</span>`;
+
+    const identifier = user.staff_code || (user.id ? String(user.id).slice(0, 8).toUpperCase() : '—');
+
+    kpiGrid.innerHTML = `
+      <div class="ledger-item">
+        <div class="ledger-label">Account Role</div>
+        <div class="ledger-value" style="font-size:var(--text-xl);font-family:var(--font-display)">${escapeHtml(user.role === 'admin' ? 'Administrator' : 'Staff')}</div>
+        <div class="ledger-sub">${escapeHtml(formatScope(user.view_scope))}</div>
+      </div>
+      <div class="ledger-item">
+        <div class="ledger-label">Account Status</div>
+        <div style="margin:2px 0 4px">${activeBadge}</div>
+        <div class="ledger-sub">${user.created_at ? 'Since ' + escapeHtml(formatDate(user.created_at)) : 'Verified account'}</div>
+      </div>
+      <div class="ledger-item">
+        <div class="ledger-label">Biometric Face ID</div>
+        <div style="margin:2px 0 4px">${faceBadge}</div>
+        <div class="ledger-sub">Markify attendance kiosk</div>
+      </div>
+      <div class="ledger-item">
+        <div class="ledger-label">${user.staff_code ? 'Staff Code' : 'Account ID'}</div>
+        <div class="ledger-value tabular" style="font-size:var(--text-xl)">${escapeHtml(identifier)}</div>
+        <div class="ledger-sub">Directory reference</div>
+      </div>
+    `;
+  }
+
+  // ── Populate Hero & Identity Meta ──────────────────────────────────────────
+  function renderIdentityCard(user) {
+    document.getElementById('profile-avatar').textContent = getInitials(user.name);
+    const dot = document.getElementById('profile-avatar-dot');
+    if (dot) dot.className = 'profile-avatar-dot' + (user.is_active ? '' : ' inactive');
+
+    document.getElementById('profile-hero-name').textContent = user.name || '—';
+    document.getElementById('profile-hero-email').textContent = user.email || '—';
+    document.getElementById('profile-hero-role').textContent = user.role === 'admin' ? 'Administrator' : 'Staff Member';
+
+    const metaRows = [
+      {
+        label: 'Mobile Number',
+        value: escapeHtml(user.mobile || 'Not set'),
+        icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07A19.5 19.5 0 013.07 9.79 19.79 19.79 0 011.1 1.16 2 2 0 013.09 0h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L7.09 7.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 14.92z"/></svg>`,
+      },
+    ];
+
+    if (user.staff_code) {
+      metaRows.push({
+        label: 'Staff Code',
+        value: `<span class="font-mono">${escapeHtml(user.staff_code)}</span>`,
+        icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/></svg>`,
+      });
+    }
+
+    if (user.dob) {
+      metaRows.push({
+        label: 'Date of Birth',
+        value: escapeHtml(formatDate(user.dob)),
+        icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`,
+      });
+    }
+
+    if (user.aadhar_last4) {
+      metaRows.push({
+        label: 'Aadhaar Reference',
+        value: `<span class="font-mono">•••• •••• ${escapeHtml(user.aadhar_last4)}</span>`,
+        icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+      });
+    }
+
+    metaRows.push({
+      label: 'Access Scope',
+      value: escapeHtml(formatScope(user.view_scope)),
+      icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+    });
+
+    if (user.created_at) {
+      metaRows.push({
+        label: 'Member Since',
+        value: escapeHtml(formatDate(user.created_at)),
+        icon: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`,
+      });
+    }
+
+    document.getElementById('profile-meta').innerHTML = metaRows.map(row => `
+      <div class="profile-meta-row">
+        <div class="profile-meta-icon">${row.icon}</div>
+        <div class="profile-meta-body">
+          <div class="profile-meta-label">${row.label}</div>
+          <div class="profile-meta-value">${row.value}</div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  renderProfileLedger(me);
+  renderIdentityCard(me);
 
   // ── Google reCAPTCHA v3 Setup ──────────────────────────────────────────────
   let recaptchaKey = null;
   let recaptchaEnabled = false;
 
   async function getRecaptchaToken(actionName) {
-    if (!recaptchaEnabled || !recaptchaKey) return null;
+    if (!recaptchaEnabled || !recaptchaKey || typeof grecaptcha === 'undefined') return null;
     return new Promise((resolve) => {
-      grecaptcha.ready(function() {
-        grecaptcha.execute(recaptchaKey, {action: actionName}).then(function(token) {
+      grecaptcha.ready(function () {
+        grecaptcha.execute(recaptchaKey, { action: actionName }).then(function (token) {
           resolve(token);
         }).catch(err => {
-          console.error("reCAPTCHA execution error:", err);
+          console.error('reCAPTCHA execution error:', err);
           resolve(null);
         });
       });
     });
   }
 
-  // Load Settings and optionally load reCAPTCHA script
   try {
     const settings = await API.get('/api/v1/settings/lab/public', { silent: true });
     recaptchaKey = settings.recaptcha_site_key;
     recaptchaEnabled = settings.recaptcha_enabled;
-    
-    if (recaptchaEnabled && recaptchaKey) {
+
+    if (recaptchaEnabled && recaptchaKey && !document.querySelector('script[src*="google.com/recaptcha/api.js"]')) {
       const script = document.createElement('script');
       script.src = `https://www.google.com/recaptcha/api.js?render=${recaptchaKey}`;
       script.async = true;
@@ -378,83 +836,33 @@
       document.head.appendChild(script);
     }
   } catch (err) {
-    console.error("Failed to load settings/recaptcha:", err);
+    console.error('Failed to load settings/recaptcha:', err);
   }
 
-  // Fill meta section
-  document.getElementById('profile-meta').innerHTML = `
-    <div class="profile-meta-row">
-      <div class="profile-meta-icon">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-      </div>
-      <div>
-        <div class="profile-meta-label">Full Name</div>
-        <div class="profile-meta-value">${escapeHtml(me.name || '—')}</div>
-      </div>
-    </div>
-    <div class="profile-meta-row">
-      <div class="profile-meta-icon">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-      </div>
-      <div>
-        <div class="profile-meta-label">Email</div>
-        <div class="profile-meta-value">${escapeHtml(me.email || '—')}</div>
-      </div>
-    </div>
-    <div class="profile-meta-row">
-      <div class="profile-meta-icon">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07A19.5 19.5 0 013.07 9.79 19.79 19.79 0 011.1 1.16 2 2 0 013.09 0h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L7.09 7.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 14.92z"/></svg>
-      </div>
-      <div>
-        <div class="profile-meta-label">Mobile</div>
-        <div class="profile-meta-value">${escapeHtml(me.mobile || '—')}</div>
-      </div>
-    </div>
-    <div class="profile-meta-row">
-      <div class="profile-meta-icon">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93l-1.41 1.41M4.93 4.93l1.41 1.41M12 2v2M12 20v2M2 12h2M20 12h2M19.07 19.07l-1.41-1.41M4.93 19.07l1.41-1.41"/></svg>
-      </div>
-      <div>
-        <div class="profile-meta-label">Role</div>
-        <div class="profile-meta-value" style="text-transform:capitalize">${escapeHtml(me.role || '—')}</div>
-      </div>
-    </div>
-    <div class="profile-meta-row">
-      <div class="profile-meta-icon">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-      </div>
-      <div>
-        <div class="profile-meta-label">Account Status</div>
-        <div>
-          <span class="status-pill ${me.is_active ? 'active' : 'inactive'}">
-            ${me.is_active ? '● Active' : '● Inactive'}
-          </span>
-        </div>
-      </div>
-    </div>
-    ${me.created_at ? `
-    <div class="profile-meta-row">
-      <div class="profile-meta-icon">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-      </div>
-      <div>
-        <div class="profile-meta-label">Member Since</div>
-        <div class="profile-meta-value">${formatDate(me.created_at)}</div>
-      </div>
-    </div>` : ''}
-  `;
+  // ── Pre-fill & Reset Edit Form ─────────────────────────────────────────────
+  function fillEditForm(user) {
+    document.getElementById('edit-name').value = user.name || '';
+    document.getElementById('edit-email').value = user.email || '';
+    document.getElementById('edit-mobile').value = user.mobile || '';
+  }
+  fillEditForm(me);
 
-  // ── Pre-fill edit form ─────────────────────────────────────────────────────
-  document.getElementById('edit-name').value   = me.name  || '';
-  document.getElementById('edit-email').value  = me.email || '';
-  document.getElementById('edit-mobile').value = me.mobile || '';
+  document.getElementById('reset-profile-btn').addEventListener('click', () => {
+    fillEditForm(me);
+    Toast.show('Form reset to saved profile values', 'info');
+  });
 
   // ── Save Profile ───────────────────────────────────────────────────────────
+  const SAVE_BTN_HTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Changes`;
+
   document.getElementById('save-profile-btn').addEventListener('click', async () => {
-    const name   = document.getElementById('edit-name').value.trim();
+    const name = document.getElementById('edit-name').value.trim();
     const mobile = document.getElementById('edit-mobile').value.trim();
     if (!name) { Toast.show('Name is required', 'warning'); return; }
-    if (mobile && !/^[6-9]\d{9}$/.test(mobile)) { Toast.show('Enter a valid 10-digit mobile number', 'error'); return; }
+    if (mobile && !/^[6-9]\d{9}$/.test(mobile)) {
+      Toast.show('Enter a valid 10-digit mobile number', 'error');
+      return;
+    }
 
     const btn = document.getElementById('save-profile-btn');
     btn.setAttribute('aria-busy', 'true');
@@ -462,165 +870,399 @@
 
     try {
       const updated = await API.patch('/api/v1/auth/me/profile', { name, mobile: mobile || undefined });
-      // Refresh sidebar avatar
-      const av = document.getElementById('profile-avatar');
-      if (av) av.textContent = (updated.name || 'U').split(' ').map(w => w[0]).join('').toUpperCase().slice(0, 2);
-      document.getElementById('profile-hero-name').textContent = updated.name || '—';
+      me.name = updated.name;
+      me.mobile = updated.mobile;
+      window._me = me;
+      localStorage.setItem('akriti_current_user', JSON.stringify(me));
+
+      renderIdentityCard(me);
+      fillEditForm(me);
+
+      // Refresh sidebar user display
+      const sidebarName = document.querySelector('#sidebar-user-area .user-name');
+      const sidebarAvatar = document.querySelector('#sidebar-user-area .user-avatar');
+      if (sidebarName) sidebarName.textContent = me.name || 'User';
+      if (sidebarAvatar) sidebarAvatar.textContent = getInitials(me.name);
+
       Toast.show('Profile updated successfully', 'success');
     } catch (err) {
       Toast.show(err.message || 'Failed to update profile', 'error');
     } finally {
       btn.removeAttribute('aria-busy');
-      btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Changes`;
+      btn.innerHTML = SAVE_BTN_HTML;
     }
   });
 
-  // ── Password strength indicator ────────────────────────────────────────────
-  document.getElementById('new-pw').addEventListener('input', e => {
-    const pw = e.target.value;
-    const bar = document.getElementById('pw-strength-bar');
-    const lbl = document.getElementById('pw-strength-label');
-    if (!pw) { bar.style.width = '0%'; lbl.textContent = 'Enter a password'; return; }
-    let score = 0;
-    if (pw.length >= 6)  score++;
-    if (pw.length >= 10) score++;
-    if (/[A-Z]/.test(pw)) score++;
-    if (/\d/.test(pw))    score++;
-    if (/[^A-Za-z0-9]/.test(pw)) score++;
-    const colors = ['#9A0002','#B8792D','#B8792D','#3F7D58','#3F7D58'];
-    const labels = ['Too short','Weak','Fair','Good','Strong'];
-    bar.style.width  = (score * 20) + '%';
-    bar.style.background = colors[score - 1] || '#9A0002';
-    lbl.textContent = labels[score - 1] || 'Too short';
-  });
+  // ── Password Strength, Verification & Submit (Admin only; never rendered in DOM for staff) ─
+  const formsStack = document.getElementById('profile-forms-stack');
+  if (isAdmin && formsStack) {
+    const secCard = document.createElement('div');
+    secCard.className = 'card profile-section-card';
+    secCard.id = 'security-password-card';
+    secCard.innerHTML = `
+      <div class="card-header">
+        <div class="section-header-left">
+          <div class="section-icon-badge">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
+          </div>
+          <div>
+            <div class="card-title">Security &amp; Password</div>
+            <div class="section-subtitle">Verify via current password or email OTP before setting a new password</div>
+          </div>
+        </div>
+      </div>
+      <form id="password-form" novalidate>
+        <div class="card-body">
+          <div class="form-field mb-4">
+            <label class="form-label">Verification Method</label>
+            <div class="verify-segmented" id="verify-segmented">
+              <label class="verify-option active" data-verify-option="password">
+                <input type="radio" name="verify-method" value="password" checked>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                Current Password
+              </label>
+              <label class="verify-option" data-verify-option="otp">
+                <input type="radio" name="verify-method" value="otp">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                Email OTP
+              </label>
+            </div>
+          </div>
 
-  // ── Change Password ────────────────────────────────────────────────────────
-  const verifyRadios = document.querySelectorAll('input[name="verify-method"]');
-  const currentPwWrapper = document.getElementById('current-pw-wrapper');
-  const otpWrapper = document.getElementById('otp-wrapper');
-  const requestPwOtpBtn = document.getElementById('request-pw-otp-btn');
+          <div class="form-field mb-4" id="current-pw-wrapper">
+            <label class="form-label" for="current-pw">Current Password <span class="required">*</span></label>
+            <div class="pw-input-wrap">
+              <input class="form-input" type="password" id="current-pw" placeholder="Enter current password" autocomplete="current-password">
+              <button type="button" class="password-toggle-btn" data-target="current-pw" aria-label="Show password">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
 
-  verifyRadios.forEach(radio => {
-    radio.addEventListener('change', () => {
-      if (radio.value === 'password') {
+          <div class="form-field mb-4" id="otp-wrapper" style="display:none">
+            <label class="form-label" for="otp-code">Email OTP Code <span class="required">*</span></label>
+            <div class="otp-input-row">
+              <input class="form-input" type="text" id="otp-code" placeholder="6-digit OTP" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+              <button type="button" class="btn btn-secondary" id="request-pw-otp-btn" style="height:42px;flex-shrink:0;">
+                Send OTP
+              </button>
+            </div>
+            <div class="otp-timer-pill" id="pw-otp-timer-container">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span id="pw-otp-timer-text">Resend OTP in 60s</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-field">
+              <label class="form-label" for="new-pw">New Password <span class="required">*</span></label>
+              <div class="pw-input-wrap">
+                <input class="form-input" type="password" id="new-pw" placeholder="Min 6 chars, letter + digit" autocomplete="new-password">
+                <button type="button" class="password-toggle-btn" data-target="new-pw" aria-label="Show password">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+              <div class="password-strength-segments" id="pw-strength-segments" aria-hidden="true">
+                <span class="pw-seg"></span>
+                <span class="pw-seg"></span>
+                <span class="pw-seg"></span>
+                <span class="pw-seg"></span>
+                <span class="pw-seg"></span>
+              </div>
+              <div class="pw-strength-row">
+                <span>Use 6+ chars with letters &amp; digits</span>
+                <strong id="pw-strength-label">Enter a password</strong>
+              </div>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label" for="confirm-pw">Confirm New Password <span class="required">*</span></label>
+              <div class="pw-input-wrap">
+                <input class="form-input" type="password" id="confirm-pw" placeholder="Repeat new password" autocomplete="new-password">
+                <button type="button" class="password-toggle-btn" data-target="confirm-pw" aria-label="Show password">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+              <span class="form-hint" id="pw-match-hint">Re-enter your new password to confirm</span>
+            </div>
+          </div>
+        </div>
+        <div class="card-footer card-footer-actions">
+          <span class="footer-hint">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            Updating your password revokes all other active sessions
+          </span>
+          <button type="button" class="btn btn-primary" id="change-pw-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            Update Password
+          </button>
+        </div>
+      </form>
+    `;
+    formsStack.appendChild(secCard);
+
+    const strengthSegments = Array.from(secCard.querySelectorAll('#pw-strength-segments .pw-seg'));
+    const strengthLabel = secCard.querySelector('#pw-strength-label');
+    const newPwInput = secCard.querySelector('#new-pw');
+    const confirmPwInput = secCard.querySelector('#confirm-pw');
+    const matchHint = secCard.querySelector('#pw-match-hint');
+
+    function updateStrengthUI(pw) {
+      if (!pw) {
+        strengthSegments.forEach(s => { s.style.background = 'var(--color-border)'; });
+        strengthLabel.textContent = 'Enter a password';
+        strengthLabel.style.color = 'var(--color-ink-faint)';
+        return;
+      }
+      let score = 0;
+      if (pw.length >= 6) score++;
+      if (pw.length >= 10) score++;
+      if (/[A-Z]/.test(pw)) score++;
+      if (/\d/.test(pw)) score++;
+      if (/[^A-Za-z0-9]/.test(pw)) score++;
+
+      const colors = ['var(--color-error)', 'var(--color-warning)', 'var(--color-warning)', 'var(--color-primary)', 'var(--color-success)'];
+      const labels = ['Too short', 'Weak', 'Fair', 'Good', 'Strong'];
+      const activeColor = colors[score - 1] || 'var(--color-error)';
+
+      strengthSegments.forEach((seg, idx) => {
+        seg.style.background = idx < score ? activeColor : 'var(--color-border)';
+      });
+      strengthLabel.textContent = labels[score - 1] || 'Too short';
+      strengthLabel.style.color = activeColor;
+    }
+
+    function updateMatchUI() {
+      const newPw = newPwInput.value;
+      const conf = confirmPwInput.value;
+      if (!conf) {
+        matchHint.textContent = 'Re-enter your new password to confirm';
+        matchHint.style.color = 'var(--color-ink-faint)';
+        return;
+      }
+      if (newPw === conf) {
+        matchHint.textContent = 'Passwords match';
+        matchHint.style.color = 'var(--color-success)';
+      } else {
+        matchHint.textContent = 'Passwords do not match';
+        matchHint.style.color = 'var(--color-error)';
+      }
+    }
+
+    newPwInput.addEventListener('input', e => {
+      updateStrengthUI(e.target.value);
+      updateMatchUI();
+    });
+    confirmPwInput.addEventListener('input', updateMatchUI);
+
+    // ── Verification Method Switcher ─────────────────────────────────────────
+    const verifyRadios = document.querySelectorAll('input[name="verify-method"]');
+    const verifyOptions = document.querySelectorAll('.verify-option');
+    const currentPwWrapper = document.getElementById('current-pw-wrapper');
+    const otpWrapper = document.getElementById('otp-wrapper');
+    const requestPwOtpBtn = document.getElementById('request-pw-otp-btn');
+
+    function syncVerifyMethodUI(method) {
+      verifyOptions.forEach(opt => {
+        opt.classList.toggle('active', opt.getAttribute('data-verify-option') === method);
+      });
+      if (method === 'password') {
         currentPwWrapper.style.display = 'block';
         otpWrapper.style.display = 'none';
       } else {
         currentPwWrapper.style.display = 'none';
         otpWrapper.style.display = 'block';
       }
+    }
+
+    verifyRadios.forEach(radio => {
+      radio.addEventListener('change', () => syncVerifyMethodUI(radio.value));
     });
-  });
 
-  let pwOtpTimerInterval = null;
-  let pwOtpDeadline = 0;
-  const pwOtpTimerContainer = document.getElementById('pw-otp-timer-container');
-  const pwOtpTimerText = document.getElementById('pw-otp-timer-text');
+    // ── OTP Request & Timer ──────────────────────────────────────────────────
+    let pwOtpTimerInterval = null;
+    let pwOtpDeadline = 0;
+    const pwOtpTimerContainer = document.getElementById('pw-otp-timer-container');
+    const pwOtpTimerText = document.getElementById('pw-otp-timer-text');
 
-  function updatePwOtpTimerDisplay() {
-    const remaining = Math.max(0, Math.ceil((pwOtpDeadline - Date.now()) / 1000));
-    if (remaining <= 0) {
-      if (pwOtpTimerInterval) {
-        clearInterval(pwOtpTimerInterval);
-        pwOtpTimerInterval = null;
-      }
-      pwOtpDeadline = 0;
-      if (pwOtpTimerContainer) pwOtpTimerContainer.style.display = 'none';
-      requestPwOtpBtn.disabled = false;
-      requestPwOtpBtn.textContent = 'Resend OTP';
-    } else {
-      if (pwOtpTimerContainer) pwOtpTimerContainer.style.display = 'block';
-      if (pwOtpTimerText) pwOtpTimerText.textContent = `Resend OTP in ${remaining}s`;
-      requestPwOtpBtn.disabled = true;
-      requestPwOtpBtn.textContent = 'Resend OTP';
-    }
-  }
-
-  function startPwOtpTimer(durationSeconds = 60) {
-    if (pwOtpTimerInterval) clearInterval(pwOtpTimerInterval);
-    pwOtpDeadline = Date.now() + durationSeconds * 1000;
-    updatePwOtpTimerDisplay();
-    pwOtpTimerInterval = setInterval(updatePwOtpTimerDisplay, 1000);
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && pwOtpDeadline > 0) {
-      updatePwOtpTimerDisplay();
-    }
-  });
-
-  requestPwOtpBtn.addEventListener('click', async () => {
-    if (requestPwOtpBtn.disabled) return;
-    requestPwOtpBtn.setAttribute('aria-busy', 'true');
-    requestPwOtpBtn.disabled = true;
-    requestPwOtpBtn.textContent = 'Sending...';
-    try {
-      const recaptcha_token = await getRecaptchaToken('otp_request');
-      await API.post('/api/v1/auth/otp/request', { email: me.email, purpose: 'password_change', recaptcha_token });
-      Toast.show('OTP request accepted. Please check your registered email.', 'success');
-      startPwOtpTimer(60);
-    } catch (err) {
-      const errMsg = err.message || 'Failed to send OTP';
-      Toast.show(errMsg, 'error');
-      // If server returned cooldown wait message, honor the server's remaining duration
-      const match = errMsg.match(/wait (\d+) second/i);
-      if (match && match[1]) {
-        startPwOtpTimer(parseInt(match[1], 10));
-      } else if (pwOtpDeadline <= Date.now()) {
+    function updatePwOtpTimerDisplay() {
+      const remaining = Math.max(0, Math.ceil((pwOtpDeadline - Date.now()) / 1000));
+      if (remaining <= 0) {
+        if (pwOtpTimerInterval) {
+          clearInterval(pwOtpTimerInterval);
+          pwOtpTimerInterval = null;
+        }
+        pwOtpDeadline = 0;
+        if (pwOtpTimerContainer) pwOtpTimerContainer.style.display = 'none';
         requestPwOtpBtn.disabled = false;
-        requestPwOtpBtn.textContent = 'Send OTP';
+        requestPwOtpBtn.textContent = 'Resend OTP';
+      } else {
+        if (pwOtpTimerContainer) pwOtpTimerContainer.style.display = 'flex';
+        if (pwOtpTimerText) pwOtpTimerText.textContent = `Resend OTP in ${remaining}s`;
+        requestPwOtpBtn.disabled = true;
+        requestPwOtpBtn.textContent = 'Resend OTP';
       }
-    } finally {
-      requestPwOtpBtn.removeAttribute('aria-busy');
-    }
-  });
-
-  document.getElementById('change-pw-btn').addEventListener('click', async () => {
-    const method    = document.querySelector('input[name="verify-method"]:checked').value;
-    const currentPw = document.getElementById('current-pw').value.trim();
-    const otpCode   = document.getElementById('otp-code').value.trim();
-    const newPw     = document.getElementById('new-pw').value;
-    const confirmPw = document.getElementById('confirm-pw').value;
-
-    if (method === 'password' && !currentPw) { Toast.show('Current password is required', 'warning'); return; }
-    if (method === 'otp' && !otpCode)        { Toast.show('OTP verification code is required', 'warning'); return; }
-    if (!newPw || !confirmPw)                { Toast.show('New password fields are required', 'warning'); return; }
-    if (newPw !== confirmPw)                 { Toast.show('New passwords do not match', 'error'); return; }
-    if (newPw.length < 6 || newPw.length > 13) { Toast.show('Password must be between 6 and 13 characters', 'error'); return; }
-    if (!/[A-Za-z]/.test(newPw) || !/\d/.test(newPw)) {
-      Toast.show('Password must contain at least one letter and one digit', 'error'); return;
     }
 
-    const btn = document.getElementById('change-pw-btn');
-    btn.setAttribute('aria-busy', 'true');
-    btn.innerHTML = `<span class="btn-loading-spinner"></span> Updating…`;
-
-    const payload = { new_password: newPw };
-    if (method === 'password') {
-      payload.current_password = currentPw;
-    } else {
-      payload.otp_code = otpCode;
+    function startPwOtpTimer(durationSeconds = 60) {
+      if (pwOtpTimerInterval) clearInterval(pwOtpTimerInterval);
+      pwOtpDeadline = Date.now() + durationSeconds * 1000;
+      updatePwOtpTimerDisplay();
+      pwOtpTimerInterval = setInterval(updatePwOtpTimerDisplay, 1000);
     }
 
-    try {
-      await API.post('/api/v1/auth/me/change-password', payload);
-      document.getElementById('password-form').reset();
-      document.getElementById('pw-strength-bar').style.width = '0%';
-      document.getElementById('pw-strength-label').textContent = 'Enter a password';
-      
-      // Reset inputs visibility
-      currentPwWrapper.style.display = 'block';
-      otpWrapper.style.display = 'none';
-      document.querySelector('input[name="verify-method"][value="password"]').checked = true;
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && pwOtpDeadline > 0) {
+        updatePwOtpTimerDisplay();
+      }
+    });
 
-      Toast.show('Password changed successfully', 'success');
-    } catch (err) {
-      Toast.show(err.message || 'Failed to change password', 'error');
-    } finally {
-      btn.removeAttribute('aria-busy');
-      btn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> Update Password`;
+    requestPwOtpBtn.addEventListener('click', async () => {
+      if (requestPwOtpBtn.disabled) return;
+      requestPwOtpBtn.setAttribute('aria-busy', 'true');
+      requestPwOtpBtn.disabled = true;
+      requestPwOtpBtn.textContent = 'Sending...';
+      try {
+        const recaptcha_token = await getRecaptchaToken('otp_request');
+        await API.post('/api/v1/auth/otp/request', { email: me.email, purpose: 'password_change', recaptcha_token });
+        Toast.show('OTP request accepted. Please check your registered email.', 'success');
+        startPwOtpTimer(60);
+      } catch (err) {
+        const errMsg = err.message || 'Failed to send OTP';
+        Toast.show(errMsg, 'error');
+        const match = errMsg.match(/wait (\d+) second/i);
+        if (match && match[1]) {
+          startPwOtpTimer(parseInt(match[1], 10));
+        } else if (pwOtpDeadline <= Date.now()) {
+          requestPwOtpBtn.disabled = false;
+          requestPwOtpBtn.textContent = 'Send OTP';
+        }
+      } finally {
+        requestPwOtpBtn.removeAttribute('aria-busy');
+      }
+    });
+
+    // ── Change Password Submit ───────────────────────────────────────────────
+    const CHANGE_PW_BTN_HTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg> Update Password`;
+
+    document.getElementById('change-pw-btn').addEventListener('click', async () => {
+      const method = document.querySelector('input[name="verify-method"]:checked').value;
+      const currentPw = document.getElementById('current-pw').value.trim();
+      const otpCode = document.getElementById('otp-code').value.trim();
+      const newPw = newPwInput.value;
+      const confirmPw = confirmPwInput.value;
+
+      if (method === 'password' && !currentPw) { Toast.show('Current password is required', 'warning'); return; }
+      if (method === 'otp' && !otpCode) { Toast.show('OTP verification code is required', 'warning'); return; }
+      if (!newPw || !confirmPw) { Toast.show('New password fields are required', 'warning'); return; }
+      if (newPw !== confirmPw) { Toast.show('New passwords do not match', 'error'); return; }
+      if (newPw.length < 6 || newPw.length > 128) {
+        Toast.show('Password must be between 6 and 128 characters', 'error');
+        return;
+      }
+      if (!/[A-Za-z]/.test(newPw) || !/\d/.test(newPw)) {
+        Toast.show('Password must contain at least one letter and one digit', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('change-pw-btn');
+      btn.setAttribute('aria-busy', 'true');
+      btn.innerHTML = `<span class="btn-loading-spinner"></span> Updating…`;
+
+      const payload = { new_password: newPw };
+      if (method === 'password') {
+        payload.current_password = currentPw;
+      } else {
+        payload.otp_code = otpCode;
+      }
+
+      try {
+        await API.post('/api/v1/auth/me/change-password', payload);
+        document.getElementById('password-form').reset();
+        updateStrengthUI('');
+        updateMatchUI();
+        document.querySelector('input[name="verify-method"][value="password"]').checked = true;
+        syncVerifyMethodUI('password');
+
+        Toast.show('Password changed successfully', 'success');
+      } catch (err) {
+        Toast.show(err.message || 'Failed to change password', 'error');
+      } finally {
+        btn.removeAttribute('aria-busy');
+        btn.innerHTML = CHANGE_PW_BTN_HTML;
+      }
+    });
+  } else if (!isAdmin && formsStack) {
+    // ── Staff-only Biometric Face ID & Attendance Card ───────────────────────
+    const bioCard = document.createElement('div');
+    bioCard.className = 'card profile-section-card';
+    bioCard.id = 'staff-biometric-card';
+
+    function renderStaffBiometricCard(user) {
+      const enrolled = !!user.face_registered;
+      const statusBadgeHtml = enrolled
+        ? `<span class="badge badge-success"><span class="badge-dot"></span>Enrolled</span>`
+        : `<span class="badge badge-warning"><span class="badge-dot"></span>Pending Setup</span>`;
+
+      bioCard.innerHTML = `
+        <div class="card-header">
+          <div class="section-header-left">
+            <div class="section-icon-badge">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            </div>
+            <div>
+              <div class="card-title">Biometric Face ID &amp; Attendance</div>
+              <div class="section-subtitle">Markify shift attendance verification status</div>
+            </div>
+          </div>
+          ${statusBadgeHtml}
+        </div>
+        <div class="card-body">
+          <div class="staff-bio-grid">
+            <div class="staff-bio-tile ${enrolled ? 'accent-ok' : 'accent-warn'}">
+              <div class="staff-bio-label">Biometric Status</div>
+              <div class="staff-bio-value">${enrolled ? 'Face Verified & Active' : 'Pending Face Enrollment'}</div>
+            </div>
+            <div class="staff-bio-tile accent-blue">
+              <div class="staff-bio-label">Attendance System</div>
+              <div class="staff-bio-value">Markify Kiosk Check-In</div>
+            </div>
+          </div>
+        </div>
+        <div class="card-footer card-footer-actions">
+          <span class="footer-hint">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            ${enrolled ? 'Your face biometric is synced with the Markify kiosk' : 'Complete one-time face registration before starting your shift'}
+          </span>
+          ${enrolled
+            ? `<a href="/attendance-kiosk" class="btn btn-secondary" data-no-spa>Open Attendance Kiosk</a>`
+            : `<button type="button" class="btn btn-primary" id="profile-register-face-btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                Register Face Now
+              </button>`}
+        </div>
+      `;
+
+      const regBtn = bioCard.querySelector('#profile-register-face-btn');
+      if (regBtn) {
+        regBtn.addEventListener('click', () => {
+          if (typeof Shell !== 'undefined' && typeof Shell.openFaceEnrollment === 'function') {
+            Shell.openFaceEnrollment();
+          }
+        });
+      }
     }
-  });
+
+    renderStaffBiometricCard(me);
+    formsStack.appendChild(bioCard);
+
+    window.addEventListener('akriti-face-registered', (ev) => {
+      const updatedUser = ev.detail || me;
+      me.face_registered = true;
+      renderProfileLedger(updatedUser);
+      renderStaffBiometricCard(updatedUser);
+    });
+  }
 })();
 </script>
 </body>

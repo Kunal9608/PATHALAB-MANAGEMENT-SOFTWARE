@@ -15,26 +15,38 @@
   <script src="/assets/js/theme.js"></script>
   <style>
     .login-tabs { display: flex; border-bottom: 1px solid var(--color-border); margin-bottom: 28px; gap: 4px; }
-    .login-tab { flex: 1; padding: 10px; text-align: center; font-size: var(--text-sm); font-weight: 600; color: var(--color-ink-muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: all var(--transition-fast); background: none; border-top: none; border-left: none; border-right: none; }
+    .login-tab { flex: 1; padding: 10px; text-align: center; font-size: var(--text-sm); font-weight: 600; color: var(--color-ink-muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color var(--transition-fast), border-color var(--transition-fast); background: none; border-top: none; border-left: none; border-right: none; }
     .login-tab.active { color: var(--color-primary); border-bottom-color: var(--color-primary); }
-    [data-theme="dark"] .login-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    [data-theme="dark"] .login-tab.active { color: #93C5FD; border-bottom-color: var(--accent-volt, #D4FF24); }
     [data-theme="dark"] .login-tab { color: var(--ink-muted); }
     [data-theme="dark"] .login-tab:hover { color: var(--ink); }
     .tab-panel { display: none; }
     .tab-panel.active { display: block; }
     .brand-hero { text-align: center; margin-bottom: 32px; }
-    .brand-hero-mark { width: 54px; height: 54px; border-radius: var(--radius-lg); background: var(--color-primary); color: #fff; display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-weight: 700; font-size: 22px; margin: 0 auto 14px; }
-    [data-theme="dark"] .brand-hero-mark { background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%); box-shadow: 0 4px 16px rgba(37, 99, 235, 0.4); }
+    .brand-hero-mark { width: 54px; height: 54px; border-radius: var(--radius-lg); background: linear-gradient(135deg, #2A2A2A 0%, #1558C9 100%); color: #ffffff; display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-weight: 700; font-size: 22px; margin: 0 auto 14px; box-shadow: 0 6px 18px rgba(21, 88, 201, 0.25); }
+    [data-theme="dark"] .brand-hero-mark { background: linear-gradient(135deg, #1558C9 0%, #0B2D6B 100%); color: #ffffff; border: 1px solid rgba(212, 255, 36, 0.42); box-shadow: 0 6px 20px rgba(21, 88, 201, 0.45); }
     .otp-sent-hint { background: var(--color-success-tint); border-radius: var(--radius-md); padding: 10px 14px; font-size: var(--text-sm); color: var(--color-success); margin-bottom: 16px; display: none; }
-    [data-theme="dark"] .otp-sent-hint { background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.3); color: #86EFAC; }
-    .forgot-link { font-size: var(--text-sm); color: var(--color-primary); cursor: pointer; background: none; border: none; font-family: inherit; padding: 0; }
+    [data-theme="dark"] .otp-sent-hint { background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.32); color: #6EE7B7; }
+    .forgot-link { font-size: 12px; font-weight: 500; color: var(--color-primary); cursor: pointer; background: none; border: none; font-family: inherit; padding: 0; }
     .forgot-link:hover { text-decoration: underline; }
-    [data-theme="dark"] .forgot-link { color: var(--accent); }
-    [data-theme="dark"] .forgot-link:hover { color: var(--accent-hover); }
+    [data-theme="dark"] .forgot-link { color: #60A5FA; }
+    [data-theme="dark"] .forgot-link:hover { color: #93C5FD; }
     .input-with-icon { position: relative; }
     .input-with-icon .input-icon-lead { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--color-ink-faint); pointer-events: none; display: flex; align-items: center; }
     .input-with-icon .form-input { padding-left: 38px; }
     [data-theme="dark"] .input-with-icon .input-icon-lead { color: var(--ink-faint); }
+    .login-terms-note { text-align: center; font-size: 12px; line-height: 1.5; color: var(--color-ink-muted); margin-top: 12px; }
+    .terms-inline-link { background: none; border: none; padding: 0; font: inherit; font-weight: 600; color: var(--color-primary); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+    .terms-inline-link:hover { opacity: 0.85; }
+    [data-theme="dark"] .terms-inline-link { color: #60A5FA; }
+    .terms-doc { font-size: 13.5px; line-height: 1.65; color: var(--color-ink-muted); }
+    .terms-doc-meta { padding: 10px 14px; border-radius: var(--radius-md); background: var(--color-primary-tint); border: 1px solid var(--color-border); margin-bottom: 16px; font-size: 12.5px; color: var(--color-ink); }
+    .terms-section { margin-bottom: 16px; }
+    .terms-section:last-child { margin-bottom: 0; }
+    .terms-section h3 { font-size: 14px; font-weight: 700; color: var(--color-ink); margin: 0 0 6px; font-family: var(--font-display); }
+    .terms-section p, .terms-section ul { margin: 0; padding-left: 0; }
+    .terms-section ul { padding-left: 18px; margin-top: 4px; }
+    .terms-section li { margin-bottom: 4px; }
   </style>
 </head>
 <body>
@@ -68,7 +80,7 @@
             </div>
             <span class="form-error" id="err-email">Please enter a valid email</span>
           </div>
-          <div class="form-field mb-6" id="ff-password">
+          <div class="form-field mb-6" id="ff-password" style="margin-bottom: 20px;">
             <label class="form-label" for="login-password">Password <span class="required">*</span></label>
             <div class="input-with-icon" style="position: relative;">
               <span class="input-icon-lead" aria-hidden="true">
@@ -79,14 +91,18 @@
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
             </div>
-            <span class="form-error" id="err-password">Password is required</span>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top: 8px; gap: 8px;">
+              <span class="form-error" id="err-password" style="margin-top:0;">Password is required</span>
+              <button type="button" class="forgot-link" id="forgot-btn" style="margin-left:auto;">Forgot password?</button>
+            </div>
           </div>
           <button type="submit" class="btn btn-primary btn-lg" style="width:100%" id="login-btn">
             Sign In
           </button>
-          <div style="text-align:center; margin-top: 16px;">
-            <button type="button" class="forgot-link" id="forgot-btn">Forgot password?</button>
-          </div>
+          <p class="login-terms-note">
+            By signing in, you agree to Akriti Diagnostics Center&apos;s
+            <button type="button" class="terms-inline-link js-open-terms">Terms &amp; Conditions</button>.
+          </p>
         </form>
       </div>
 
@@ -121,6 +137,10 @@
             <button type="button" id="resend-otp-btn" class="btn btn-sm btn-ghost" style="display:none; font-size:12px; padding:4px 8px; color:var(--color-primary); border-color:transparent; background:transparent;">Resend OTP</button>
           </div>
           <button type="submit" class="btn btn-primary btn-lg" style="width:100%" id="otp-btn">Send OTP</button>
+          <p class="login-terms-note">
+            By signing in, you agree to Akriti Diagnostics Center&apos;s
+            <button type="button" class="terms-inline-link js-open-terms">Terms &amp; Conditions</button>.
+          </p>
         </form>
       </div>
     </div>
@@ -159,6 +179,80 @@
     </div>
     <div class="modal-footer">
       <button class="btn btn-primary" id="reset-submit-btn">Set Password &amp; Continue</button>
+    </div>
+  </div>
+</div>
+
+<!-- Terms & Conditions Modal -->
+<div class="modal-backdrop" id="terms-modal">
+  <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="terms-modal-title">
+    <div class="modal-header">
+      <div>
+        <h2 class="modal-title" id="terms-modal-title">Terms &amp; Conditions</h2>
+        <p class="text-xs text-muted" style="margin:3px 0 0;">Akriti Diagnostics Center &mdash; PathLab OS Portal Usage &amp; Security Policy</p>
+      </div>
+      <button type="button" class="modal-close" id="terms-modal-close" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body terms-doc" style="max-height:68vh;overflow-y:auto;">
+      <div class="terms-doc-meta">
+        <strong>Akriti Diagnostics Center</strong><br>
+        Address: Near Pushpanjali Motors, Pirpaindi Road, Godda &ndash; 814133, Jharkhand &bull; Helpline: 9934527801
+      </div>
+
+      <div class="terms-section">
+        <h3>1. Authorized Access &amp; Account Security</h3>
+        <ul>
+          <li>Access to PathLab OS is strictly restricted to authorized administrators, pathologists, and laboratory staff of Akriti Diagnostics Center.</li>
+          <li>Login credentials, OTPs, and session tokens are personal and non-transferable. Sharing accounts or bypassing authentication controls is prohibited.</li>
+          <li>Newly provisioned staff accounts must reset their temporary password on first sign-in. Inactive sessions automatically log out after 30 minutes for terminal safety.</li>
+        </ul>
+      </div>
+
+      <div class="terms-section">
+        <h3>2. Patient Privacy &amp; Clinical Data Confidentiality</h3>
+        <ul>
+          <li>All patient demographics, mobile numbers, Aadhaar details, diagnostic test findings, invoices, and PDF reports are confidential medical records.</li>
+          <li>Staff members may only view, enter, and manage patient records within their assigned access scope. Unauthorized exporting, screenshotting, copying, or third-party disclosure of patient data is strictly forbidden.</li>
+          <li>Offline patient drafts are isolated to the creating user and synced securely once connectivity resumes.</li>
+        </ul>
+      </div>
+
+      <div class="terms-section">
+        <h3>3. Corporate &amp; Government Billing Confidentiality</h3>
+        <ul>
+          <li>Corporate/government client profiles, GSTIN/PAN records, camp orders, tax invoices, and payment ledgers are restricted to authorized administrators.</li>
+          <li>Sensitive client fields are encrypted at rest and all billing actions, edits, cancellations, and invoice dispatches are permanently logged.</li>
+        </ul>
+      </div>
+
+      <div class="terms-section">
+        <h3>4. Biometric Attendance &amp; Identity Verification</h3>
+        <ul>
+          <li>Biometric face verification and enrollment (powered by Markify Attendance) are used solely for staff attendance tracking and authorized shift verification.</li>
+          <li>Attempting proxy attendance, spoofing via photos/screens, or registering falsified identity information constitutes a serious policy violation.</li>
+        </ul>
+      </div>
+
+      <div class="terms-section">
+        <h3>5. Zero-Knowledge Vault &amp; Acceptable Use</h3>
+        <ul>
+          <li>Administrative Important Documents Vault files use client-side AES-256-GCM encryption. Administrators are responsible for safeguarding their unlocking credentials.</li>
+          <li>All sign-ins, failed attempts, OTP requests, report releases, and financial modifications are recorded in immutable audit logs with IP address and timestamp metadata.</li>
+          <li>Any attempt to probe, inject payloads, scrape records, bypass role permissions, or disrupt laboratory operations will result in immediate account suspension and appropriate legal action.</li>
+        </ul>
+      </div>
+
+      <div class="terms-section">
+        <h3>6. Policy Updates &amp; Contact</h3>
+        <p>
+          Akriti Diagnostics Center may update these operational terms as clinical, regulatory, or security standards evolve. Continued sign-in constitutes acceptance of the active terms. For assistance or access queries, contact Lab Administration at <strong>9934527801</strong>.
+        </p>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-primary" id="terms-close-btn">Close</button>
     </div>
   </div>
 </div>
@@ -277,7 +371,10 @@
         resetToken = res.reset_token;
         Modal.open('reset-modal');
       } else {
-        redirect(res.role || res.user?.role);
+        sessionStorage.removeItem('akriti_face_enroll_dismissed');
+        const userRole = res.role || res.user?.role;
+        const needsFaceEnroll = userRole === 'staff' && res.user && res.user.face_registered === false;
+        redirect(userRole, needsFaceEnroll);
       }
     } catch (err) {
       Toast.show(err.message || 'Invalid credentials', 'error');
@@ -405,7 +502,10 @@
           resetToken = res.reset_token;
           Modal.open('reset-modal');
         } else {
-          redirect(res.role || res.user?.role);
+          sessionStorage.removeItem('akriti_face_enroll_dismissed');
+          const userRole = res.role || res.user?.role;
+          const needsFaceEnroll = userRole === 'staff' && res.user && res.user.face_registered === false;
+          redirect(userRole, needsFaceEnroll);
         }
       } catch (err) {
         Toast.show(err.message || 'Invalid or expired OTP', 'error');
@@ -414,6 +514,13 @@
       }
     }
   });
+
+  // ── Terms & Conditions Modal ─────────────────────────────────────────────
+  document.querySelectorAll('.js-open-terms').forEach(el => {
+    el.addEventListener('click', () => Modal.open('terms-modal'));
+  });
+  document.getElementById('terms-modal-close').addEventListener('click', () => Modal.close('terms-modal'));
+  document.getElementById('terms-close-btn').addEventListener('click', () => Modal.close('terms-modal'));
 
   // ── Forgot password ───────────────────────────────────────────────────────
   document.getElementById('forgot-btn').addEventListener('click', () => {
@@ -461,6 +568,7 @@
       Toast.show('Password set successfully. Redirecting...', 'success');
       const userRole = res.role || res.user?.role;
       const needsFaceEnroll = userRole === 'staff' && res.user && res.user.face_registered === false;
+      sessionStorage.removeItem('akriti_face_enroll_dismissed');
       if (needsFaceEnroll) {
         sessionStorage.setItem('akriti_just_reset_pw', '1');
       }

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Optional, Any, Dict, List, Tuple
 from datetime import datetime, time, date, timedelta, timezone
 from sqlalchemy.orm import Session
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, case
 from sqlalchemy.exc import OperationalError, InterfaceError, SQLAlchemyError
 
 from backend.app.models.user import User, RoleEnum, ViewScopeEnum
@@ -23,6 +23,10 @@ from backend.app.models.patient_test import PatientTest
 from backend.app.models.doctor import Doctor
 from backend.app.models.expense import Expense
 from backend.app.models.audit_log import AuditLog
+from backend.app.models.attendance_event import AttendanceEvent, EventTypeEnum
+from backend.app.models.cached_patient_registration import CachedPatientRegistration
+from backend.app.models.active_session import ActiveSession
+from backend.app.models.login_history import LoginHistory
 from backend.app.models.corporate_billing import (
     CorporateCompany, CorporateCamp, CorporateInvoice, CorporatePayment, InvoiceStatusEnum
 )
@@ -54,6 +58,22 @@ class BackendLookupResult:
     is_cached: bool = False
     cache_source: Optional[str] = None
     suggestions: Optional[List[str]] = None
+
+
+def _query_total_patient_due(db: Session) -> float:
+    """Compute total positive outstanding balance across non-deleted patients in SQL."""
+    raw_due = (
+        func.coalesce(Patient.total_amount, 0)
+        - func.coalesce(Patient.discount_amount, 0)
+        - func.coalesce(Patient.amount_paid, 0)
+    )
+    due_sum = (
+        db.query(func.sum(case((raw_due > 0, raw_due), else_=0)))
+        .filter(Patient.deleted_at.is_(None))
+        .scalar()
+        or 0
+    )
+    return float(due_sum)
 
 
 # Standard: PAT followed by 6 to 12 digits (e.g. PAT260050, PAT2610000000 for 10M+ scale)
@@ -389,6 +409,7 @@ async def retrieve_finance(
         yesterday_exp = db.query(func.sum(Expense.amount)).filter(Expense.created_at >= yesterday_start, Expense.created_at < yesterday_end).scalar() or 0
         month_exp = db.query(func.sum(Expense.amount)).filter(Expense.created_at >= month_start).scalar() or 0
         total_exp = db.query(func.sum(Expense.amount)).scalar() or 0
+        total_patient_due = _query_total_patient_due(db)
 
         data: Dict[str, Any] = {
             "today_revenue": float(today_rev),
@@ -403,6 +424,7 @@ async def retrieve_finance(
             "total_revenue": float(total_rev),
             "total_expense": float(total_exp),
             "total_net": float(total_rev - total_exp),
+            "total_patient_due": float(total_patient_due),
         }
 
         if specific_date:
@@ -720,9 +742,18 @@ async def retrieve_staff(
 ) -> BackendLookupResult:
     """
     Retrieve real staff member profile by staff code (e.g. STAFF26003).
-    Ensures 100% factual accuracy directly from users database table with ZERO hallucination.
+    Admin can view any staff; staff can only view their own profile.
     """
     norm_code = staff_code.strip().upper()
+    is_admin = getattr(current_user, 'role', None) == RoleEnum.admin
+    own_code = (getattr(current_user, 'staff_code', None) or "").strip().upper()
+    if not is_admin and norm_code != own_code:
+        return BackendLookupResult(
+            status=LookupStatus.forbidden,
+            entity_type="staff",
+            identifier=norm_code,
+            message="You do not have permission to view other staff members' profiles."
+        )
     try:
         user = db.query(User).filter(
             func.upper(User.staff_code) == norm_code
@@ -762,11 +793,20 @@ async def retrieve_staff_by_phone(
     current_user: User
 ) -> BackendLookupResult:
     """
-    Retrieve real staff member profile by mobile number (e.g. 9584986532).
+    Retrieve real staff member profile by mobile number (Admin only, or own mobile).
     """
     clean_phone = re.sub(r'\D', '', phone_number)
     if len(clean_phone) > 10 and clean_phone.startswith("91"):
         clean_phone = clean_phone[-10:]
+    is_admin = getattr(current_user, 'role', None) == RoleEnum.admin
+    own_phone = re.sub(r'\D', '', getattr(current_user, 'mobile', '') or '')[-10:]
+    if not is_admin and clean_phone != own_phone:
+        return BackendLookupResult(
+            status=LookupStatus.forbidden,
+            entity_type="staff",
+            identifier=clean_phone,
+            message="You do not have permission to view other staff members' profiles."
+        )
     try:
         user = db.query(User).filter(
             User.mobile == clean_phone
@@ -806,8 +846,15 @@ async def retrieve_staff_by_name(
     current_user: User
 ) -> BackendLookupResult:
     """
-    Retrieve staff member profile by name (case-insensitive substring match).
+    Retrieve staff member profile by name (Admin only).
     """
+    if getattr(current_user, 'role', None) != RoleEnum.admin:
+        return BackendLookupResult(
+            status=LookupStatus.forbidden,
+            entity_type="staff",
+            identifier=name,
+            message="You do not have permission to search other staff members."
+        )
     clean_name = name.strip()
     try:
         users = db.query(User).filter(
@@ -855,7 +902,13 @@ async def retrieve_all_staff(
     db: Session,
     current_user: User
 ) -> BackendLookupResult:
-    """Retrieve verified list of staff members from users table."""
+    """Retrieve verified list of staff members from users table (Admin only)."""
+    if getattr(current_user, 'role', None) != RoleEnum.admin:
+        return BackendLookupResult(
+            status=LookupStatus.forbidden,
+            entity_type="staff_list",
+            message="You do not have permission to view the staff directory or staff count."
+        )
     try:
         staff_members = db.query(User).filter(User.role == RoleEnum.staff).order_by(User.created_at.asc()).all()
         staff_list = []
@@ -865,7 +918,8 @@ async def retrieve_all_staff(
                 "staff_code": s.staff_code or "N/A",
                 "email": s.email,
                 "mobile": s.mobile or "N/A",
-                "status": "Active" if s.is_active else "Inactive"
+                "status": "Active" if s.is_active else "Inactive",
+                "face_registered": bool(getattr(s, "face_registered", False)),
             })
         return BackendLookupResult(
             status=LookupStatus.success,
@@ -1239,6 +1293,275 @@ async def retrieve_corporate_billing(
             entity_type="corporate_billing",
             message="Database connection error while retrieving corporate billing information."
         )
+
+
+async def retrieve_attendance_summary(
+    db: Session,
+    current_user: User,
+    target_date: Optional[date] = None,
+) -> BackendLookupResult:
+    """
+    Read-only attendance summary for today (IST) or target_date.
+    Admin sees all staff attendance; Staff sees only their own attendance events.
+    """
+    try:
+        ist_now = datetime.now(timezone.utc).astimezone(IST)
+        ref_date = target_date or ist_now.date()
+        day_start_ist = datetime.combine(ref_date, time.min).replace(tzinfo=IST)
+        day_end_ist = day_start_ist + timedelta(days=1)
+        day_start_utc = day_start_ist.astimezone(timezone.utc)
+        day_end_utc = day_end_ist.astimezone(timezone.utc)
+
+        is_admin = getattr(current_user, 'role', None) == RoleEnum.admin
+        q = db.query(AttendanceEvent).filter(
+            AttendanceEvent.event_time >= day_start_utc,
+            AttendanceEvent.event_time < day_end_utc,
+        )
+        if not is_admin:
+            q = q.filter(AttendanceEvent.user_id == current_user.id)
+
+        events = q.order_by(AttendanceEvent.event_time.asc()).all()
+
+        if not is_admin:
+            formatted = []
+            for ev in events:
+                t_val = ev.event_time
+                if t_val and t_val.tzinfo is None:
+                    t_val = t_val.replace(tzinfo=timezone.utc)
+                t_str = t_val.astimezone(IST).strftime("%I:%M %p") if t_val else "N/A"
+                ev_type = ev.event_type.value if hasattr(ev.event_type, "value") else str(ev.event_type)
+                formatted.append({"event": ev_type, "time": t_str})
+            return BackendLookupResult(
+                status=LookupStatus.success,
+                entity_type="attendance",
+                data={
+                    "scope": "own",
+                    "date": ref_date.isoformat(),
+                    "events": formatted,
+                    "present": len(formatted) > 0,
+                },
+            )
+
+        # Admin view: summarize across all active staff
+        active_staff = db.query(User).filter(User.role == RoleEnum.staff, User.is_active == True).order_by(User.name.asc()).all()
+        user_events: Dict[str, List[AttendanceEvent]] = {}
+        for ev in events:
+            user_events.setdefault(str(ev.user_id), []).append(ev)
+
+        present_list = []
+        absent_list = []
+        for s in active_staff:
+            evs = user_events.get(str(s.id), [])
+            if evs:
+                first_in = next((e for e in evs if (e.event_type.value if hasattr(e.event_type, "value") else str(e.event_type)) == "check_in"), evs[0])
+                last_out = next((e for e in reversed(evs) if (e.event_type.value if hasattr(e.event_type, "value") else str(e.event_type)) == "check_out"), None)
+                t_in = first_in.event_time
+                if t_in and t_in.tzinfo is None:
+                    t_in = t_in.replace(tzinfo=timezone.utc)
+                in_str = t_in.astimezone(IST).strftime("%I:%M %p") if t_in else "N/A"
+                out_str = None
+                if last_out and last_out.event_time:
+                    t_out = last_out.event_time
+                    if t_out.tzinfo is None:
+                        t_out = t_out.replace(tzinfo=timezone.utc)
+                    out_str = t_out.astimezone(IST).strftime("%I:%M %p")
+                present_list.append({
+                    "name": s.name,
+                    "staff_code": s.staff_code or "N/A",
+                    "check_in": in_str,
+                    "check_out": out_str,
+                })
+            else:
+                absent_list.append({"name": s.name, "staff_code": s.staff_code or "N/A"})
+
+        return BackendLookupResult(
+            status=LookupStatus.success,
+            entity_type="attendance",
+            data={
+                "scope": "admin",
+                "date": ref_date.isoformat(),
+                "total_active_staff": len(active_staff),
+                "present_count": len(present_list),
+                "absent_count": len(absent_list),
+                "present_staff": present_list,
+                "absent_staff": absent_list,
+            },
+        )
+    except Exception as e:
+        logger.error(f"Error retrieving attendance summary: {e}")
+        return BackendLookupResult(
+            status=LookupStatus.service_unavailable,
+            entity_type="attendance",
+            message="Database error while retrieving attendance summary.",
+        )
+
+
+async def retrieve_failed_registrations(
+    db: Session,
+    current_user: User,
+) -> BackendLookupResult:
+    """
+    Strictly creator-isolated read-only lookup of failed offline registrations
+    for the currently logged-in user (Admin or Staff).
+    """
+    try:
+        rows = (
+            db.query(CachedPatientRegistration)
+            .filter(
+                CachedPatientRegistration.owner_id == current_user.id,
+                CachedPatientRegistration.status == "FAILED",
+            )
+            .order_by(CachedPatientRegistration.created_at.desc())
+            .limit(15)
+            .all()
+        )
+        items = []
+        for r in rows:
+            pdata = r.patient_data or {}
+            items.append({
+                "temp_ref_id": r.temp_ref_id,
+                "patient_name": pdata.get("name", "Unknown"),
+                "mobile": pdata.get("mobile", "N/A"),
+                "reason": r.failure_reason or "Sync error",
+                "retry_count": int(r.retry_count or 0),
+            })
+        return BackendLookupResult(
+            status=LookupStatus.success,
+            entity_type="failed_registrations",
+            data={"count": len(items), "items": items},
+        )
+    except Exception as e:
+        logger.error(f"Error retrieving failed registrations: {e}")
+        return BackendLookupResult(
+            status=LookupStatus.service_unavailable,
+            entity_type="failed_registrations",
+            message="Database error while retrieving failed registrations.",
+        )
+
+
+async def retrieve_security_activity(
+    db: Session,
+    current_user: User,
+) -> BackendLookupResult:
+    """
+    Read-only sessions & login history summary.
+    Admin sees system-wide active sessions & recent login attempts; Staff sees ONLY their own.
+    """
+    try:
+        is_admin = getattr(current_user, 'role', None) == RoleEnum.admin
+        sess_q = db.query(ActiveSession).filter(ActiveSession.revoked_at.is_(None))
+        lh_q = db.query(LoginHistory)
+        if not is_admin:
+            sess_q = sess_q.filter(ActiveSession.user_id == current_user.id)
+            lh_q = lh_q.filter(LoginHistory.user_id == current_user.id)
+
+        active_sessions_count = sess_q.count()
+        recent_logins = lh_q.order_by(LoginHistory.attempted_at.desc()).limit(8).all()
+        login_items = []
+        for l in recent_logins:
+            t_val = l.attempted_at
+            if t_val and t_val.tzinfo is None:
+                t_val = t_val.replace(tzinfo=timezone.utc)
+            t_str = t_val.astimezone(IST).strftime("%d %b %Y, %I:%M %p") if t_val else "N/A"
+            out_str = l.outcome.value if hasattr(l.outcome, "value") else str(l.outcome)
+            login_items.append({
+                "email": l.email_attempted,
+                "outcome": out_str,
+                "ip": l.ip_address,
+                "time": t_str,
+            })
+        return BackendLookupResult(
+            status=LookupStatus.success,
+            entity_type="security_activity",
+            data={
+                "scope": "admin" if is_admin else "own",
+                "active_sessions_count": active_sessions_count,
+                "recent_logins": login_items,
+            },
+        )
+    except Exception as e:
+        logger.error(f"Error retrieving security activity: {e}")
+        return BackendLookupResult(
+            status=LookupStatus.service_unavailable,
+            entity_type="security_activity",
+            message="Database error while retrieving session and login activity.",
+        )
+
+
+async def retrieve_lab_overview(
+    db: Session,
+    current_user: User,
+) -> Dict[str, Any]:
+    """
+    Role-scoped live read-only summary across Akriti Diagnostics tables.
+    Provides verified factual grounding to prevent false 'Not Found' replies.
+    """
+    is_admin = getattr(current_user, 'role', None) == RoleEnum.admin
+    has_all_patients = is_admin or getattr(current_user, 'view_scope', None) == ViewScopeEnum.all
+
+    ist_now = datetime.now(timezone.utc).astimezone(IST)
+    today_start_utc = datetime.combine(ist_now.date(), time.min).replace(tzinfo=IST).astimezone(timezone.utc)
+
+    p_q = db.query(Patient).filter(Patient.deleted_at.is_(None))
+    if not has_all_patients:
+        p_q = p_q.filter(Patient.collected_by == current_user.id)
+
+    total_patients = p_q.count()
+    today_patients = p_q.filter(Patient.created_at >= today_start_utc).count()
+    pending_reports = p_q.filter(Patient.status != PatientStatusEnum.report_ready).count()
+    ready_reports = p_q.filter(Patient.status == PatientStatusEnum.report_ready).count()
+
+    active_tests_count = db.query(Test).filter(Test.is_active == True).count()
+    active_doctors_count = db.query(Doctor).filter(Doctor.is_active == True).count()
+    own_failed_count = db.query(CachedPatientRegistration).filter(
+        CachedPatientRegistration.owner_id == current_user.id,
+        CachedPatientRegistration.status == "FAILED",
+    ).count()
+
+    overview: Dict[str, Any] = {
+        "role": "admin" if is_admin else "staff",
+        "total_accessible_patients": total_patients,
+        "today_patients": today_patients,
+        "pending_reports": pending_reports,
+        "ready_reports": ready_reports,
+        "active_tests_count": active_tests_count,
+        "active_doctors_count": active_doctors_count,
+        "my_failed_registrations": own_failed_count,
+    }
+
+    if is_admin:
+        total_staff = db.query(User).filter(User.role == RoleEnum.staff).count()
+        active_staff = db.query(User).filter(User.role == RoleEnum.staff, User.is_active == True).count()
+        face_enrolled = db.query(User).filter(User.role == RoleEnum.staff, User.face_registered == True).count()
+        today_att_users = (
+            db.query(AttendanceEvent.user_id)
+            .filter(AttendanceEvent.event_time >= today_start_utc)
+            .distinct()
+            .count()
+        )
+        today_rev = db.query(func.sum(Patient.amount_paid)).filter(
+            Patient.created_at >= today_start_utc, Patient.deleted_at.is_(None)
+        ).scalar() or 0
+        today_exp = db.query(func.sum(Expense.amount)).filter(Expense.created_at >= today_start_utc).scalar() or 0
+        total_due = _query_total_patient_due(db)
+        corp_companies = db.query(CorporateCompany).filter(CorporateCompany.deleted_at.is_(None)).count()
+        corp_invoices = db.query(CorporateInvoice).filter(
+            CorporateInvoice.status.notin_([InvoiceStatusEnum.draft.value, InvoiceStatusEnum.cancelled.value])
+        ).count()
+        overview.update({
+            "total_staff": total_staff,
+            "active_staff": active_staff,
+            "inactive_staff": max(0, total_staff - active_staff),
+            "face_enrolled_staff": face_enrolled,
+            "today_staff_present": today_att_users,
+            "today_revenue": float(today_rev),
+            "today_expense": float(today_exp),
+            "total_patient_due": float(total_due),
+            "corporate_companies_count": corp_companies,
+            "corporate_active_invoices": corp_invoices,
+        })
+
+    return overview
 
 
 

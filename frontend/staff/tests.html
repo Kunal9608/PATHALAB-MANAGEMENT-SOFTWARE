@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+
+  <title>Available Tests — Akriti Diagnostics Center</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧪</text></svg>">
+
+  <meta name="description" content="Read-only catalog of available diagnostic tests, prices, and report parameters.">
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/components.css">
+  <link rel="stylesheet" href="/assets/css/skeleton.css">
+  <link rel="stylesheet" href="/assets/css/layout.css">
+  <script src="/assets/js/theme.js"></script>
+  <style>
+    .tests-header-banner h2 {
+      font-size: var(--text-2xl, 1.5rem);
+      font-weight: 700;
+      font-family: var(--font-display);
+      margin: 0 0 6px;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .tests-header-banner p {
+      font-size: var(--text-sm);
+      opacity: 0.9;
+      margin: 0;
+      color: #E5E5E7;
+      max-width: 640px;
+      line-height: 1.5;
+    }
+    [data-theme="dark"] .tests-header-banner p {
+      color: #E2E8F0;
+    }
+
+    .readonly-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill, 999px);
+      background: rgba(21, 88, 201, 0.28);
+      border: 1px solid rgba(147, 197, 253, 0.45);
+      color: #DBEAFE;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    [data-theme="dark"] .readonly-pill {
+      background: rgba(212, 255, 36, 0.14);
+      border-color: rgba(212, 255, 36, 0.38);
+      color: #D4FF24;
+    }
+
+    .filters-bar-pro {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
+      padding: 12px 16px;
+      margin-bottom: 20px;
+    }
+
+    .test-code-chip {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+      background: var(--color-primary-tint);
+      color: var(--color-primary);
+      border: 1px solid rgba(21, 88, 201, 0.25);
+      border-radius: var(--radius-sm);
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    [data-theme="dark"] .test-code-chip {
+      background: rgba(21, 88, 201, 0.18);
+      color: #93C5FD;
+      border-color: rgba(21, 88, 201, 0.4);
+    }
+
+    .param-meta-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .param-meta-box {
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+    }
+    [data-theme="dark"] .param-meta-box {
+      background: var(--surface-input);
+      border-color: var(--border);
+    }
+    .param-meta-label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--color-ink-faint);
+      margin-bottom: 3px;
+    }
+    .param-meta-val {
+      font-size: var(--text-sm);
+      font-weight: 600;
+      color: var(--color-ink);
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <div class="sidebar-overlay" id="sidebar-overlay"></div>
+  <nav class="sidebar" id="sidebar" aria-label="Main navigation"></nav>
+
+  <div class="main-area">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="hamburger" id="hamburger-btn" aria-label="Open menu">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <h1 class="page-heading" id="topbar-title">Available Tests</h1>
+      </div>
+    </header>
+    <div class="offline-banner" role="status"></div>
+
+    <main class="page-content">
+      <!-- Header Banner -->
+      <div class="tests-header-banner">
+        <div>
+          <h2>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v7.31L4.15 20.15A1 1 0 0 0 5 21.5h14a1 1 0 0 0 .85-1.35L14 9.31V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></svg>
+            Available Test Catalog
+            <span class="readonly-pill">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              Read-Only
+            </span>
+          </h2>
+          <p>Browse active diagnostic tests, official pricing, departments, and report parameter reference formats</p>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <a href="/staff/add-patient" class="btn banner-cta-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            Add Patient
+          </a>
+        </div>
+      </div>
+
+      <!-- Filters Bar -->
+      <div class="filters-bar-pro">
+        <div class="topbar-search" style="flex:1; min-width:220px; max-width:340px;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="text" id="search-test" placeholder="Search by test name, ID, or department…" autocomplete="off">
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span id="tests-count-badge" class="text-xs fw-600 text-muted"></span>
+          <span class="badge badge-info" title="Staff has view-only access to the test catalog">View-Only Access</span>
+        </div>
+      </div>
+
+      <!-- Read-Only Catalog Table -->
+      <div id="tests-table-container"></div>
+    </main>
+  </div>
+</div>
+
+<!-- Read-Only Test Parameters Modal -->
+<div class="modal-backdrop" id="staff-params-modal">
+  <div class="modal" style="max-width:860px;width:96%" role="dialog" aria-modal="true" aria-labelledby="staff-params-title">
+    <div class="modal-header">
+      <div>
+        <h2 class="modal-title" id="staff-params-title">Test Details &amp; Report Parameters</h2>
+        <p style="font-size:12px;color:var(--color-ink-muted);margin:2px 0 0">Read-only view of configured parameters, units, and reference ranges.</p>
+      </div>
+      <button class="modal-close" id="staff-params-close" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" style="max-height:70vh;overflow-y:auto;padding:20px">
+      <div class="param-meta-strip" id="staff-test-meta"></div>
+      <div id="staff-params-body"></div>
+    </div>
+    <div class="modal-footer" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+      <span class="text-xs text-muted">Only administrators can modify tests, pricing, or report parameters.</span>
+      <button type="button" class="btn btn-ghost" id="staff-params-close-btn">Close</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script src="/assets/js/toast.js"></script>
+<script src="/assets/js/modal.js"></script>
+<script src="/assets/js/cache-manager.js"></script>
+<script src="/assets/js/api-client.js"></script>
+<script src="/assets/js/table.js"></script>
+<script src="/assets/js/shell.js"></script>
+<script>
+(async function () {
+  const me = await Shell.init({ role: 'staff', pageTitle: 'Available Tests' });
+  if (!me) return;
+
+  const testsById = new Map();
+
+  const table = new DataTable({
+    containerId: 'tests-table-container',
+    columns: [
+      { key: null, label: 'S.No.', width: '60px', render: (_, __, idx) => `<span class="tabular">${idx}</span>` },
+      { key: 'test_code', label: 'Test ID', width: '115px', render: v => v ? `<span class="test-code-chip">${escapeHtml(v)}</span>` : '—' },
+      {
+        key: 'name',
+        label: 'Test Name & Department',
+        render: (v, row) => `
+          <div>
+            <span class="fw-600" style="color:var(--color-ink)">${escapeHtml(v)}</span>
+            ${row.category ? `<div style="font-size:11.5px;color:var(--color-ink-muted);margin-top:2px">${escapeHtml(row.category)}</div>` : ''}
+          </div>
+        `
+      },
+      { key: 'price', label: 'Price', width: '110px', render: v => `<span class="tabular fw-600">${formatCurrency(v)}</span>` },
+      {
+        key: 'parameters_count',
+        label: 'Report Parameters',
+        width: '150px',
+        render: (v) => {
+          const count = v || 0;
+          return count > 0
+            ? `<span class="badge badge-success">${count} Parameter${count > 1 ? 's' : ''}</span>`
+            : `<span class="badge badge-neutral">Not Configured</span>`;
+        }
+      },
+      {
+        key: 'is_active',
+        label: 'Availability',
+        width: '110px',
+        render: v => v !== false
+          ? `<span class="badge badge-success"><span class="badge-dot"></span>Available</span>`
+          : `<span class="badge badge-neutral">Unavailable</span>`
+      },
+      {
+        key: null,
+        label: 'Details',
+        width: '150px',
+        render: (_, row) => `
+          <button type="button" class="btn btn-sm btn-secondary js-view-params" data-test-id="${escapeHtml(row.id)}">
+            View Parameters
+          </button>
+        `
+      },
+    ],
+    fetchFn: async (params, options = {}) => {
+      const qs = new URLSearchParams({
+        active_only: 'true',
+        page: params.page,
+        page_size: params.page_size,
+        ...(params.q && { q: params.q }),
+      });
+      const res = await API.get(`/api/v1/tests?${qs}`, {
+        skipBackgroundRefresh: typeof options !== 'undefined' ? options.silent : false,
+      });
+      const items = res.items || [];
+      items.forEach(item => testsById.set(String(item.id), item));
+      const badge = document.getElementById('tests-count-badge');
+      if (badge) {
+        const total = res.total != null ? res.total : items.length;
+        badge.textContent = `${total} available test${total === 1 ? '' : 's'}`;
+      }
+      return res;
+    },
+    pageSize: 30,
+    emptyMessage: 'No available tests found',
+  });
+  table.load();
+
+  let searchTimer;
+  document.getElementById('search-test').addEventListener('input', e => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      table.setFilter('q', e.target.value.trim());
+      table.load();
+    }, 350);
+  });
+
+  function formatGender(g) {
+    if (!g || g === 'all') return 'All';
+    return String(g).charAt(0).toUpperCase() + String(g).slice(1);
+  }
+
+  function formatInputType(t) {
+    const map = {
+      numeric: 'Numeric',
+      text: 'Text',
+      multiline: 'Narrative',
+      dropdown: 'Choice List',
+    };
+    return map[String(t || 'numeric').toLowerCase()] || String(t || 'Numeric');
+  }
+
+  async function openReadOnlyParameters(testId) {
+    let test = testsById.get(String(testId));
+    document.getElementById('staff-params-title').textContent = test ? `Parameters — ${test.name}` : 'Test Details & Report Parameters';
+    document.getElementById('staff-test-meta').innerHTML = '';
+    document.getElementById('staff-params-body').innerHTML = `<div class="skel skel-chart" style="height:140px"></div>`;
+    Modal.open('staff-params-modal');
+
+    try {
+      const [detail, paramsRes] = await Promise.all([
+        test ? Promise.resolve(test) : API.get(`/api/v1/tests/${testId}`),
+        API.get(`/api/v1/tests/${testId}/parameters`),
+      ]);
+      test = detail || test || {};
+      document.getElementById('staff-params-title').textContent = `Parameters — ${test.name || 'Test'}`;
+
+      document.getElementById('staff-test-meta').innerHTML = `
+        <div class="param-meta-box">
+          <div class="param-meta-label">Test ID</div>
+          <div class="param-meta-val font-mono">${escapeHtml(test.test_code || '—')}</div>
+        </div>
+        <div class="param-meta-box">
+          <div class="param-meta-label">Department</div>
+          <div class="param-meta-val">${escapeHtml(test.category || 'General')}</div>
+        </div>
+        <div class="param-meta-box">
+          <div class="param-meta-label">Price</div>
+          <div class="param-meta-val tabular">${formatCurrency(test.price)}</div>
+        </div>
+        <div class="param-meta-box">
+          <div class="param-meta-label">Clinical Notes</div>
+          <div class="param-meta-val">${escapeHtml(test.description || 'Standard sample')}</div>
+        </div>
+      `;
+
+      const params = Array.isArray(paramsRes) ? paramsRes : (paramsRes?.parameters || []);
+      if (!params.length) {
+        document.getElementById('staff-params-body').innerHTML = `
+          <div class="table-empty" style="padding:36px 16px">
+            No report parameters have been configured for this test yet.
+          </div>
+        `;
+        return;
+      }
+
+      document.getElementById('staff-params-body').innerHTML = `
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:55px">#</th>
+                <th>Parameter Name</th>
+                <th style="width:110px">Type</th>
+                <th style="width:110px">Unit</th>
+                <th>Reference Range / Options</th>
+                <th style="width:90px">Gender</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${params.map((p, idx) => `
+                <tr>
+                  <td class="tabular text-muted">${escapeHtml(p.display_order || idx + 1)}</td>
+                  <td class="fw-600">${escapeHtml(p.parameter_name || '—')}</td>
+                  <td><span class="badge badge-neutral">${escapeHtml(formatInputType(p.input_type))}</span></td>
+                  <td class="text-muted">${escapeHtml(p.unit || '—')}</td>
+                  <td style="font-size:13px">${escapeHtml(p.reference_text || '—')}</td>
+                  <td>${escapeHtml(formatGender(p.applicable_gender))}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } catch (err) {
+      document.getElementById('staff-params-body').innerHTML = `
+        <div class="table-empty" style="padding:36px 16px;color:var(--color-error)">
+          ${escapeHtml(err.message || 'Failed to load test parameters.')}
+        </div>
+      `;
+    }
+  }
+
+  document.getElementById('tests-table-container').addEventListener('click', (e) => {
+    const btn = e.target.closest('.js-view-params');
+    if (btn) {
+      openReadOnlyParameters(btn.getAttribute('data-test-id'));
+    }
+  });
+
+  document.getElementById('staff-params-close').addEventListener('click', () => Modal.close('staff-params-modal'));
+  document.getElementById('staff-params-close-btn').addEventListener('click', () => Modal.close('staff-params-modal'));
+})();
+</script>
+</body>
+</html>

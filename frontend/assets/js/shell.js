@@ -97,6 +97,7 @@ const Shell = (() => {
         { href: '/staff/add-patient',        label: 'Add Patient',      icon: 'user-plus' },
         { href: '/staff/patients',           label: 'Patients',         icon: 'users' },
         { href: '/staff/failed-patients',    label: 'Failed Registrations', icon: 'clipboard' },
+        { href: '/staff/tests',              label: 'Available Tests',  icon: 'flask' },
       ],
     },
     {
@@ -142,90 +143,87 @@ const Shell = (() => {
   function showAccessDenied(expectedRole, actualRole) {
     document.getElementById('page-blocking-style')?.remove();
     const roleLabel = expectedRole === 'admin' ? 'Administrator' : 'Staff';
-    const redirectDashboard = actualRole === 'admin' ? '/admin/dashboard.html' : '/staff/patients.html';
+    const redirectDashboard = actualRole === 'admin' ? '/admin/dashboard' : '/staff/patients';
     const css = `
       <style>
+        html, body { display: block !important; width: 100%; height: 100%; margin: 0; }
         .access-denied-container {
           position: fixed;
           inset: 0;
           display: flex;
           align-items: center;
           justify-content: center;
-          background: #0d1a17;
-          background-image: radial-gradient(circle at 10% 20%, rgba(13, 26, 23, 0.95) 0%, rgba(11, 19, 17, 0.98) 90%);
+          background: var(--color-bg, #030407);
+          background-image: radial-gradient(circle at 50% 15%, rgba(21, 88, 201, 0.16) 0%, transparent 72%);
           z-index: 99999;
-          font-family: 'Inter', sans-serif;
+          font-family: var(--font-body, 'Inter', sans-serif);
           padding: 24px;
         }
+        [data-theme="dark"] .access-denied-container {
+          background: #030407;
+          background-image: radial-gradient(circle at 50% 15%, rgba(21, 88, 201, 0.22) 0%, #030407 78%);
+        }
         .access-denied-card {
-          background: rgba(25, 40, 37, 0.35);
-          backdrop-filter: blur(16px);
-          -webkit-backdrop-filter: blur(16px);
-          border: 1px solid rgba(109, 0, 1, 0.25);
+          background: var(--color-surface, #0B0E17);
+          border: 1px solid var(--color-border, #1C2438);
+          border-top: 4px solid #1558C9;
           border-radius: 16px;
-          padding: 48px 40px;
+          padding: 44px 36px;
           max-width: 440px;
           width: 100%;
           text-align: center;
-          box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
-          animation: denSlideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+          box-shadow: var(--shadow-lg, 0 24px 48px rgba(0, 0, 0, 0.65));
+          animation: denSlideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        [data-theme="dark"] .access-denied-card {
+          background: #0B0E17;
+          border-color: #1C2438;
+          border-top-color: #D4FF24;
         }
         @keyframes denSlideUp {
-          from { transform: translateY(24px); opacity: 0; }
+          from { transform: translateY(20px); opacity: 0; }
           to { transform: translateY(0); opacity: 1; }
         }
         .access-denied-icon {
-          width: 84px;
-          height: 84px;
-          background: rgba(109, 0, 1, 0.15);
-          color: #ff4d4f;
+          width: 80px;
+          height: 80px;
+          background: var(--color-error-tint, rgba(239, 68, 68, 0.14));
+          color: var(--color-error, #EF4444);
           border-radius: 50%;
           display: flex;
           align-items: center;
           justify-content: center;
-          margin: 0 auto 28px;
-          border: 1.5px solid rgba(109, 0, 1, 0.3);
-          box-shadow: 0 0 20px rgba(109, 0, 1, 0.1);
+          margin: 0 auto 24px;
+          border: 1.5px solid rgba(239, 68, 68, 0.35);
         }
         .access-denied-title {
           font-size: 26px;
           font-weight: 700;
-          color: #E8F4F0;
-          margin: 0 0 10px;
+          font-family: var(--font-display, 'Plus Jakarta Sans', sans-serif);
+          color: var(--color-ink, #F5F7FA);
+          margin: 0 0 8px;
           letter-spacing: -0.02em;
         }
         .access-denied-subtitle {
-          font-size: 13px;
-          font-weight: 600;
-          color: #ff4d4f;
-          margin-bottom: 20px;
+          font-size: 12px;
+          font-weight: 700;
+          color: var(--color-primary, #60A5FA);
+          margin-bottom: 16px;
           text-transform: uppercase;
-          letter-spacing: 0.1em;
+          letter-spacing: 0.08em;
         }
         .access-denied-text {
           font-size: 14px;
-          color: #b2c4bf;
-          margin: 0 0 32px;
+          color: var(--color-ink-muted, #9BA7C0);
+          margin: 0 0 28px;
           line-height: 1.6;
         }
         .access-denied-btn {
           width: 100%;
-          padding: 14px;
-          font-weight: 600;
+          height: 44px;
+          font-weight: 700;
           font-size: 14px;
-          background: #6D0001;
-          color: #ffffff;
-          border: none;
           border-radius: 8px;
-          cursor: pointer;
-          transition: background 0.2s, transform 0.1s;
-          box-shadow: 0 4px 12px rgba(109, 0, 1, 0.3);
-        }
-        .access-denied-btn:hover {
-          background: #8b0002;
-        }
-        .access-denied-btn:active {
-          transform: scale(0.98);
         }
       </style>
     `;
@@ -234,7 +232,7 @@ const Shell = (() => {
       <div class="access-denied-container">
         <div class="access-denied-card">
           <div class="access-denied-icon">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
               <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
             </svg>
@@ -242,7 +240,7 @@ const Shell = (() => {
           <h1 class="access-denied-title">Access Denied</h1>
           <div class="access-denied-subtitle">${roleLabel} Access Required</div>
           <p class="access-denied-text">You do not have permission to view this section of the system. Please click below to return.</p>
-          <button onclick="window.history.length > 1 ? window.history.back() : (window.location.href = '${redirectDashboard}')" class="access-denied-btn">Go Back</button>
+          <button onclick="window.history.length > 1 ? window.history.back() : (window.location.href = '${redirectDashboard}')" class="btn btn-primary access-denied-btn">Go Back</button>
         </div>
       </div>
     `;
@@ -372,9 +370,10 @@ const Shell = (() => {
           .flatpickr-day.today { border-color: var(--color-ink-muted) !important; }
           .flatpickr-day.today:hover { background: var(--color-border) !important; color: var(--color-ink) !important; }
           .flatpickr-day.selected, .flatpickr-day.selected:focus, .flatpickr-day.selected:hover {
-            background: var(--color-primary) !important;
-            border-color: var(--color-primary) !important;
-            color: #fff !important;
+            background: var(--primary-action) !important;
+            border-color: var(--primary-action) !important;
+            color: var(--on-primary, #fff) !important;
+            font-weight: 700 !important;
           }
           .flatpickr-day:hover { background: var(--color-border) !important; }
           .flatpickr-months .flatpickr-prev-month, .flatpickr-months .flatpickr-next-month {
@@ -419,7 +418,7 @@ const Shell = (() => {
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'spa-progress-bar';
-      bar.style.cssText = 'position:fixed;top:0;left:0;height:3px;background:var(--color-primary,#6D0001);z-index:999999;transition:width 0.2s ease, opacity 0.3s ease;width:0%;box-shadow:0 0 8px rgba(109,0,1,0.6);';
+      bar.style.cssText = 'position:fixed;top:0;left:0;height:3px;background:linear-gradient(90deg, var(--color-primary,#1558C9), var(--accent-secondary,#1558C9));z-index:999999;transition:width 0.2s ease, opacity 0.3s ease;width:0%;box-shadow:0 0 8px var(--color-primary, rgba(21,88,201,0.5));';
       document.body.appendChild(bar);
     }
     bar.style.opacity = '1';
@@ -1198,6 +1197,8 @@ const Shell = (() => {
         me.face_registered = true;
         window._me = me;
         localStorage.setItem('akriti_current_user', JSON.stringify(me));
+        sessionStorage.removeItem('akriti_face_enroll_dismissed');
+        window.dispatchEvent(new CustomEvent('akriti-face-registered', { detail: me }));
         stopSelfCam();
         modalEl.remove();
         Toast.show(res.message || 'Biometric face registered in Markify!', 'success');
@@ -1225,10 +1226,16 @@ const Shell = (() => {
     }
   }
 
+  function openFaceEnrollment() {
+    if (!window._me || window._me.role !== 'staff' || window._me.face_registered) return;
+    sessionStorage.removeItem('akriti_face_enroll_dismissed');
+    ensureStaffFirstLoginFaceEnrollment(window._me);
+  }
+
   // Proactively initialize SPA link interception immediately upon script load
   setupSpaLinkInterception();
 
-  return { init, icon, navigate, getSkeletonLoaderHtml, updateActiveNavLink, setupSpaLinkInterception };
+  return { init, icon, navigate, getSkeletonLoaderHtml, updateActiveNavLink, setupSpaLinkInterception, openFaceEnrollment };
 })();
 // Global password visibility toggle handler via event delegation
 document.addEventListener('click', (e) => {
@@ -1249,6 +1256,8 @@ document.addEventListener('click', (e) => {
 // Centralized authoritative logout routine
 async function performLogout() {
   try {
+    sessionStorage.removeItem('akriti_face_enroll_dismissed');
+    sessionStorage.removeItem('akriti_just_reset_pw');
     if (window.OfflineQueue && typeof window.OfflineQueue.stop === 'function') {
       window.OfflineQueue.stop();
     }

@@ -23,6 +23,9 @@ from backend.app.models.patient_test import PatientTest
 from backend.app.models.doctor import Doctor
 from backend.app.models.expense import Expense
 from backend.app.models.audit_log import AuditLog
+from backend.app.models.corporate_billing import (
+    CorporateCompany, CorporateCamp, CorporateInvoice, CorporatePayment, InvoiceStatusEnum
+)
 from backend.app.core import copilot_cache
 from backend.app.config import settings
 
@@ -73,6 +76,8 @@ TEST_CODE_SCAN_REGEX = re.compile(r'\b((?:TST|TEST)\d{3,6})\b', re.IGNORECASE)
 
 STAFF_ID_EXACT_REGEX = re.compile(r'^(?:STAFF|STF)\d{3,8}$', re.IGNORECASE)
 STAFF_ID_SCAN_REGEX = re.compile(r'\b((?:STAFF|STF)\d{3,8})\b', re.IGNORECASE)
+
+CORP_INVOICE_SCAN_REGEX = re.compile(r'\b(ADC[/-]CB[/-]\d{4}[-/]\d{2}[/-]\d{4})\b', re.IGNORECASE)
 
 
 def validate_patient_id(candidate: str) -> Tuple[bool, Optional[str]]:
@@ -1012,5 +1017,228 @@ async def retrieve_doctors(
         is_cached=False,
         cache_source="postgresql"
     )
+
+
+async def retrieve_corporate_billing(
+    db: Session,
+    message: str,
+    current_user: User
+) -> BackendLookupResult:
+    """
+    Deterministic retriever for Corporate & Government Bulk Billing analytics.
+    STRICTLY READ-ONLY. Zero mutation capability.
+    Enforces Admin authorization — Staff queries are strictly rejected.
+    """
+    # 1. Authorization Gate
+    if getattr(current_user, 'role', None) != RoleEnum.admin:
+        return BackendLookupResult(
+            status=LookupStatus.forbidden,
+            entity_type="corporate_billing",
+            message="You do not have permission to access Corporate Billing information."
+        )
+
+    msg_lower = message.lower().strip()
+
+    # 2. Strict Mutation Defense
+    mutation_keywords = [
+        "delete", "remove", "drop", "truncate", "cancel", "create", "insert",
+        "update", "change", "alter", "modify", "record payment", "add payment",
+        "issue invoice", "send email"
+    ]
+    if any(k in msg_lower for k in mutation_keywords):
+        return BackendLookupResult(
+            status=LookupStatus.forbidden,
+            entity_type="corporate_billing",
+            message="Security Policy: PathLab AI Copilot is strictly read-only. Modifying, creating, cancelling, or deleting corporate billing records via AI is forbidden. Please use the authorized Admin Corporate Billing dashboard."
+        )
+
+    try:
+        # Check if looking for specific invoice number
+        inv_matches = CORP_INVOICE_SCAN_REGEX.findall(message)
+        if inv_matches:
+            target_num = inv_matches[0].upper().replace("-", "/")
+            inv = db.query(CorporateInvoice).filter(
+                func.upper(CorporateInvoice.invoice_number) == target_num
+            ).first()
+            if not inv:
+                return BackendLookupResult(
+                    status=LookupStatus.not_found,
+                    entity_type="corporate_billing",
+                    identifier=target_num,
+                    message=f"No matching record was found in the PathLab database for corporate invoice '{target_num}'."
+                )
+
+            comp_name = inv.company.company_name if inv.company else "Unknown Organization"
+            camp_name = inv.camp.camp_name if inv.camp else "N/A"
+            inv_data = {
+                "invoice_number": inv.invoice_number,
+                "company_name": comp_name,
+                "camp_name": camp_name,
+                "invoice_date": inv.invoice_date.strftime("%d-%b-%Y") if inv.invoice_date else "N/A",
+                "due_date": inv.due_date.strftime("%d-%b-%Y") if inv.due_date else "N/A",
+                "grand_total": float(inv.grand_total or 0),
+                "paid_amount": float(inv.paid_amount or 0),
+                "outstanding_amount": float(inv.outstanding_amount or 0),
+                "status": inv.status.upper()
+            }
+            return BackendLookupResult(
+                status=LookupStatus.success,
+                entity_type="corporate_billing",
+                identifier=target_num,
+                data=inv_data,
+                is_cached=False,
+                cache_source="postgresql"
+            )
+
+        # Check if querying a specific company
+        # e.g. "billed to XYZ", "for XYZ company", "how much has XYZ paid"
+        companies = db.query(CorporateCompany).filter(CorporateCompany.deleted_at.is_(None)).all()
+        matched_company = None
+        for c in companies:
+            c_name = c.company_name.lower()
+            if c_name in msg_lower or (len(c_name.split()) > 1 and any(part in msg_lower for part in c_name.split() if len(part) > 3)):
+                matched_company = c
+                break
+
+        if matched_company:
+            invoices = db.query(CorporateInvoice).filter(
+                CorporateInvoice.company_id == matched_company.id,
+                CorporateInvoice.status != InvoiceStatusEnum.draft.value,
+                CorporateInvoice.status != InvoiceStatusEnum.cancelled.value
+            ).all()
+
+            total_invoices = len(invoices)
+            total_billed = sum((float(i.grand_total or 0) for i in invoices), 0.0)
+            total_paid = sum((float(i.paid_amount or 0) for i in invoices), 0.0)
+            total_outstanding = sum((float(i.outstanding_amount or 0) for i in invoices), 0.0)
+            today = date.today()
+            overdue_amount = sum((float(i.outstanding_amount or 0) for i in invoices if i.due_date < today and (i.outstanding_amount or 0) > 0), 0.0)
+
+            data = {
+                "company_name": matched_company.company_name,
+                "organization_type": matched_company.organization_type,
+                "contact_person": matched_company.contact_person,
+                "email": matched_company.email,
+                "phone": matched_company.phone,
+                "total_invoices": total_invoices,
+                "total_billed": total_billed,
+                "total_paid": total_paid,
+                "total_outstanding": total_outstanding,
+                "overdue_amount": overdue_amount,
+                "invoices": [
+                    {
+                        "invoice_number": i.invoice_number,
+                        "date": i.invoice_date.strftime("%d-%b-%Y") if i.invoice_date else "N/A",
+                        "amount": float(i.grand_total or 0),
+                        "status": i.status.upper()
+                    }
+                    for i in invoices[:10]
+                ]
+            }
+            return BackendLookupResult(
+                status=LookupStatus.success,
+                entity_type="corporate_billing",
+                identifier=matched_company.company_name,
+                data=data,
+                is_cached=False,
+                cache_source="postgresql"
+            )
+
+        # Check if querying camp highest billing
+        if "highest billing" in msg_lower or "top camp" in msg_lower:
+            camps = db.query(CorporateCamp).all()
+            if not camps:
+                return BackendLookupResult(
+                    status=LookupStatus.not_found,
+                    entity_type="corporate_billing",
+                    message="No matching record was found in the PathLab database."
+                )
+
+            camp_billings = []
+            for cp in camps:
+                camp_tot = db.query(func.sum(CorporateInvoice.grand_total)).filter(
+                    CorporateInvoice.camp_id == cp.id,
+                    CorporateInvoice.status.notin_([InvoiceStatusEnum.draft.value, InvoiceStatusEnum.cancelled.value])
+                ).scalar() or 0.0
+                camp_billings.append((cp, float(camp_tot)))
+
+            camp_billings.sort(key=lambda x: x[1], reverse=True)
+            top_camp, top_amount = camp_billings[0] if camp_billings else (None, 0.0)
+            if top_camp and top_amount > 0:
+                data = {
+                    "top_camp_name": top_camp.camp_name,
+                    "location": top_camp.location,
+                    "company": top_camp.company.company_name if top_camp.company else "N/A",
+                    "total_billed": top_amount
+                }
+                return BackendLookupResult(
+                    status=LookupStatus.success,
+                    entity_type="corporate_billing",
+                    data=data,
+                    is_cached=False,
+                    cache_source="postgresql"
+                )
+            else:
+                return BackendLookupResult(
+                    status=LookupStatus.not_found,
+                    entity_type="corporate_billing",
+                    message="No diagnostic camps with issued billing records were found."
+                )
+
+        # General Corporate Billing Summary / Overdue queries
+        today = date.today()
+        month_start = today.replace(day=1)
+
+        all_invoices = db.query(CorporateInvoice).filter(
+            CorporateInvoice.status != InvoiceStatusEnum.draft.value,
+            CorporateInvoice.status != InvoiceStatusEnum.cancelled.value
+        ).all()
+
+        total_invoices = len(all_invoices)
+        total_billed = sum((float(i.grand_total or 0) for i in all_invoices), 0.0)
+        total_paid = sum((float(i.paid_amount or 0) for i in all_invoices), 0.0)
+        total_outstanding = sum((float(i.outstanding_amount or 0) for i in all_invoices), 0.0)
+
+        month_billed = sum((float(i.grand_total or 0) for i in all_invoices if i.invoice_date >= month_start), 0.0)
+        month_paid = sum((float(i.paid_amount or 0) for i in all_invoices if i.invoice_date >= month_start), 0.0)
+
+        overdue_invoices = [
+            {
+                "invoice_number": i.invoice_number,
+                "company": i.company.company_name if i.company else "Unknown",
+                "due_date": i.due_date.strftime("%d-%b-%Y") if i.due_date else "N/A",
+                "outstanding": float(i.outstanding_amount or 0)
+            }
+            for i in all_invoices if i.due_date < today and (i.outstanding_amount or 0) > 0
+        ]
+        total_overdue = sum((item["outstanding"] for item in overdue_invoices), 0.0)
+
+        data = {
+            "total_invoices": total_invoices,
+            "total_corporate_billed": total_billed,
+            "total_corporate_paid": total_paid,
+            "total_corporate_outstanding": total_outstanding,
+            "month_corporate_billed": month_billed,
+            "month_corporate_paid": month_paid,
+            "total_overdue_amount": total_overdue,
+            "overdue_invoices_count": len(overdue_invoices),
+            "overdue_invoices": overdue_invoices[:10]
+        }
+        return BackendLookupResult(
+            status=LookupStatus.success,
+            entity_type="corporate_billing",
+            data=data,
+            is_cached=False,
+            cache_source="postgresql"
+        )
+
+    except Exception as e:
+        logger.error(f"Error querying corporate billing in copilot: {e}")
+        return BackendLookupResult(
+            status=LookupStatus.service_unavailable,
+            entity_type="corporate_billing",
+            message="Database connection error while retrieving corporate billing information."
+        )
+
 
 

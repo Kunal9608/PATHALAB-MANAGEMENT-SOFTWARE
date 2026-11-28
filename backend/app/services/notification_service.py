@@ -208,6 +208,39 @@ class EmailProvider(NotificationProvider):
             text_body = f"Dear {raw_patient_name},\n\nYour diagnostic report is ready.\n" + (f"Patient ID: {raw_patient_code}\n" if raw_patient_code else "") + f"Status: Ready\n\n{attachment_text}\n\nPlease keep your report private and share it only with the appropriate healthcare professional. If you received this email by mistake, contact the laboratory through a trusted channel."
             html_body = self._layout(preheader="Your diagnostic report is ready.", title="Your report is ready", content=content, footer_note="Confidential: this message and any attached report are intended only for the recipient.")
 
+        elif event_type == "corporate_invoice":
+            raw_inv = self._value(context, "invoice_number")
+            raw_comp = self._value(context, "company_name", "Valued Organization")
+            subject = self._subject_value(context.get("subject")) or f"Invoice {raw_inv} – Akriti Diagnostics Center | PathLab"
+            if context.get("html_content"):
+                html_body = str(context["html_content"])
+            else:
+                comp_name = self._escape(raw_comp)
+                camp_name = self._escape(self._value(context, "camp_name", "Diagnostic Camp"))
+                inv_no = self._escape(raw_inv)
+                inv_date = self._escape(self._value(context, "invoice_date"))
+                grand_tot = self._escape(self._value(context, "grand_total"))
+                amt_paid = self._escape(self._value(context, "paid_amount"))
+                due_amt = self._escape(self._value(context, "outstanding_amount"))
+                due_date = self._escape(self._value(context, "due_date"))
+
+                content = f'''<p style="margin:0 0 8px;font-weight:600;color:{c['ink']};">Dear {comp_name},</p>
+<p style="margin:0 0 16px;color:{c['body']};">Greetings from Akriti Diagnostics Center.</p>
+<p style="margin:0 0 16px;color:{c['body']};">Please find attached the invoice for the diagnostic services provided during <b>{camp_name}</b>.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;border:1px solid {c['border']};border-radius:10px;">
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Invoice Number</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;font-weight:700;color:{c['ink']};">{inv_no}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Invoice Date</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;color:{c['body']};">{inv_date}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Total Invoice Amount</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;font-weight:700;color:{c['ink']};">₹{grand_tot}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Amount Paid</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;color:{c['body']};">₹{amt_paid}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Outstanding Amount</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:14px;font-weight:700;color:{c['accent']};">₹{due_amt}</td></tr>
+  <tr><td style="padding:11px 16px;font-size:13px;color:{c['muted']};">Due Date</td><td align="right" style="padding:11px 16px;font-size:14px;font-weight:700;color:{c['ink']};">{due_date}</td></tr>
+</table>
+<p style="margin:0 0 13px;color:{c['body']};">Kindly review the attached invoice and arrange payment as per the agreed terms.</p>
+<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">For any clarification or assistance, please contact our accounts department.</p>'''
+                html_body = self._layout(preheader=f"Invoice {inv_no} from Akriti Diagnostics Center.", title=f"Tax Invoice {inv_no}", content=content, footer_note="Official commercial invoice from Akriti Diagnostics Center.")
+
+            text_body = context.get("text_content") or f"Dear {raw_comp},\n\nPlease find attached the invoice for diagnostic services.\nInvoice Number: {raw_inv}\nTotal: ₹{self._value(context, 'grand_total')}\nAmount Paid: ₹{self._value(context, 'paid_amount')}\nOutstanding Amount: ₹{self._value(context, 'outstanding_amount')}\nDue Date: {self._value(context, 'due_date')}\n\nKindly review and arrange payment.\n\nRegards,\nAccounts Department\nAkriti Diagnostics Center"
+
         else:
             # Do not expose arbitrary context values in generic notification emails.
             subject = "A notification from Akriti Diagnostics"
@@ -299,6 +332,16 @@ class EmailProvider(NotificationProvider):
                 "htmlContent": html_body,
                 "textContent": text_body
             }
+
+            if context.get("cc"):
+                cc_list = [e.strip() for e in str(context["cc"]).split(",") if e.strip() and "@" in e and "\n" not in e and "\r" not in e]
+                if cc_list:
+                    payload["cc"] = [{"email": e} for e in cc_list]
+
+            if context.get("bcc"):
+                bcc_list = [e.strip() for e in str(context["bcc"]).split(",") if e.strip() and "@" in e and "\n" not in e and "\r" not in e]
+                if bcc_list:
+                    payload["bcc"] = [{"email": e} for e in bcc_list]
 
             if attachment_bytes and attachment_name:
                 attachment_content = base64.b64encode(attachment_bytes).decode("utf-8")
@@ -519,6 +562,7 @@ class SmsProvider(NotificationProvider):
 PROVIDER_REGISTRY: Dict[str, list] = {
     "otp": [EmailProvider()],
     "password_reset": [EmailProvider()],
+    "corporate_invoice": [EmailProvider()],
     "report_ready": [EmailProvider(), WhatsAppProvider()],
     "report_released": [EmailProvider(), WhatsAppProvider()],
     "welcome_staff": [EmailProvider()],

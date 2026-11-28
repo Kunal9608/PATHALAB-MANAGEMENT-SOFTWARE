@@ -46,36 +46,66 @@ engine_kwargs = {
 }
 
 if not is_sqlite:
-    is_aiven = "aivencloud.com" in settings.DATABASE_URL
-    if is_aiven:
-        # Aiven PostgreSQL base tier enforces an upstream connection limit of 15 clients.
-        # Keeping local pool at 5 base + 3 overflow = 8 max connections per worker ensures
-        # multi-worker deployments stay safely within the 15 connection budget with ample headroom.
-        p_size = int(os.getenv("DB_POOL_SIZE", "5"))
-        p_overflow = int(os.getenv("DB_MAX_OVERFLOW", "3"))
-        p_timeout = int(os.getenv("DB_POOL_TIMEOUT", "30"))
+    db_provider = (settings.DB_PROVIDER or "auto").strip().lower()
+    db_pooler_mode = (settings.DB_POOLER_MODE or "auto").strip().lower()
+    is_constrained_cloud = (
+        db_provider in ("supabase", "aiven", "voroa", "render")
+        or (
+            db_provider == "auto"
+            and (
+                "aivencloud.com" in settings.DATABASE_URL
+                or "getvoroa.com" in settings.DATABASE_URL
+                or "supabase" in settings.DATABASE_URL
+            )
+        )
+    )
+    is_transaction_pooler = (
+        db_pooler_mode == "transaction"
+        or (
+            db_pooler_mode == "auto"
+            and "pooler.supabase.com" in settings.DATABASE_URL
+            and ":6543" in settings.DATABASE_URL
+        )
+    )
+    if is_constrained_cloud:
+        # Cloud PostgreSQL providers (Supabase, Aiven, Voroa) enforce an upstream connection limit (typically 15-20 clients).
+        # Keeping local pool at 4 base + 2 overflow = 6 max connections per worker ensures
+        # multi-worker deployments and tests stay safely within budget with ample headroom.
+        p_size = settings.DB_POOL_SIZE if settings.DB_POOL_SIZE is not None else 4
+        p_overflow = settings.DB_MAX_OVERFLOW if settings.DB_MAX_OVERFLOW is not None else 2
+        p_timeout = settings.DB_POOL_TIMEOUT if settings.DB_POOL_TIMEOUT is not None else 30
     else:
-        p_size = int(os.getenv("DB_POOL_SIZE", "10"))
-        p_overflow = int(os.getenv("DB_MAX_OVERFLOW", "5"))
-        p_timeout = int(os.getenv("DB_POOL_TIMEOUT", "45"))
+        p_size = settings.DB_POOL_SIZE if settings.DB_POOL_SIZE is not None else 10
+        p_overflow = settings.DB_MAX_OVERFLOW if settings.DB_MAX_OVERFLOW is not None else 5
+        p_timeout = settings.DB_POOL_TIMEOUT if settings.DB_POOL_TIMEOUT is not None else 45
 
-    p_recycle = int(os.getenv("DB_POOL_RECYCLE", "300"))
+    p_recycle = settings.DB_POOL_RECYCLE
+
+    pg_connect_args = {
+        "keepalives": 1,
+        "keepalives_idle": 30,
+        "keepalives_interval": 10,
+        "keepalives_count": 5,
+    }
+    if not is_transaction_pooler:
+        timeout_opts = []
+        if settings.DB_STATEMENT_TIMEOUT_MS > 0:
+            timeout_opts.append(f"-c statement_timeout={settings.DB_STATEMENT_TIMEOUT_MS}")
+        if settings.DB_LOCK_TIMEOUT_MS > 0:
+            timeout_opts.append(f"-c lock_timeout={settings.DB_LOCK_TIMEOUT_MS}")
+        if settings.DB_IDLE_IN_TX_TIMEOUT_MS > 0:
+            timeout_opts.append(f"-c idle_in_transaction_session_timeout={settings.DB_IDLE_IN_TX_TIMEOUT_MS}")
+        if timeout_opts:
+            pg_connect_args["options"] = " ".join(timeout_opts)
 
     engine_kwargs.update({
         "pool_size": p_size,
         "max_overflow": p_overflow,
         "pool_timeout": p_timeout,
-        "pool_recycle": p_recycle,  # Recycle every 5m to prevent stale sockets/leaks on Supabase
+        "pool_recycle": p_recycle,  # Recycle periodically to prevent stale sockets/leaks on cloud DBs
         "pool_pre_ping": True,
         "pool_use_lifo": True,  # Reuse most recently used connections first to allow idle overflow connections to close
-        "connect_args": {
-            "keepalives": 1,
-            "keepalives_idle": 30,
-            "keepalives_interval": 10,
-            "keepalives_count": 5,
-            # Statement timeout: 15s, Lock timeout: 5s, Idle in transaction timeout: 30s
-            "options": "-c statement_timeout=15000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=30000"
-        }
+        "connect_args": pg_connect_args,
     })
 else:
     engine_kwargs.update({
@@ -175,6 +205,22 @@ def init_db():
             with engine.connect() as conn:
                 conn.execute(text(f"CREATE SEQUENCE IF NOT EXISTS patient_seq_{curr_yr} START 1"))
                 conn.execute(text(f"CREATE SEQUENCE IF NOT EXISTS patient_seq_{curr_yr + 1} START 1"))
+                # Ensure encrypted corporate_companies columns are TEXT (not narrow VARCHAR(20))
+                conn.execute(text("""
+                    DO $$
+                    BEGIN
+                        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'corporate_companies') THEN
+                            ALTER TABLE corporate_companies
+                                ALTER COLUMN phone TYPE TEXT,
+                                ALTER COLUMN alternate_phone TYPE TEXT,
+                                ALTER COLUMN address_line1 TYPE TEXT,
+                                ALTER COLUMN address_line2 TYPE TEXT,
+                                ALTER COLUMN gstin TYPE TEXT,
+                                ALTER COLUMN pan TYPE TEXT,
+                                ALTER COLUMN registration_number TYPE TEXT;
+                        END IF;
+                    END $$;
+                """))
                 conn.commit()
         except Exception as e:
             logger.debug(f"Sequence pre-creation notice: {e}")

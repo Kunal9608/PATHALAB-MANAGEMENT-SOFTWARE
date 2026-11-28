@@ -11,19 +11,45 @@ import os
 class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "postgresql+psycopg2://postgres:postgres@localhost:5432/akriti_lab"
+    DB_PROVIDER: str = "auto"  # auto | supabase | aiven | voroa | render | local | custom
+    DB_POOLER_MODE: str = "auto"  # auto | direct | session | transaction
+    DB_SSL_MODE: str = ""  # Optional override: require | verify-full | prefer | disable
+    DB_POOL_SIZE: Optional[int] = None
+    DB_MAX_OVERFLOW: Optional[int] = None
+    DB_POOL_TIMEOUT: Optional[int] = None
+    DB_POOL_RECYCLE: int = 300
+    DB_STATEMENT_TIMEOUT_MS: int = 15000
+    DB_LOCK_TIMEOUT_MS: int = 5000
+    DB_IDLE_IN_TX_TIMEOUT_MS: int = 30000
 
     @field_validator("DATABASE_URL", mode="after")
     @classmethod
     def normalize_database_url(cls, v: str) -> str:
         if v:
+            v = v.strip()
+            if v.startswith("DATABASE_URL="):
+                v = v[len("DATABASE_URL="):].strip()
             if v.startswith("postgres://"):
                 v = v.replace("postgres://", "postgresql+psycopg2://", 1)
             elif v.startswith("postgresql://") and not v.startswith("postgresql+"):
                 v = v.replace("postgresql://", "postgresql+psycopg2://", 1)
-            if ("supabase" in v or "aivencloud" in v or "render.com" in v) and "sslmode" not in v:
-                separator = "&" if "?" in v else "?"
-                v = f"{v}{separator}sslmode=require"
         return v
+
+    @model_validator(mode="after")
+    def apply_database_ssl_mode(self):
+        v = self.DATABASE_URL
+        if v and not v.startswith("sqlite") and "sslmode=" not in v:
+            ssl_mode = (self.DB_SSL_MODE or "").strip()
+            if ssl_mode:
+                separator = "&" if "?" in v else "?"
+                self.DATABASE_URL = f"{v}{separator}sslmode={ssl_mode}"
+            else:
+                provider = (self.DB_PROVIDER or "auto").strip().lower()
+                cloud_markers = ("supabase", "aivencloud", "getvoroa", "render.com", "neon.tech")
+                if provider in ("supabase", "aiven", "voroa", "render") or any(m in v for m in cloud_markers):
+                    separator = "&" if "?" in v else "?"
+                    self.DATABASE_URL = f"{v}{separator}sslmode=require"
+        return self
 
     # Redis
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -183,12 +209,16 @@ class Settings(BaseSettings):
     BREVO_API_KEY: str = ""
     WASENDER_API_KEY: str = ""
 
+    # --- Markify Biometric Face Recognition Attendance ---
+    MARKIFY_BASE_URL: str = "http://localhost:3001,http://localhost:3000"
+    MARKIFY_API_KEY: str = ""
+
 
     # Lab
-    LAB_UPI_VPA: str = "akritilab@upi"
-    LAB_NAME: str = "Akriti Diagnostics Center"
-    LAB_ADDRESS: str = ""
-    LAB_PHONE: str = ""
+    LAB_UPI_VPA: str = "kunal90069@ptsbi"
+    LAB_NAME: str = "AKRITI DIAGNOSTICS CENTER"
+    LAB_ADDRESS: str = "NEAR, PUSHPANJALI MOTORS, PIRPAINDI ROAD, GODDA 814133 JHARKHAND"
+    LAB_PHONE: str = "9934527801"
     LAB_GSTIN: str = ""
 
     # --- LLM / AI Copilot Settings ---
@@ -333,6 +363,8 @@ class Settings(BaseSettings):
         "http://127.0.0.1:8000,"
         "http://localhost:3000,"
         "http://127.0.0.1:3000,"
+        "http://localhost:3001,"
+        "http://127.0.0.1:3001,"
         "https://akritidc.onrender.com,"
         "https://akritidc.in,"
         "https://www.akritidc.in"

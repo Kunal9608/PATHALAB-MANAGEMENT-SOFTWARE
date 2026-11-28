@@ -34,6 +34,7 @@ from backend.app.services.copilot_retriever import (
     retrieve_all_tests,
     retrieve_by_patient_name,
     retrieve_doctors,
+    retrieve_corporate_billing,
 )
 from backend.app.models.audit_log import AuditLog
 from backend.app.models.patient import Patient
@@ -230,7 +231,8 @@ def check_pathlab_domain_scope(message: str) -> Tuple[bool, Optional[str]]:
         "smear", "hiv", "hbsag", "hcv", "vdrl", "crp", "esr", "akriti", "discount",
         "receipt", "appointment", "abnormal", "organ", "liver", "kidney", "heart",
         "infection", "fever", "pain", "medical", "disease", "health", "symptom",
-        "finding", "findings", "parameter", "unit", "mg/dl", "g/dl", "range"
+        "finding", "findings", "parameter", "unit", "mg/dl", "g/dl", "range",
+        "corporate", "company", "camp", "camps", "invoice", "invoices", "bulk"
     ]
 
     has_clinical_context = any(kw in msg_lower for kw in clinical_lab_keywords)
@@ -704,6 +706,93 @@ async def build_copilot_context_async(
                 items.append(f"• {d['name']} — Clinic: {d['clinic_name']}{comm_str}")
             direct_msg = f"**Doctor Details:**\n\n" + "\n".join(items)
             return system_prompt, direct_msg, result
+
+    # 3.9 CORPORATE & BULK BILLING ANALYTICS (Admin Only, Strict Read-Only)
+    has_corp_inv = bool(re.search(r'\b(ADC[/-]CB[/-]\d{4}[-/]\d{2}[/-]\d{4})\b', message, re.IGNORECASE))
+    is_corp_intent = (
+        has_corp_inv or
+        any(k in msg_lower for k in [
+            "corporate", "company billing", "bulk billing", "camp billing",
+            "camp invoice", "corporate invoice", "company invoice", "highest billing",
+            "corporate bill", "corporate payment"
+        ]) or
+        ("invoice" in msg_lower and any(w in msg_lower for w in ["company", "corporate", "camp", "overdue", "billed to"]))
+    )
+
+    if is_corp_intent:
+        if getattr(current_user, 'role', None) != RoleEnum.admin:
+            return system_prompt, "You do not have permission to access Corporate Billing information.", None
+
+        # Block any mutation attempt
+        mutation_keywords = [
+            "delete", "remove", "drop", "truncate", "cancel", "create", "insert",
+            "update", "change", "alter", "modify", "record payment", "add payment",
+            "issue invoice", "send email"
+        ]
+        if any(k in msg_lower for k in mutation_keywords):
+            return system_prompt, "Security Policy: PathLab AI Copilot is strictly read-only. Modifying, creating, cancelling, or deleting corporate billing records via AI is forbidden. Please use the authorized Admin Corporate Billing dashboard.", None
+
+        result = await retrieve_corporate_billing(db, message, current_user)
+        if result.status == LookupStatus.forbidden:
+            return system_prompt, result.message, result
+        if result.status == LookupStatus.not_found:
+            return system_prompt, result.message or "No matching record was found in the PathLab database.", result
+        if result.status == LookupStatus.success and result.data:
+            d = result.data
+            if "invoice_number" in d:
+                direct_msg = (
+                    f"**Corporate Invoice Details**\n\n"
+                    f"• **Invoice Number**: {d['invoice_number']}\n"
+                    f"• **Company / Organization**: {d['company_name']}\n"
+                    f"• **Camp / Event**: {d['camp_name']}\n"
+                    f"• **Invoice Date**: {d['invoice_date']}\n"
+                    f"• **Due Date**: {d['due_date']}\n"
+                    f"• **Grand Total**: ₹{d['grand_total']:,.2f}\n"
+                    f"• **Amount Paid**: ₹{d['paid_amount']:,.2f}\n"
+                    f"• **Outstanding Due**: ₹{d['outstanding_amount']:,.2f}\n"
+                    f"• **Status**: {d['status']}"
+                )
+                return system_prompt, direct_msg, result
+            elif "top_camp_name" in d:
+                direct_msg = (
+                    f"**Top Diagnostic Camp by Billing**\n\n"
+                    f"• **Camp Name**: {d['top_camp_name']}\n"
+                    f"• **Location**: {d['location']}\n"
+                    f"• **Client Organization**: {d['company']}\n"
+                    f"• **Total Billed Amount**: ₹{d['total_billed']:,.2f}"
+                )
+                return system_prompt, direct_msg, result
+            elif "company_name" in d:
+                direct_msg = (
+                    f"**Corporate Billing Summary: {d['company_name']}**\n\n"
+                    f"• **Organization Type**: {d['organization_type']}\n"
+                    f"• **Contact Person**: {d['contact_person']}\n"
+                    f"• **Total Invoices**: {d['total_invoices']}\n"
+                    f"• **Total Billed**: ₹{d['total_billed']:,.2f}\n"
+                    f"• **Total Paid**: ₹{d['total_paid']:,.2f}\n"
+                    f"• **Total Outstanding**: ₹{d['total_outstanding']:,.2f}\n"
+                    f"• **Overdue Amount**: ₹{d['overdue_amount']:,.2f}"
+                )
+                if d.get("invoices"):
+                    direct_msg += "\n\n**Recent Invoices:**\n" + "\n".join(
+                        [f"• {i['invoice_number']} ({i['date']}): ₹{i['amount']:,.2f} — {i['status']}" for i in d["invoices"][:5]]
+                    )
+                return system_prompt, direct_msg, result
+            elif "total_corporate_billed" in d:
+                direct_msg = (
+                    f"**Corporate & Bulk Billing Summary**\n\n"
+                    f"• **Total Corporate Invoices**: {d['total_invoices']}\n"
+                    f"• **Total Corporate Billed**: ₹{d['total_corporate_billed']:,.2f}\n"
+                    f"• **Total Amount Received**: ₹{d['total_corporate_paid']:,.2f}\n"
+                    f"• **Total Outstanding Balance**: ₹{d['total_corporate_outstanding']:,.2f}\n"
+                    f"• **This Month Billed**: ₹{d['month_corporate_billed']:,.2f}\n"
+                    f"• **Overdue Invoices Count**: {d['overdue_invoices_count']} (₹{d['total_overdue_amount']:,.2f})"
+                )
+                if d.get("overdue_invoices"):
+                    direct_msg += "\n\n**Overdue Invoices:**\n" + "\n".join(
+                        [f"• {i['invoice_number']} ({i['company']}) — Due: {i['due_date']} | Outstanding: ₹{i['outstanding']:,.2f}" for i in d["overdue_invoices"][:5]]
+                    )
+                return system_prompt, direct_msg, result
 
     # 4. FINANCIAL ANALYTICS (Admin Only)
     finance_keywords = ["revenue", "earning", "collection", "profit", "loss", "expense", "expenses", "turnover", "sales"]

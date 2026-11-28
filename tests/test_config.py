@@ -101,3 +101,26 @@ def test_main_app_docs_and_openapi_urls():
         assert app_module.app.docs_url == "/docs"
         assert app_module.app.redoc_url == "/redoc"
         assert app_module.app.openapi_url == "/openapi.json"
+
+
+def test_database_url_normalization_and_ssl_mode():
+    """Verify DATABASE_URL normalization handles duplicate prefix, postgres://, and DB_SSL_MODE."""
+    s_dup = Settings(
+        DATABASE_URL="DATABASE_URL=postgres://user:pass@aws-1-ap-south-1.pooler.supabase.com:5432/postgres",
+        DB_PROVIDER="supabase",
+        DB_SSL_MODE="",
+    )
+    assert s_dup.DATABASE_URL == "postgresql+psycopg2://user:pass@aws-1-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
+
+    s_custom_ssl = Settings(
+        DATABASE_URL="postgresql://user:pass@custom-host.example.com:5432/appdb",
+        DB_PROVIDER="custom",
+        DB_SSL_MODE="verify-full",
+    )
+    assert s_custom_ssl.DATABASE_URL == "postgresql+psycopg2://user:pass@custom-host.example.com:5432/appdb?sslmode=verify-full"
+
+    s_sqlite = Settings(
+        DATABASE_URL="sqlite:///./test.db",
+        DB_SSL_MODE="require",
+    )
+    assert s_sqlite.DATABASE_URL == "sqlite:///./test.db"

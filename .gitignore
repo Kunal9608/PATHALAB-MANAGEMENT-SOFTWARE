@@ -210,3 +210,8 @@ scratch/
 *.tmp
 *.bak
 brain/
+
+# External Markify biometric microservice (if placed locally)
+MARKIFY-FACE-RECOGNITION/
+dump.rdb
+*.zip

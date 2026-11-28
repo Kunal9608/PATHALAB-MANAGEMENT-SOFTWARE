@@ -158,9 +158,16 @@ def generate_structured_report_pdf(patient, booked_tests_data, verification_hash
     # 0. Digital Pathology Letterhead Header (Included for WhatsApp digital delivery)
     if letterhead_mode:
         from backend.app.config import settings
-        lab_name = getattr(settings, 'LAB_NAME', 'AKRITI DIAGNOSTICS CENTER') or 'AKRITI DIAGNOSTICS CENTER'
-        lab_addr = getattr(settings, 'LAB_ADDRESS', '') or 'Main Road, Akriti Diagnostics Center'
-        lab_phone = getattr(settings, 'LAB_PHONE', '') or '9006964947'
+        try:
+            from backend.app.main import _get_effective_lab_settings
+            eff_settings = _get_effective_lab_settings()
+            lab_name = eff_settings.get("lab_name") or getattr(settings, 'LAB_NAME', 'AKRITI DIAGNOSTICS CENTER')
+            lab_addr = eff_settings.get("lab_address") or getattr(settings, 'LAB_ADDRESS', 'NEAR, PUSHPANJALI MOTORS, PIRPAINDI ROAD, GODDA 814133 JHARKHAND')
+            lab_phone = eff_settings.get("lab_phone") or getattr(settings, 'LAB_PHONE', '9934527801')
+        except Exception:
+            lab_name = getattr(settings, 'LAB_NAME', 'AKRITI DIAGNOSTICS CENTER')
+            lab_addr = getattr(settings, 'LAB_ADDRESS', 'NEAR, PUSHPANJALI MOTORS, PIRPAINDI ROAD, GODDA 814133 JHARKHAND')
+            lab_phone = getattr(settings, 'LAB_PHONE', '9934527801')
 
         lab_title_style = ParagraphStyle(
             'LabTitleHeader',

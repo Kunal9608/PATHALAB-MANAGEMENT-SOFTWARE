@@ -11,7 +11,8 @@ from sqlalchemy import Text
 
 try:
     import os
-    if os.getenv("DISABLE_PGVECTOR", "false").lower() == "true":
+    from backend.app.config import settings
+    if settings.DISABLE_PGVECTOR or os.getenv("DISABLE_PGVECTOR", "false").lower() == "true":
         raise ImportError("Manually disabled")
     from pgvector.sqlalchemy import Vector
     VECTOR_AVAILABLE = True

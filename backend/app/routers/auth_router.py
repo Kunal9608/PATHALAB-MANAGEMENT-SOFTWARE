@@ -238,7 +238,15 @@ def reset_password(payload: PasswordResetRequest, request: Request, response: Re
         "access_token": access_token,
         "refresh_token": refresh_token,
         "role": user.role,
-        "user": {"id": str(user.id), "name": user.name, "role": user.role, "email": user.email}
+        "user": {
+            "id": str(user.id),
+            "name": user.name,
+            "role": user.role,
+            "email": user.email,
+            "staff_code": user.staff_code,
+            "face_registered": bool(user.face_registered),
+            "aadhar_last4": user.aadhar_last4,
+        }
     }
 
 
@@ -261,12 +269,15 @@ def refresh_token(request: Request, response: Response, db: Session = Depends(ge
 def get_me(current_user=Depends(get_current_user)):
     return {
         "id": str(current_user.id),
+        "staff_code": getattr(current_user, 'staff_code', None),
         "name": current_user.name,
         "email": current_user.email,
         "mobile": getattr(current_user, 'mobile', None),
+        "dob": current_user.dob.isoformat() if getattr(current_user, 'dob', None) else None,
+        "aadhar_last4": getattr(current_user, 'aadhar_last4', None),
         "role": current_user.role,
         "view_scope": current_user.view_scope,
-        "face_registered": current_user.face_registered,
+        "face_registered": bool(current_user.face_registered),
         "is_active": current_user.is_active,
         "created_at": current_user.created_at.isoformat() if current_user.created_at else None,
     }

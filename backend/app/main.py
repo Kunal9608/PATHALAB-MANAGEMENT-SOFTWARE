@@ -34,7 +34,8 @@ from backend.app.routers import (
     patient_router, test_router, report_router,
     finance_router, security_router, copilot_router,
     whatsapp_router, offline_patient_router,
-    vault_router,
+    vault_router, corporate_billing_router,
+    markify_attendance,
 )
 from backend.app.core.db import init_db, get_db
 from sqlalchemy.orm import Session
@@ -224,10 +225,10 @@ async def add_security_headers(request: Request, call_next):
     if settings.is_production:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
     
-    # 7. Permissions Policy — disable sensitive browser APIs not needed by the app
+    # 7. Permissions Policy — allow camera only on self for admin biometric face enrollment
     response.headers["Permissions-Policy"] = (
         "accelerometer=(), "
-        "camera=(), "
+        "camera=(self), "
         "geolocation=(), "
         "gyroscope=(), "
         "magnetometer=(), "
@@ -269,6 +270,8 @@ app.include_router(copilot_router.router, prefix=API_PREFIX)
 app.include_router(whatsapp_router.router, prefix=API_PREFIX)
 app.include_router(offline_patient_router.router, prefix=API_PREFIX)
 app.include_router(vault_router.router, prefix=API_PREFIX)
+app.include_router(corporate_billing_router.router, prefix=API_PREFIX)
+app.include_router(markify_attendance.router)
 
 
 
@@ -365,11 +368,11 @@ def _get_effective_lab_settings() -> dict:
     overlay = _load_persisted_lab_settings()
     from backend.app.services import notification_service
     return {
-        "lab_name": overlay.get("lab_name", settings.LAB_NAME),
-        "lab_upi_vpa": overlay.get("lab_upi_vpa", settings.LAB_UPI_VPA),
-        "lab_phone": overlay.get("lab_phone", settings.LAB_PHONE),
-        "lab_address": overlay.get("lab_address", settings.LAB_ADDRESS),
-        "lab_gstin": overlay.get("lab_gstin", settings.LAB_GSTIN),
+        "lab_name": overlay.get("lab_name") or settings.LAB_NAME,
+        "lab_upi_vpa": overlay.get("lab_upi_vpa") or settings.LAB_UPI_VPA,
+        "lab_phone": overlay.get("lab_phone") or settings.LAB_PHONE,
+        "lab_address": overlay.get("lab_address") or settings.LAB_ADDRESS,
+        "lab_gstin": overlay.get("lab_gstin") or settings.LAB_GSTIN,
         "report_footer": overlay.get("report_footer", ""),
         "email_notifications_enabled": notification_service.EMAIL_NOTIFICATIONS_ENABLED,
         "recaptcha_site_key": settings.RECAPTCHA_SITE_KEY,

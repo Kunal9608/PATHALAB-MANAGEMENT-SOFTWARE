@@ -459,7 +459,12 @@
       }, { silent: true });
       Modal.close('reset-modal');
       Toast.show('Password set successfully. Redirecting...', 'success');
-      setTimeout(() => redirect(res.role || res.user?.role), 1000);
+      const userRole = res.role || res.user?.role;
+      const needsFaceEnroll = userRole === 'staff' && res.user && res.user.face_registered === false;
+      if (needsFaceEnroll) {
+        sessionStorage.setItem('akriti_just_reset_pw', '1');
+      }
+      setTimeout(() => redirect(userRole, needsFaceEnroll), 800);
     } catch (err) {
       Toast.show(err.message || 'Failed to set password', 'error');
       btn.removeAttribute('aria-busy');
@@ -468,9 +473,9 @@
     }
   });
 
-  function redirect(role) {
+  function redirect(role, enrollFace = false) {
     if (role === 'admin') window.location.href = '/admin/dashboard';
-    else window.location.href = '/staff/patients';
+    else window.location.href = enrollFace ? '/staff/patients?enroll_face=1' : '/staff/patients';
   }
 
   // Force unregister service worker to clear cache and resolve refresh loops

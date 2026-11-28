@@ -189,7 +189,20 @@ const API = (() => {
           else msg = `Request failed with status ${res.status}`;
         } else if (typeof msg === 'object' && msg !== null) {
           if (Array.isArray(msg)) {
-            msg = msg.map(e => e.msg || e.message || JSON.stringify(e)).join(', ');
+            msg = msg.map(e => {
+              if (e && e.loc && Array.isArray(e.loc) && e.loc.length > 1) {
+                const rawField = e.loc[e.loc.length - 1];
+                const fieldName = String(rawField).replace(/_/g, ' ');
+                const capField = fieldName.charAt(0).toUpperCase() + fieldName.slice(1);
+                let rawMsg = (e.msg || 'Invalid input').replace(/^Value error,\s*/i, '');
+                if (rawMsg.includes('String should have at least')) {
+                  rawMsg = rawMsg.replace('String should have at least', 'Minimum');
+                  if (!rawMsg.includes('required')) rawMsg += ' required';
+                }
+                return `${capField}: ${rawMsg}`;
+              }
+              return e.msg || e.message || JSON.stringify(e);
+            }).join(' • ');
           } else {
             msg = msg.message || msg.detail || JSON.stringify(msg);
           }

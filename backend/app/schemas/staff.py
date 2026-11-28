@@ -47,6 +47,7 @@ class StaffUpdate(BaseModel):
     aadhar: Optional[str] = None
     view_scope: Optional[str] = None
     is_active: Optional[bool] = None
+    face_registered: Optional[bool] = None
 
     @field_validator("mobile")
     @classmethod

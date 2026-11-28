@@ -66,6 +66,7 @@ const Shell = (() => {
         { href: '/admin/patients',           label: 'Patients',         icon: 'users' },
         { href: '/admin/failed-patients',    label: 'Failed Registrations', icon: 'clipboard' },
         { href: '/admin/staff',              label: 'Staff',            icon: 'user-check' },
+        { href: '/admin/attendance-report',  label: 'Attendance',       icon: 'calendar' },
         { href: '/admin/tests',              label: 'Tests',            icon: 'flask' },
         { href: '/admin/doctors',            label: 'Doctors',          icon: 'stethoscope' },
       ],
@@ -75,6 +76,7 @@ const Shell = (() => {
       items: [
         { href: '/admin/revenue',            label: 'Revenue',          icon: 'trending-up' },
         { href: '/admin/expenses',           label: 'Expenses',         icon: 'credit-card' },
+        { href: '/admin/corporate-billing',   label: 'Corporate Billing', icon: 'file-text' },
       ],
     },
     {
@@ -475,6 +477,9 @@ const Shell = (() => {
     showTopProgressBar();
 
     try {
+      if (typeof window.stopStaffFaceCamera === 'function') {
+        window.stopStaffFaceCamera();
+      }
       updateActiveNavLink(cleanUrl);
 
       // Close mobile drawer if open
@@ -963,7 +968,261 @@ const Shell = (() => {
     window._me = me;
     _initialized = true;
     startInactivityTimer();
+    ensureStaffFirstLoginFaceEnrollment(me);
     return me;
+  }
+
+  function ensureStaffFirstLoginFaceEnrollment(me) {
+    if (!me || me.role !== 'staff' || me.face_registered) return;
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const justResetPw = sessionStorage.getItem('akriti_just_reset_pw') === '1' || urlParams.get('enroll_face') === '1';
+    if (justResetPw) {
+      sessionStorage.removeItem('akriti_just_reset_pw');
+      sessionStorage.removeItem('akriti_face_enroll_dismissed');
+      if (urlParams.has('enroll_face')) {
+        urlParams.delete('enroll_face');
+        const cleanQs = urlParams.toString();
+        window.history.replaceState({}, '', window.location.pathname + (cleanQs ? '?' + cleanQs : ''));
+      }
+    }
+
+    if (!justResetPw && sessionStorage.getItem('akriti_face_enroll_dismissed') === '1') {
+      return;
+    }
+
+    document.getElementById('staff-self-face-modal')?.remove();
+
+    const modalHtml = `
+      <div class="modal-backdrop open" id="staff-self-face-modal" style="display:flex;z-index:9999;">
+        <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="self-face-title" style="max-width:640px;">
+          <div class="modal-header">
+            <div>
+              <h2 class="modal-title" id="self-face-title">First-Time Biometric Face Registration</h2>
+              <p class="text-xs text-muted" style="margin:4px 0 0;">Register your face with Markify Attendance before starting your shift</p>
+            </div>
+            <span class="badge badge-warning" id="self-face-badge">Required Setup</span>
+          </div>
+          <div class="modal-body" style="padding:18px 22px;">
+            <div style="display:flex;gap:14px;flex-wrap:wrap;padding:10px 14px;border-radius:var(--radius-md);background:var(--color-primary-tint);border:1px solid var(--color-border);margin-bottom:14px;font-size:13px;">
+              <div><span class="text-muted">Staff:</span> <strong>${escapeHtml(me.name || '')}</strong></div>
+              <div><span class="text-muted">Staff ID:</span> <strong class="tabular">${escapeHtml(me.staff_code || 'Assigned')}</strong></div>
+              <div><span class="text-muted">Mobile:</span> <strong class="tabular">${escapeHtml(me.mobile || '—')}</strong></div>
+            </div>
+
+            <div class="form-row mb-3" style="display:grid;grid-template-columns:${me.dob ? '1fr' : '1fr 1fr'};gap:12px;margin-bottom:14px;">
+              <div class="form-field">
+                <label class="form-label" for="self-face-aadhaar">Confirm 12-Digit Aadhaar <span class="required">*</span></label>
+                <input class="form-input" type="text" id="self-face-aadhaar" maxlength="12" inputmode="numeric" placeholder="${me.aadhar_last4 ? `Enter 12-digit Aadhaar (ends in ${escapeHtml(me.aadhar_last4)})` : 'Enter 12-digit Aadhaar'}">
+              </div>
+              ${me.dob ? '' : `
+                <div class="form-field">
+                  <label class="form-label" for="self-face-dob">Date of Birth <span class="required">*</span></label>
+                  <input class="form-input" type="date" id="self-face-dob">
+                </div>
+              `}
+            </div>
+
+            <div style="display:grid;grid-template-columns:210px 1fr;gap:16px;align-items:center;padding:14px;border:1.5px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-surface-subtle, rgba(148,163,184,0.05));">
+              <div style="position:relative;width:210px;height:165px;border-radius:var(--radius-md);overflow:hidden;background:#0b111e;border:1.5px solid var(--color-border);display:flex;align-items:center;justify-content:center;">
+                <video id="self-face-video" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;display:none;transform:scaleX(-1);"></video>
+                <img id="self-face-preview" alt="Face preview" style="width:100%;height:100%;object-fit:cover;display:none;">
+                <div id="self-face-oval" style="position:absolute;inset:14px 38px;border:2px dashed rgba(96,165,250,0.75);border-radius:50%;pointer-events:none;display:none;"></div>
+                <div id="self-face-placeholder" style="text-align:center;color:#94a3b8;font-size:12px;padding:10px;display:flex;flex-direction:column;align-items:center;gap:6px;">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  <span>Click Start Camera to capture your face</span>
+                </div>
+                <canvas id="self-face-canvas" style="display:none;"></canvas>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                  <button type="button" class="btn btn-primary btn-sm" id="self-face-cam-btn">Start Camera</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="self-face-capture-btn" style="display:none;">Capture Face</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="self-face-retake-btn" style="display:none;">Retake</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="self-face-verify-btn" disabled>Verify Face</button>
+                </div>
+                <div id="self-face-msg" style="font-size:12.5px;line-height:1.45;color:var(--color-ink-muted);padding:9px 11px;border-radius:var(--radius-sm);background:var(--color-surface);border:1px solid var(--color-border);">
+                  Look directly into your camera in good lighting, click <strong>Capture Face</strong>, verify, and submit.
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer" style="justify-content:space-between;">
+            <button type="button" class="btn btn-ghost btn-sm" id="self-face-skip-btn">Later</button>
+            <button type="button" class="btn btn-primary" id="self-face-submit-btn" disabled>Register Face &amp; Continue</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+    const modalEl     = document.getElementById('staff-self-face-modal');
+    const videoEl     = document.getElementById('self-face-video');
+    const previewEl   = document.getElementById('self-face-preview');
+    const canvasEl    = document.getElementById('self-face-canvas');
+    const ovalEl      = document.getElementById('self-face-oval');
+    const holderEl    = document.getElementById('self-face-placeholder');
+    const camBtn      = document.getElementById('self-face-cam-btn');
+    const captureBtn  = document.getElementById('self-face-capture-btn');
+    const retakeBtn   = document.getElementById('self-face-retake-btn');
+    const verifyBtn   = document.getElementById('self-face-verify-btn');
+    const submitBtn   = document.getElementById('self-face-submit-btn');
+    const skipBtn     = document.getElementById('self-face-skip-btn');
+    const badgeEl     = document.getElementById('self-face-badge');
+    const msgEl       = document.getElementById('self-face-msg');
+
+    let stream = null;
+    let capturedImg = null;
+
+    function stopSelfCam() {
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      if (videoEl) {
+        videoEl.srcObject = null;
+        videoEl.style.display = 'none';
+      }
+      if (ovalEl) ovalEl.style.display = 'none';
+    }
+
+    function setSelfMsg(badgeText, badgeCls, html, isErr = false, isOk = false) {
+      badgeEl.className = `badge ${badgeCls}`;
+      badgeEl.textContent = badgeText;
+      msgEl.style.borderColor = isOk ? 'var(--color-success)' : (isErr ? 'var(--color-error)' : 'var(--color-border)');
+      msgEl.style.color = isOk ? 'var(--color-success)' : (isErr ? 'var(--color-error)' : 'var(--color-ink-muted)');
+      msgEl.innerHTML = html;
+    }
+
+    async function startSelfCam() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        Toast.show('Camera is unavailable in this browser.', 'error');
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false,
+        });
+        videoEl.srcObject = stream;
+        videoEl.style.display = 'block';
+        previewEl.style.display = 'none';
+        holderEl.style.display = 'none';
+        ovalEl.style.display = 'block';
+        camBtn.style.display = 'none';
+        captureBtn.style.display = '';
+        retakeBtn.style.display = 'none';
+        setSelfMsg('Camera Ready', 'badge-info', 'Center your face inside the oval and click <strong>Capture Face</strong>.');
+      } catch (err) {
+        setSelfMsg('Camera Blocked', 'badge-error', 'Camera permission denied: ' + escapeHtml(err.message || 'Allow camera access'), true);
+      }
+    }
+
+    camBtn.addEventListener('click', startSelfCam);
+
+    captureBtn.addEventListener('click', () => {
+      if (!videoEl.videoWidth) return;
+      canvasEl.width = videoEl.videoWidth;
+      canvasEl.height = videoEl.videoHeight;
+      const ctx = canvasEl.getContext('2d');
+      ctx.translate(canvasEl.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(videoEl, 0, 0, canvasEl.width, canvasEl.height);
+      capturedImg = canvasEl.toDataURL('image/jpeg', 0.92);
+      stopSelfCam();
+      previewEl.src = capturedImg;
+      previewEl.style.display = 'block';
+      captureBtn.style.display = 'none';
+      retakeBtn.style.display = '';
+      verifyBtn.disabled = false;
+      submitBtn.disabled = false;
+      setSelfMsg('Captured', 'badge-warning', 'Face captured! Click <strong>Verify Face</strong> to validate or <strong>Register Face &amp; Continue</strong>.');
+    });
+
+    retakeBtn.addEventListener('click', () => {
+      capturedImg = null;
+      verifyBtn.disabled = true;
+      submitBtn.disabled = true;
+      previewEl.style.display = 'none';
+      holderEl.style.display = 'flex';
+      retakeBtn.style.display = 'none';
+      camBtn.style.display = '';
+      startSelfCam();
+    });
+
+    verifyBtn.addEventListener('click', async () => {
+      if (!capturedImg) return;
+      verifyBtn.setAttribute('aria-busy', 'true');
+      verifyBtn.disabled = true;
+      const orig = verifyBtn.innerHTML;
+      verifyBtn.innerHTML = `<span class="btn-loading-spinner"></span> Verifying...`;
+      try {
+        const res = await API.post('/api/pathlab-attendance/me/verify-face', { image: capturedImg }, { silent: true });
+        setSelfMsg('Face Verified', 'badge-success', escapeHtml(res.message || 'Face verified with Markify! Click Register Face & Continue.'), false, true);
+        Toast.show(res.message || 'Face verified successfully', 'success');
+      } catch (err) {
+        setSelfMsg('Verification Failed', 'badge-error', escapeHtml(err.message || 'Face verification failed. Please retake.'), true);
+        Toast.show(err.message || 'Face verification failed', 'error');
+      } finally {
+        verifyBtn.removeAttribute('aria-busy');
+        verifyBtn.disabled = false;
+        verifyBtn.innerHTML = orig;
+      }
+    });
+
+    submitBtn.addEventListener('click', async () => {
+      if (!capturedImg) { Toast.show('Please capture your face first', 'warning'); return; }
+      const aadhaar = (document.getElementById('self-face-aadhaar')?.value || '').trim();
+      if (!/^\d{12}$/.test(aadhaar)) {
+        Toast.show('Enter your 12-digit Aadhaar number to confirm identity', 'error');
+        return;
+      }
+      const dobInput = document.getElementById('self-face-dob');
+      const dob = dobInput ? dobInput.value : undefined;
+      if (dobInput && !dob) {
+        Toast.show('Please select your date of birth', 'warning');
+        return;
+      }
+
+      submitBtn.setAttribute('aria-busy', 'true');
+      submitBtn.disabled = true;
+      const orig = submitBtn.innerHTML;
+      submitBtn.innerHTML = `<span class="btn-loading-spinner"></span> Registering Face...`;
+      try {
+        const res = await API.post('/api/pathlab-attendance/me/register-face', {
+          aadhaar,
+          ...(dob && { dob }),
+          image: capturedImg,
+        }, { silent: true });
+        me.face_registered = true;
+        window._me = me;
+        localStorage.setItem('akriti_current_user', JSON.stringify(me));
+        stopSelfCam();
+        modalEl.remove();
+        Toast.show(res.message || 'Biometric face registered in Markify!', 'success');
+      } catch (err) {
+        setSelfMsg('Registration Failed', 'badge-error', escapeHtml(err.message || 'Could not register face'), true);
+        Toast.show(err.message || 'Could not register face', 'error');
+      } finally {
+        if (document.contains(submitBtn)) {
+          submitBtn.removeAttribute('aria-busy');
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = orig;
+        }
+      }
+    });
+
+    skipBtn.addEventListener('click', () => {
+      sessionStorage.setItem('akriti_face_enroll_dismissed', '1');
+      stopSelfCam();
+      modalEl.remove();
+    });
+
+    // Auto-start camera right away on first-login entry
+    if (justResetPw) {
+      startSelfCam();
+    }
   }
 
   // Proactively initialize SPA link interception immediately upon script load

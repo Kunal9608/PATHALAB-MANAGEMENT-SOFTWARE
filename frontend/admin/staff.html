@@ -62,6 +62,110 @@
     .flatpickr-months .flatpickr-prev-month:hover svg, .flatpickr-months .flatpickr-next-month:hover svg {
       fill: var(--color-primary) !important;
     }
+
+    /* ── Biometric Face Enrollment Section ───────────────────────────── */
+    .face-enroll-card {
+      margin-top: 14px;
+      padding: 16px;
+      border: 1.5px solid var(--color-border);
+      border-radius: var(--radius-md);
+      background: var(--color-surface-subtle, rgba(148, 163, 184, 0.05));
+    }
+    .face-enroll-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .face-enroll-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 13.5px;
+      color: var(--color-ink);
+    }
+    .face-enroll-body {
+      display: grid;
+      grid-template-columns: 200px 1fr;
+      gap: 16px;
+      align-items: center;
+    }
+    @media (max-width: 600px) {
+      .face-enroll-body { grid-template-columns: 1fr; }
+    }
+    .face-viewport {
+      position: relative;
+      width: 200px;
+      height: 160px;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: #0b111e;
+      border: 1.5px solid var(--color-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0 auto;
+    }
+    .face-viewport video,
+    .face-viewport img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+    .face-viewport video.mirror {
+      transform: scaleX(-1);
+    }
+    .face-placeholder {
+      text-align: center;
+      color: #94a3b8;
+      font-size: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .face-guide-oval {
+      position: absolute;
+      inset: 14px 36px;
+      border: 2px dashed rgba(96, 165, 250, 0.7);
+      border-radius: 50%;
+      pointer-events: none;
+      display: none;
+    }
+    .face-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .face-btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .face-status-msg {
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--color-ink-muted);
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+    }
+    .face-status-msg.is-success {
+      border-color: var(--color-success);
+      color: var(--color-success);
+      background: var(--color-success-tint);
+    }
+    .face-status-msg.is-error {
+      border-color: var(--color-error);
+      color: var(--color-error);
+      background: var(--color-error-tint);
+    }
   </style>
 </head>
 <body>
@@ -123,7 +227,7 @@
     <div class="modal-body">
       <form id="staff-form" novalidate>
         <input type="hidden" id="staff-id">
-        <div class="form-row mb-4">
+        <div class="form-row mb-3">
           <div class="form-field">
             <label class="form-label" for="staff-name">Full Name <span class="required">*</span></label>
             <input class="form-input" type="text" id="staff-name" placeholder="Enter full name">
@@ -133,7 +237,7 @@
             <input class="form-input" type="email" id="staff-email" placeholder="email@example.com">
           </div>
         </div>
-        <div class="form-row mb-4">
+        <div class="form-row mb-3">
           <div class="form-field">
             <label class="form-label" for="staff-mobile">Mobile <span class="required">*</span></label>
             <input class="form-input" type="tel" id="staff-mobile" placeholder="10-digit mobile number" maxlength="10">
@@ -143,7 +247,7 @@
             <input class="form-input" type="text" id="staff-dob" placeholder="Select Date of Birth">
           </div>
         </div>
-        <div class="form-row mb-4">
+        <div class="form-row mb-3">
           <div class="form-field">
             <label class="form-label" for="staff-aadhar">Aadhar Number <span class="required">*</span></label>
             <input class="form-input" type="text" id="staff-aadhar" placeholder="12-digit Aadhar" maxlength="12" inputmode="numeric">
@@ -158,7 +262,7 @@
           </div>
         </div>
         <!-- Status Row (Shown only on edit) -->
-        <div class="form-row mb-4" id="edit-status-row" style="display:none">
+        <div class="form-row mb-3" id="edit-status-row" style="display:none">
           <div class="form-field">
             <label class="form-label" for="staff-status">Account Status</label>
             <select class="form-select" id="staff-status">
@@ -167,6 +271,50 @@
             </select>
           </div>
           <div class="form-field"></div>
+        </div>
+
+        <!-- Biometric Face Enrollment Section (Markify) -->
+        <div class="face-enroll-card" id="face-enroll-section">
+          <div class="face-enroll-header">
+            <div class="face-enroll-title">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>Biometric Face Registration (Markify Attendance)</span>
+            </div>
+            <span class="badge badge-neutral" id="face-status-badge">Not Captured</span>
+          </div>
+
+          <div id="face-already-enrolled-banner" class="face-status-msg is-success" style="display:none; margin-bottom:10px;">
+            Biometric face template is already registered in Markify for attendance.
+          </div>
+
+          <div class="face-enroll-body" id="face-capture-controls-wrap">
+            <div class="face-viewport">
+              <video id="face-video" class="mirror" autoplay playsinline muted></video>
+              <img id="face-preview-img" alt="Captured face preview">
+              <div class="face-guide-oval" id="face-guide-oval"></div>
+              <div class="face-placeholder" id="face-placeholder">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <span>Start camera or upload clear front-face photo</span>
+              </div>
+              <canvas id="face-canvas" style="display:none"></canvas>
+            </div>
+
+            <div class="face-controls">
+              <div class="face-btn-row">
+                <button type="button" class="btn btn-secondary btn-sm" id="face-start-cam-btn">Start Camera</button>
+                <button type="button" class="btn btn-primary btn-sm" id="face-capture-btn" style="display:none">Capture Photo</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="face-retake-btn" style="display:none">Retake</button>
+                <label class="btn btn-ghost btn-sm" style="cursor:pointer; margin:0;">
+                  Upload Photo
+                  <input type="file" id="face-file-input" accept="image/jpeg,image/png,image/webp" style="display:none">
+                </label>
+                <button type="button" class="btn btn-secondary btn-sm" id="face-verify-btn" disabled>Verify Face</button>
+              </div>
+              <div class="face-status-msg" id="face-status-msg">
+                Optional during draft, recommended for attendance: capture a clear, well-lit front photo and click <strong>Verify Face</strong> before saving.
+              </div>
+            </div>
+          </div>
         </div>
       </form>
     </div>
@@ -191,13 +339,198 @@
   await Shell.init({ role: 'admin', pageTitle: 'Staff' });
 
   // Initialize Flatpickr Custom Date Picker for DOB
-  flatpickr("#staff-dob", {
-    dateFormat: "Y-m-d",
-    maxDate: "today",
-    allowInput: true
-  });
+  if (typeof flatpickr !== 'undefined') {
+    flatpickr("#staff-dob", {
+      dateFormat: "Y-m-d",
+      maxDate: "today",
+      allowInput: true
+    });
+  }
 
   let editingId = null;
+  let editingStaffCode = null;
+  let editingFaceRegistered = false;
+  let faceStream = null;
+  let capturedFaceBase64 = null;
+  let faceVerified = false;
+
+  const videoEl      = document.getElementById('face-video');
+  const previewImg   = document.getElementById('face-preview-img');
+  const canvasEl     = document.getElementById('face-canvas');
+  const guideOval    = document.getElementById('face-guide-oval');
+  const placeholder  = document.getElementById('face-placeholder');
+  const startCamBtn  = document.getElementById('face-start-cam-btn');
+  const captureBtn   = document.getElementById('face-capture-btn');
+  const retakeBtn    = document.getElementById('face-retake-btn');
+  const fileInputEl  = document.getElementById('face-file-input');
+  const verifyBtn    = document.getElementById('face-verify-btn');
+  const statusBadge  = document.getElementById('face-status-badge');
+  const statusMsgEl  = document.getElementById('face-status-msg');
+  const enrolledBanner = document.getElementById('face-already-enrolled-banner');
+
+  function stopCamera() {
+    if (faceStream) {
+      faceStream.getTracks().forEach(t => t.stop());
+      faceStream = null;
+    }
+    if (videoEl) {
+      videoEl.srcObject = null;
+      videoEl.style.display = 'none';
+    }
+    if (guideOval) guideOval.style.display = 'none';
+  }
+  window.stopStaffFaceCamera = stopCamera;
+
+  function setFaceStatus(badgeText, badgeCls, msgText, msgType = '') {
+    statusBadge.className = `badge ${badgeCls}`;
+    statusBadge.textContent = badgeText;
+    statusMsgEl.className = `face-status-msg${msgType ? ' ' + msgType : ''}`;
+    statusMsgEl.innerHTML = msgText;
+  }
+
+  function resetFaceCapture({ alreadyEnrolled = false } = {}) {
+    stopCamera();
+    capturedFaceBase64 = null;
+    faceVerified = false;
+    previewImg.style.display = 'none';
+    previewImg.src = '';
+    placeholder.style.display = 'flex';
+    startCamBtn.style.display = '';
+    startCamBtn.textContent = 'Start Camera';
+    captureBtn.style.display = 'none';
+    retakeBtn.style.display = 'none';
+    verifyBtn.disabled = true;
+    fileInputEl.value = '';
+    enrolledBanner.style.display = alreadyEnrolled ? '' : 'none';
+    if (alreadyEnrolled) {
+      setFaceStatus('Enrolled', 'badge-success', 'Face is already registered in Markify. You can optionally capture a photo if re-enrolling.');
+    } else {
+      setFaceStatus('Not Captured', 'badge-neutral', 'Capture a clear, well-lit front photo and click <strong>Verify Face</strong> before saving.');
+    }
+  }
+
+  startCamBtn.addEventListener('click', async () => {
+    if (faceStream) {
+      stopCamera();
+      startCamBtn.textContent = 'Start Camera';
+      captureBtn.style.display = 'none';
+      if (!capturedFaceBase64) placeholder.style.display = 'flex';
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      Toast.show('Camera API unavailable in this browser. Please upload a photo instead.', 'warning');
+      return;
+    }
+    try {
+      faceStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      videoEl.srcObject = faceStream;
+      videoEl.style.display = 'block';
+      previewImg.style.display = 'none';
+      placeholder.style.display = 'none';
+      guideOval.style.display = 'block';
+      captureBtn.style.display = '';
+      retakeBtn.style.display = 'none';
+      startCamBtn.textContent = 'Stop Camera';
+      setFaceStatus('Camera Active', 'badge-info', 'Align face inside the oval guide and click <strong>Capture Photo</strong>.');
+    } catch (err) {
+      Toast.show('Could not access camera: ' + (err.message || 'Permission denied'), 'error');
+    }
+  });
+
+  captureBtn.addEventListener('click', () => {
+    if (!videoEl.videoWidth || !videoEl.videoHeight) {
+      Toast.show('Camera is still warming up. Please try again.', 'warning');
+      return;
+    }
+    canvasEl.width = videoEl.videoWidth;
+    canvasEl.height = videoEl.videoHeight;
+    const ctx = canvasEl.getContext('2d');
+    ctx.translate(canvasEl.width, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(videoEl, 0, 0, canvasEl.width, canvasEl.height);
+    capturedFaceBase64 = canvasEl.toDataURL('image/jpeg', 0.92);
+    faceVerified = false;
+    stopCamera();
+    previewImg.src = capturedFaceBase64;
+    previewImg.style.display = 'block';
+    placeholder.style.display = 'none';
+    captureBtn.style.display = 'none';
+    retakeBtn.style.display = '';
+    startCamBtn.style.display = 'none';
+    verifyBtn.disabled = false;
+    setFaceStatus('Captured', 'badge-warning', 'Photo captured! Click <strong>Verify Face</strong> to validate liveness & uniqueness.');
+  });
+
+  retakeBtn.addEventListener('click', () => {
+    resetFaceCapture({ alreadyEnrolled: editingFaceRegistered });
+    startCamBtn.click();
+  });
+
+  fileInputEl.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      Toast.show('Image size must be under 5 MB', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 800;
+        let w = img.width, h = img.height;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        canvasEl.width = w;
+        canvasEl.height = h;
+        const ctx = canvasEl.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        capturedFaceBase64 = canvasEl.toDataURL('image/jpeg', 0.92);
+        faceVerified = false;
+        stopCamera();
+        previewImg.src = capturedFaceBase64;
+        previewImg.style.display = 'block';
+        placeholder.style.display = 'none';
+        captureBtn.style.display = 'none';
+        retakeBtn.style.display = '';
+        startCamBtn.style.display = '';
+        startCamBtn.textContent = 'Use Camera';
+        verifyBtn.disabled = false;
+        setFaceStatus('Uploaded', 'badge-warning', 'Photo ready. Click <strong>Verify Face</strong> to validate before saving.');
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  verifyBtn.addEventListener('click', async () => {
+    if (!capturedFaceBase64) return;
+    verifyBtn.setAttribute('aria-busy', 'true');
+    verifyBtn.disabled = true;
+    const origText = verifyBtn.innerHTML;
+    verifyBtn.innerHTML = `<span class="btn-loading-spinner"></span> Verifying...`;
+    try {
+      const res = await API.post('/api/pathlab-attendance/staff/verify-face', { image: capturedFaceBase64 }, { silent: true });
+      faceVerified = true;
+      setFaceStatus('Verified', 'badge-success', escapeHtml(res.message || 'Face verified successfully and ready to register.'), 'is-success');
+      Toast.show(res.message || 'Face verified successfully', 'success');
+    } catch (err) {
+      faceVerified = false;
+      const errMsg = err.message || 'Face verification failed';
+      setFaceStatus('Failed', 'badge-error', escapeHtml(errMsg), 'is-error');
+      Toast.show(errMsg, 'error');
+    } finally {
+      verifyBtn.removeAttribute('aria-busy');
+      verifyBtn.disabled = false;
+      verifyBtn.innerHTML = origText;
+    }
+  });
 
   // ── Staff Table ───────────────────────────────────────────────────────────
   const table = new DataTable({
@@ -206,14 +539,16 @@
       { key: null,               label: 'S.No.',          width: '60px',  render: (_, __, idx) => `<span class="tabular">${idx}</span>` },
       { key: 'staff_code',       label: 'Staff ID',       width: '110px', render: v => v ? `<span class="tabular fw-600 text-primary">${escapeHtml(v)}</span>` : '—' },
       { key: 'name',             label: 'Name',           render: (v, row) => `<div class="fw-600">${escapeHtml(v)}</div><div class="text-xs text-muted">${escapeHtml(row.email||'')}</div>` },
-      { key: 'mobile',           label: 'Mobile',         width: '130px' },
-      { key: 'aadhar_last4',     label: 'Aadhar',         width: '90px',  render: v => v ? `XXXX-XXXX-${escapeHtml(v)}` : '—' },
-      { key: 'is_active',        label: 'Status',         width: '130px', render: v => v ? `<span class="badge badge-success">Active</span>` : `<span class="badge badge-neutral">Inactive</span>` },
-      { key: 'view_scope',       label: 'Scope',          width: '110px', render: v => v === 'all' ? 'All Patients' : 'Own Only' },
-      { key: null,               label: 'Actions',        width: '140px', render: (_, row) => `
-        <div style="display:flex;gap:5px">
-          <button class="btn btn-sm btn-ghost" onclick="openEdit('${row.id}')">Edit</button>
-          ${row.is_active ? `<button class="btn btn-sm btn-danger" onclick="deactivateStaff('${row.id}','${escapeHtml(row.name)}')">Deactivate</button>` : ''}
+      { key: 'mobile',           label: 'Mobile',         width: '120px' },
+      { key: 'aadhar_last4',     label: 'Aadhar',         width: '125px', render: v => v ? `XXXX-XXXX-${escapeHtml(v)}` : '—' },
+      { key: 'face_registered',  label: 'Biometric',      width: '115px', render: v => v ? `<span class="badge badge-success"><span class="badge-dot"></span>Enrolled</span>` : `<span class="badge badge-neutral">Pending</span>` },
+      { key: 'is_active',        label: 'Status',         width: '105px', render: v => v ? `<span class="badge badge-success">Active</span>` : `<span class="badge badge-neutral">Inactive</span>` },
+      { key: 'view_scope',       label: 'Scope',          width: '105px', render: v => v === 'all' ? 'All Patients' : 'Own Only' },
+      { key: null,               label: 'Actions',        width: '220px', render: (_, row) => `
+        <div style="display:flex;gap:5px;flex-wrap:wrap">
+          <button class="btn btn-sm btn-ghost js-edit-staff" data-id="${escapeHtml(String(row.id))}">Edit</button>
+          ${!row.face_registered ? `<button class="btn btn-sm btn-secondary js-verify-face-staff" data-id="${escapeHtml(String(row.id))}">Verify Face</button>` : ''}
+          ${row.is_active ? `<button class="btn btn-sm btn-danger js-deactivate-staff" data-id="${escapeHtml(String(row.id))}" data-name="${escapeHtml(row.name || '')}">Deactivate</button>` : ''}
         </div>
       ` },
     ],
@@ -237,22 +572,31 @@
   // ── Add Staff ─────────────────────────────────────────────────────────────
   document.getElementById('add-staff-btn').addEventListener('click', () => {
     editingId = null;
+    editingStaffCode = null;
+    editingFaceRegistered = false;
     document.getElementById('staff-modal-title').textContent = 'Add Staff Member';
     document.getElementById('staff-form').reset();
     document.getElementById('staff-id').value = '';
+    document.getElementById('staff-aadhar').placeholder = '12-digit Aadhar';
     document.getElementById('edit-status-row').style.display = 'none';
     document.getElementById('staff-email').disabled = false;
+    resetFaceCapture({ alreadyEnrolled: false });
     Modal.open('staff-modal');
   });
 
-  window.openEdit = async function(id) {
+  window.openEdit = async function(id, focusFace = false) {
     editingId = id;
-    document.getElementById('staff-modal-title').textContent = 'Edit Staff Member';
+    editingStaffCode = null;
+    editingFaceRegistered = false;
+    document.getElementById('staff-modal-title').textContent = focusFace ? 'Verify & Enroll Staff Face' : 'Edit Staff Member';
     document.getElementById('edit-status-row').style.display = '';
     document.getElementById('staff-email').disabled = true; // Email cannot be changed during edit
+    resetFaceCapture({ alreadyEnrolled: false });
     Modal.open('staff-modal');
     try {
-      const s = await API.get(`/api/v1/staff/${id}`);
+      const s = await API.get(`/api/v1/staff/${id}`, { cache: false });
+      editingStaffCode = s.staff_code || null;
+      editingFaceRegistered = !!s.face_registered;
       document.getElementById('staff-name').value   = s.name || '';
       document.getElementById('staff-email').value  = s.email || '';
       document.getElementById('staff-mobile').value = s.mobile || '';
@@ -260,8 +604,17 @@
       document.getElementById('staff-scope').value  = s.view_scope || 'own';
       document.getElementById('staff-status').value = s.is_active ? 'true' : 'false';
       document.getElementById('staff-aadhar').value = '';
-      document.getElementById('staff-aadhar').placeholder = s.aadhar_last4 ? `Ends in ${s.aadhar_last4} (leave blank to keep)` : '12-digit Aadhar';
-    } catch { Toast.show('Failed to load staff data', 'error'); Modal.close('staff-modal'); }
+      document.getElementById('staff-aadhar').placeholder = s.aadhar_last4 ? `Ends in ${s.aadhar_last4} (enter 12 digits if enrolling face)` : '12-digit Aadhar';
+      resetFaceCapture({ alreadyEnrolled: editingFaceRegistered });
+      if (focusFace) {
+        const faceCard = document.getElementById('face-enroll-section');
+        if (faceCard) {
+          faceCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          faceCard.style.borderColor = 'var(--color-primary)';
+        }
+        startCamBtn.focus();
+      }
+    } catch { Toast.show('Failed to load staff data', 'error'); stopCamera(); Modal.close('staff-modal'); }
   };
 
   document.getElementById('staff-save-btn').addEventListener('click', async () => {
@@ -274,10 +627,15 @@
 
     if (!name || !email || !mobile || !dob) { Toast.show('Please fill all required fields', 'warning'); return; }
     if (!/^[6-9]\d{9}$/.test(mobile)) { Toast.show('Enter a valid 10-digit Indian mobile number', 'error'); return; }
-    if (!editingId && (!aadhar || aadhar.length !== 12)) { Toast.show('Aadhar must be exactly 12 digits', 'error'); return; }
+    if (!editingId && (!aadhar || !/^\d{12}$/.test(aadhar))) { Toast.show('Aadhar must be exactly 12 digits', 'error'); return; }
+    if (editingId && aadhar && !/^\d{12}$/.test(aadhar)) { Toast.show('Aadhar must be exactly 12 digits', 'error'); return; }
+    if (editingId && capturedFaceBase64 && !editingFaceRegistered && !aadhar) {
+      Toast.show('Please enter the 12-digit Aadhar number to complete Markify biometric enrollment.', 'warning');
+      return;
+    }
 
     const btn = document.getElementById('staff-save-btn');
-    btn.setAttribute('aria-busy','true'); 
+    btn.setAttribute('aria-busy','true');
     btn.disabled = true;
     btn.innerHTML = `<span class="btn-loading-spinner"></span> Saving...`;
 
@@ -288,30 +646,87 @@
         payload.is_active = document.getElementById('staff-status').value === 'true';
       }
 
+      let savedStaff = null;
       if (editingId) {
-        await API.patch(`/api/v1/staff/${editingId}`, payload);
-        Toast.show('Staff member updated', 'success');
+        savedStaff = await API.patch(`/api/v1/staff/${editingId}`, payload);
       } else {
-        await API.post('/api/v1/staff', payload);
-        Toast.show('Staff member created. Credentials have been emailed.', 'success');
+        savedStaff = await API.post('/api/v1/staff', payload);
       }
+
+      const staffId = savedStaff?.id || editingId;
+      const empCode = savedStaff?.staff_code || editingStaffCode;
+
+      if (capturedFaceBase64 && (!editingId || !editingFaceRegistered)) {
+        btn.innerHTML = `<span class="btn-loading-spinner"></span> Enrolling Face...`;
+        try {
+          await API.post('/api/pathlab-attendance/staff', {
+            pathlab_staff_id: staffId,
+            name,
+            employee_code: empCode,
+            dob,
+            role: scope === 'all' ? 'SENIOR_STAFF' : 'STAFF',
+            aadhaar: aadhar,
+            contact: mobile,
+            email,
+            salary: 0,
+            image: capturedFaceBase64,
+          }, { silent: true });
+          Toast.show(
+            editingId
+              ? 'Staff updated & biometric face enrolled in Markify!'
+              : `Staff created (${empCode}) & face registered in Markify!`,
+            'success'
+          );
+        } catch (markifyErr) {
+          Toast.show(
+            `${editingId ? 'Staff updated' : `Staff created (${empCode})`}, but Markify face registration failed: ${markifyErr.message || 'Biometric error'}`,
+            'warning'
+          );
+        }
+      } else {
+        Toast.show(
+          editingId
+            ? 'Staff member updated'
+            : `Staff member created (${empCode || 'New'}). Credentials have been emailed.`,
+          'success'
+        );
+      }
+
+      stopCamera();
       Modal.close('staff-modal');
       table.refresh();
     } catch (err) {
       Toast.show(err.message || 'Failed to save', 'error');
     } finally {
-      btn.removeAttribute('aria-busy'); 
+      btn.removeAttribute('aria-busy');
       btn.disabled = false;
       btn.innerHTML = 'Save Staff Member';
     }
   });
 
-  document.getElementById('staff-cancel-btn').addEventListener('click', () => Modal.close('staff-modal'));
-  document.getElementById('staff-modal-close').addEventListener('click', () => Modal.close('staff-modal'));
+  function closeStaffModal() {
+    stopCamera();
+    Modal.close('staff-modal');
+  }
+  document.getElementById('staff-cancel-btn').addEventListener('click', closeStaffModal);
+  document.getElementById('staff-modal-close').addEventListener('click', closeStaffModal);
+  document.getElementById('staff-modal').addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'staff-modal') stopCamera();
+  });
+  window.addEventListener('beforeunload', stopCamera);
+
+  document.getElementById('staff-table-container').addEventListener('click', (e) => {
+    const editBtn = e.target.closest('.js-edit-staff');
+    if (editBtn) { openEdit(editBtn.dataset.id, false); return; }
+    const faceBtn = e.target.closest('.js-verify-face-staff');
+    if (faceBtn) { openEdit(faceBtn.dataset.id, true); return; }
+    const deactBtn = e.target.closest('.js-deactivate-staff');
+    if (deactBtn) { deactivateStaff(deactBtn.dataset.id, deactBtn.dataset.name || ''); }
+  });
 
   // ── Deactivate ────────────────────────────────────────────────────────────
   window.deactivateStaff = async function(id, name) {
-    const ok = await Modal.confirm('Deactivate Staff', `Deactivate ${name}? They will lose access immediately. Their historical records remain intact.`, { confirmText: 'Deactivate', danger: true });
+    const ok = await Modal.confirm('Deactivate Staff', `Deactivate ${escapeHtml(name)}? They will lose access immediately. Their historical records remain intact.`, { confirmText: 'Deactivate', danger: true });
     if (!ok) return;
     try {
       await API.patch(`/api/v1/staff/${id}`, { is_active: false });

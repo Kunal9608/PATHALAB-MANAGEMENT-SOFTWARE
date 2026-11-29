@@ -1,30 +1,67 @@
+"""Distributed SlowAPI rate limiter — strictly Redis-backed in production (fails closed on Redis outage)."""
+import logging
+import os
+from fastapi import HTTPException
 from slowapi import Limiter
 from backend.app.dependencies import get_client_ip
-import os
 
-redis_url = os.getenv("REDIS_URL")
-redis_enabled = os.getenv("REDIS_ENABLED", "true").lower() in ("true", "1", "yes")
-use_redis = False
+_logger = logging.getLogger("akriti.limiter")
 
-if redis_enabled and redis_url and not (os.getenv("RENDER") and redis_url in ("redis://localhost:6379/0", "redis://localhost:6379", "")):
+_env = (os.getenv("ENVIRONMENT") or "development").strip().lower()
+_is_prod = _env in ("prod", "production")
+_redis_url = (os.getenv("REDIS_URL") or "").strip()
+_redis_enabled = (os.getenv("REDIS_ENABLED", "true").strip().lower() in ("true", "1", "yes"))
+
+
+def _probe_redis() -> bool:
+    if not _redis_enabled or not _redis_url:
+        return False
+    if os.getenv("RENDER") and _redis_url in ("redis://localhost:6379/0", "redis://localhost:6379", ""):
+        return False
     try:
         import redis
-        kwargs = {"socket_connect_timeout": 1.5}
-        if redis_url.startswith("rediss://"):
+        kwargs = {"socket_connect_timeout": 1.5, "socket_timeout": 1.5}
+        if _redis_url.startswith("rediss://"):
             import ssl
             verify_ssl = os.getenv("REDIS_SSL_VERIFY", "true").lower() in ("true", "1", "yes")
             kwargs["ssl_cert_reqs"] = ssl.CERT_REQUIRED if verify_ssl else ssl.CERT_NONE
             ca_certs = os.getenv("REDIS_SSL_CA_CERTS")
             if ca_certs and os.path.exists(ca_certs):
                 kwargs["ssl_ca_certs"] = ca_certs
-        r = redis.from_url(redis_url, **kwargs)
+        r = redis.from_url(_redis_url, **kwargs)
         r.ping()
-        use_redis = True
-    except Exception:
-        pass
+        return True
+    except Exception as exc:
+        _logger.warning(f"Limiter Redis probe failed: {exc}")
+        return False
+
+
+use_redis = _probe_redis()
 
 if use_redis:
-    limiter = Limiter(key_func=get_client_ip, storage_uri=redis_url)
+    limiter = Limiter(key_func=get_client_ip, storage_uri=_redis_url, swallow_errors=not _is_prod)
+elif _is_prod:
+    # Configure with Redis URI and swallow_errors=False so any rate-limited request fails closed
+    limiter = Limiter(
+        key_func=get_client_ip,
+        storage_uri=_redis_url or "redis://127.0.0.1:0/0",
+        swallow_errors=False,
+    )
 else:
+    # Development / non-prod local fallback only
     limiter = Limiter(key_func=get_client_ip)
 
+
+def require_prod_limiter_ready() -> None:
+    """Explicit fail-closed guard for production endpoints relying on distributed rate limiting."""
+    env_now = (os.getenv("ENVIRONMENT") or "development").strip().lower()
+    if env_now not in ("prod", "production"):
+        return
+    from backend.app.core.redis_client import get_redis
+    r = get_redis()
+    if r is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Rate limiting backend temporarily unavailable",
+            headers={"Retry-After": "15"},
+        )

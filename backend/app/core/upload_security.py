@@ -118,8 +118,9 @@ def sanitize_filename(filename: str, max_length: int = 120) -> str:
 
 def validate_pdf_structure(file_bytes: bytes) -> None:
     """
-    Deep content inspection for PDF documents.
-    Verifies valid magic header, EOF marker, and scans for embedded scripts or exploit triggers.
+    Deep content and compressed-object inspection for PDF documents.
+    Uses pikepdf + PyMuPDF (fitz) to decompress object streams and walk document graphs,
+    blocking embedded JavaScript, OpenAction/AA triggers, launch actions, and disguised payloads.
     """
     if len(file_bytes) < 32:
         raise ValueError("Corrupted PDF: File size is below minimum valid document length")
@@ -137,26 +138,109 @@ def validate_pdf_structure(file_bytes: bytes) -> None:
     if file_bytes.startswith(b"MZ") or file_bytes.startswith(b"\x7fELF"):
         raise ValueError("Disguised executable binary detected")
 
-    # 4. Dangerous exploit tags in PDF dictionaries
+    # 4. Raw trailer/dictionary dangerous tags scan
     lower_bytes = file_bytes.lower()
     pdf_exploit_tags = [
-        b"/launch",          # Launches external OS processes
-        b"/embeddedfiles",   # Embeds arbitrary binary payloads
-        b"/javascript",      # Executes embedded JavaScript in PDF reader
-        b"/js",              # Shorthand JS action
+        b"/launch",
+        b"/embeddedfiles",
+        b"/embeddedfile",
+        b"/javascript",
+        b"/js",
+        b"/openaction",
+        b"/aa",
+        b"/submitform",
+        b"/gotor",
+        b"/richmedia",
     ]
     for tag in pdf_exploit_tags:
         if tag in lower_bytes:
             raise ValueError(f"Suspicious interactive script or launch action ({tag.decode()}) detected in PDF")
 
-    # 5. Dangerous web and shell scripts inside PDF stream
+    # 5. Dangerous web and shell scripts inside raw PDF bytes
     script_injections = [
         b"<script", b"<?php", b"<html", b"javascript:", b"/javascript",
-        b"powershell", b"cmd.exe /c", b"#!/bin/sh", b"#!/bin/bash"
+        b"powershell", b"cmd.exe /c", b"#!/bin/sh", b"#!/bin/bash",
     ]
     for pattern in script_injections:
         if pattern in lower_bytes:
-            raise ValueError(f"Suspicious script or executable content detected in document stream")
+            raise ValueError("Suspicious script or executable content detected in document stream")
+
+    # 6. Deep compressed-stream & object-graph inspection via pikepdf + PyMuPDF
+    from io import BytesIO
+    import pikepdf
+    import fitz
+
+    dangerous_keys = {
+        "/JavaScript", "/JS", "/OpenAction", "/AA", "/Launch",
+        "/SubmitForm", "/GoToR", "/RichMedia", "/EmbeddedFiles", "/EmbeddedFile",
+    }
+    visited: set[tuple[int, int]] = set()
+
+    def _walk_pdf_obj(obj, depth: int = 0) -> None:
+        if depth > 40:
+            return
+        if hasattr(obj, "objgen"):
+            og = tuple(obj.objgen)
+            if og != (0, 0):
+                if og in visited:
+                    return
+                visited.add(og)
+
+        if isinstance(obj, pikepdf.Dictionary):
+            for k in list(obj.keys()):
+                ks = str(k)
+                if ks in dangerous_keys:
+                    raise ValueError(f"Dangerous compressed PDF object action ({ks}) detected")
+                _walk_pdf_obj(obj[k], depth + 1)
+        elif isinstance(obj, pikepdf.Array):
+            for item in list(obj):
+                _walk_pdf_obj(item, depth + 1)
+        elif isinstance(obj, pikepdf.Stream):
+            stream_dict = obj.stream_dict
+            for k in list(stream_dict.keys()):
+                ks = str(k)
+                if ks in dangerous_keys:
+                    raise ValueError(f"Dangerous compressed PDF stream action ({ks}) detected")
+                _walk_pdf_obj(stream_dict[k], depth + 1)
+            try:
+                raw_stream = bytes(obj.read_bytes()).lower()
+                for tag in pdf_exploit_tags + script_injections:
+                    if tag in raw_stream:
+                        raise ValueError("Malicious script or action detected inside compressed PDF stream")
+            except ValueError:
+                raise
+            except Exception:
+                # Stream filter decode errors indicate corrupted/crafted payload
+                raise ValueError("Unreadable or corrupted compressed stream inside PDF")
+
+    try:
+        with pikepdf.open(BytesIO(file_bytes)) as pdf:
+            if len(pdf.pages) < 1:
+                raise ValueError("Corrupted PDF: Document contains no pages")
+            _walk_pdf_obj(pdf.trailer)
+            for p_idx, page in enumerate(pdf.pages):
+                if p_idx >= 200:
+                    break
+                _walk_pdf_obj(page.obj)
+            for indirect_obj in pdf.objects:
+                if isinstance(indirect_obj, (pikepdf.Dictionary, pikepdf.Stream)):
+                    _walk_pdf_obj(indirect_obj)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"Invalid or malformed PDF structure: {exc}")
+
+    try:
+        doc = fitz.open(stream=file_bytes, filetype="pdf")
+        try:
+            if doc.page_count < 1:
+                raise ValueError("Corrupted PDF: Renderer found 0 pages")
+        finally:
+            doc.close()
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"PDF failed structural parser verification: {exc}")
 
 
 def validate_image_structure(file_bytes: bytes, ext: str) -> str:
@@ -263,10 +347,14 @@ def scan_file_for_malware(file_bytes: bytes, filename: str) -> Tuple[ScanStatus,
         logger.warning(f"EICAR test malware signature detected in upload '{filename}'")
         return ScanStatus.MALWARE_DETECTED, "EICAR standard test malware signature detected", "heuristic"
 
-    # 2. ClamAV scan (invoked when explicitly enabled or when required by production security policy)
+    # 2. ClamAV scan (mandatory fail-closed in production unless explicitly disabled for testing)
     is_prod = getattr(settings, "is_production", False)
     clamav_enabled = getattr(settings, "ENABLE_CLAMAV", False)
-    clamav_required = getattr(settings, "CLAMAV_REQUIRED_IN_PROD", False)
+    clamav_required = getattr(settings, "CLAMAV_REQUIRED_IN_PROD", True)
+
+    if is_prod and clamav_required and not clamav_enabled:
+        logger.error("Upload rejected: CLAMAV_REQUIRED_IN_PROD=True in production but ENABLE_CLAMAV is False.")
+        return ScanStatus.SCANNER_UNAVAILABLE, "Antivirus scanner (ClamAV) is required in production", "clamav"
 
     if clamav_enabled or (is_prod and clamav_required):
         host = getattr(settings, "CLAMAV_HOST", "localhost")

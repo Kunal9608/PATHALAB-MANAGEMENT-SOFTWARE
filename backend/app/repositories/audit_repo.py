@@ -11,11 +11,20 @@ def get_last_row(db: Session) -> Optional[AuditLog]:
     return db.query(AuditLog).order_by(desc(AuditLog.id)).first()
 
 
+def get_latest_hash(db: Session) -> Optional[str]:
+    row = get_last_row(db)
+    return row.record_hash if row else None
+
+
 def insert_log(db: Session, **kwargs) -> AuditLog:
     log = AuditLog(**kwargs)
     db.add(log)
     db.flush()
     return log
+
+
+def append_log(db: Session, **kwargs) -> AuditLog:
+    return insert_log(db, **kwargs)
 
 
 def get_logs(db: Session, page: int = 1, page_size: int = 50,

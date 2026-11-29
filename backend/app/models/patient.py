@@ -30,6 +30,7 @@ class PatientStatusEnum(str, enum.Enum):
     under_process = "under_process"
     partial_release = "partial_release"
     report_ready = "report_ready"
+    cancelled = "cancelled"
 
 
 class Patient(Base):
@@ -55,6 +56,11 @@ class Patient(Base):
     referred_doctor_commission_amount = Column(Numeric(10, 2), default=0.0, nullable=True)
     # amount_due is computed in Python (PG GENERATED ALWAYS AS not easily mapped in SQLAlchemy)
     payment_mode = Column(Enum("cash", "qr", name="payment_mode_enum"), nullable=True)
+    payment_attempt_id = Column(UUID(as_uuid=True), ForeignKey("payment_attempts.id", ondelete="SET NULL", use_alter=True, name="fk_patients_payment_attempt"), nullable=True)
+    refunded_amount = Column(Numeric(10, 2), default=0, nullable=True)
+    refund_status = Column(String(32), nullable=True)
+    refund_reason = Column(String(255), nullable=True)
+    refunded_at = Column(DateTime(timezone=True), nullable=True)
     status = Column(Enum(PatientStatusEnum, name="patient_status_enum"), default="sample_collected")
     
     # Franchise Fields
@@ -87,12 +93,19 @@ class Patient(Base):
 
     @property
     def amount_due(self):
+        status_val = self.status.value if hasattr(self.status, "value") else str(self.status or "")
+        if status_val == "cancelled":
+            return 0.0
         effective_total = float(self.total_amount or 0) - float(self.discount_amount or 0)
         return max(0.0, effective_total - float(self.amount_paid or 0))
 
     @property
     def payment_status(self):
+        status_val = self.status.value if hasattr(self.status, "value") else str(self.status or "")
         paid = float(self.amount_paid or 0)
+        refunded = float(self.refunded_amount or 0)
+        if status_val == "cancelled" or (refunded > 0 and paid <= 0):
+            return "refunded"
         effective_total = float(self.total_amount or 0) - float(self.discount_amount or 0)
         effective_total = max(0.0, effective_total)
         if paid == 0 and effective_total > 0:

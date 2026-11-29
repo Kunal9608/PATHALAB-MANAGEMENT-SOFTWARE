@@ -75,6 +75,7 @@ const Shell = (() => {
       group: 'Finance',
       items: [
         { href: '/admin/revenue',            label: 'Revenue',          icon: 'trending-up' },
+        { href: '/admin/payments',           label: 'Track Payments',   icon: 'indian-rupee' },
         { href: '/admin/expenses',           label: 'Expenses',         icon: 'credit-card' },
         { href: '/admin/corporate-billing',   label: 'Corporate Billing', icon: 'file-text' },
       ],
@@ -119,6 +120,7 @@ const Shell = (() => {
     'stethoscope':  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 3v5a4.5 4.5 0 0 0 9 0V3"/><path d="M4.5 3h3"/><path d="M10.5 3h3"/><path d="M9 12.5v3.5a3 3 0 0 0 6 0V14"/><circle cx="18" cy="14" r="3"/></svg>`,
     'camera':       `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>`,
     'trending-up':  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>`,
+    'indian-rupee': `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12"/><path d="M6 8h12"/><path d="M6 13l8.5 8"/><path d="M6 13h3a4 4 0 0 0 0-8"/></svg>`,
     'credit-card':  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>`,
     'calendar':     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`,
     'shield':       `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
@@ -240,7 +242,7 @@ const Shell = (() => {
           <h1 class="access-denied-title">Access Denied</h1>
           <div class="access-denied-subtitle">${roleLabel} Access Required</div>
           <p class="access-denied-text">You do not have permission to view this section of the system. Please click below to return.</p>
-          <button onclick="window.history.length > 1 ? window.history.back() : (window.location.href = '${redirectDashboard}')" class="btn btn-primary access-denied-btn">Go Back</button>
+          <button type="button" data-go-back="${redirectDashboard}" class="btn btn-primary access-denied-btn">Go Back</button>
         </div>
       </div>
     `;
@@ -276,10 +278,16 @@ const Shell = (() => {
     } else {
       localStorage.removeItem('akriti_current_user');
       localStorage.removeItem('akriti_tests_cache');
-      document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=strict";
-      document.cookie = "refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=strict";
+      const csrf = (document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/) || [])[1];
+      document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
+      document.cookie = "refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
+      document.cookie = "csrf_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
       try {
-        await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
+        await fetch('/api/v1/auth/logout', {
+          method: 'POST',
+          credentials: 'include',
+          headers: csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {},
+        });
       } catch (_) {}
     }
     window.location.href = '/';
@@ -476,6 +484,15 @@ const Shell = (() => {
     showTopProgressBar();
 
     try {
+      if (typeof window.__savePaidDraftIfUnsaved === 'function') {
+        try {
+          await window.__savePaidDraftIfUnsaved({
+            useKeepalive: false,
+            reason: 'Online payment succeeded, but user navigated away before saving patient.',
+          });
+        } catch (_) {}
+        window.__savePaidDraftIfUnsaved = null;
+      }
       if (typeof window.stopStaffFaceCamera === 'function') {
         window.stopStaffFaceCamera();
       }
@@ -592,6 +609,17 @@ const Shell = (() => {
       pageContent.innerHTML = newPageContent.innerHTML;
       pageContent.style.opacity = '1';
 
+      // Capture the active document's CSP nonce so dynamically executed scripts
+      // satisfy strict script-src 'nonce-...' during SPA navigation.
+      const activeNonce = (() => {
+        for (const el of document.querySelectorAll('script')) {
+          if (el.nonce) return el.nonce;
+          const attr = el.getAttribute('nonce');
+          if (attr) return attr;
+        }
+        return '';
+      })();
+
       // Dynamically load any external scripts from the new page (with timeout)
       const scriptPromises = [];
       const newScripts = Array.from(newDoc.querySelectorAll('script'));
@@ -621,6 +649,10 @@ const Shell = (() => {
           scriptPromises.push(new Promise((resolve) => {
             const timeout = setTimeout(() => resolve(), 3500);
             const scriptEl = document.createElement('script');
+            if (activeNonce) {
+              scriptEl.nonce = activeNonce;
+              scriptEl.setAttribute('nonce', activeNonce);
+            }
             scriptEl.src = src;
             scriptEl.onload = () => { clearTimeout(timeout); resolve(); };
             scriptEl.onerror = () => {
@@ -642,6 +674,10 @@ const Shell = (() => {
         if (!s.getAttribute('src') && s.textContent.trim()) {
           try {
             const inlineScript = document.createElement('script');
+            if (activeNonce) {
+              inlineScript.nonce = activeNonce;
+              inlineScript.setAttribute('nonce', activeNonce);
+            }
             inlineScript.textContent = s.textContent;
             document.body.appendChild(inlineScript);
             inlineScript.remove();
@@ -1270,18 +1306,42 @@ async function performLogout() {
         try { await window.CacheManager.invalidate('.*'); } catch (_) {}
       }
       try {
-        await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
+        const csrf = (document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/) || [])[1];
+        await fetch('/api/v1/auth/logout', {
+          method: 'POST',
+          credentials: 'include',
+          headers: csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {},
+        });
       } catch (_) {}
-      document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=strict";
-      document.cookie = "refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=strict";
+      document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
+      document.cookie = "refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
+      document.cookie = "csrf_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
     }
   } catch (_) {}
   window.location.href = '/';
 }
 Shell.logout = performLogout;
 
-// Global logout button handler via event delegation (works across all SPA views)
+// Global delegated handlers for modal close, back navigation, target click, and logout (works across all SPA views)
 document.addEventListener('click', async (e) => {
+  const modalCloseBtn = e.target.closest('[data-modal-close]');
+  if (modalCloseBtn && window.Modal) {
+    window.Modal.close(modalCloseBtn.getAttribute('data-modal-close'));
+    return;
+  }
+  const goBackBtn = e.target.closest('[data-go-back]');
+  if (goBackBtn) {
+    const dest = goBackBtn.getAttribute('data-go-back') || '/';
+    if (window.history.length > 1) window.history.back();
+    else window.location.href = dest;
+    return;
+  }
+  const clickTargetBtn = e.target.closest('[data-click-target]');
+  if (clickTargetBtn) {
+    const targetEl = document.getElementById(clickTargetBtn.getAttribute('data-click-target'));
+    if (targetEl) targetEl.click();
+    return;
+  }
   const btn = e.target.closest('#logout-btn');
   if (btn) {
     e.preventDefault();

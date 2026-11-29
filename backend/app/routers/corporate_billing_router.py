@@ -20,11 +20,13 @@ from backend.app.schemas.corporate_billing import (
     InvoiceResponseSchema, InvoiceListResponse,
     PaymentCreateSchema, PaymentResponseSchema,
     SendInvoiceEmailSchema, EmailLogResponseSchema,
-    InvoiceCancelSchema, CorporateDashboardStats
+    InvoiceCancelSchema, CorporateDashboardStats,
+    CorporatePaymentLinkGenerateRequest, CorporatePaymentLinkResponse,
 )
 from backend.app.services import corporate_billing_service as cb_service
 from backend.app.services import corporate_pdf_service as pdf_service
 from backend.app.services import corporate_email_service as email_service
+from backend.app.services import corporate_payment_link_service as corp_link_service
 
 def _get_lab_settings():
     from backend.app.main import _get_effective_lab_settings
@@ -380,9 +382,32 @@ def get_email_preview(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin)
 ):
-    """Admin only: Returns default email template, recipient, and subject for composer."""
+    """Admin only: Returns default email template, recipient, subject, and Cashfree link state."""
     invoice = cb_service.get_invoice_by_id(db, invoice_id)
-    return email_service.get_default_email_template(invoice)
+    active_link = corp_link_service.get_latest_active_link_for_invoice(
+        db, invoice_id, reconcile=True, actor_user_id=current_user.id
+    )
+    # Refresh invoice after possible auto-reconciliation
+    invoice = cb_service.get_invoice_by_id(db, invoice_id)
+    return email_service.get_default_email_template(invoice, active_link=active_link)
+
+
+@router.post("/invoices/{invoice_id}/payment-link", response_model=CorporatePaymentLinkResponse)
+def generate_invoice_payment_link(
+    invoice_id: uuid.UUID,
+    payload: CorporatePaymentLinkGenerateRequest | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Admin only: Generate or reuse a live Cashfree payment link for a corporate invoice."""
+    req = payload or CorporatePaymentLinkGenerateRequest()
+    return corp_link_service.create_or_reuse_corporate_payment_link(
+        db,
+        invoice_id,
+        amount=req.amount,
+        recipient_email=req.recipient_email,
+        current_user=current_user,
+    )
 
 
 @router.post("/invoices/{invoice_id}/send-email", response_model=EmailLogResponseSchema)
@@ -392,7 +417,7 @@ def send_invoice_email(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin)
 ):
-    """Admin only: Dispatches invoice PDF via existing PathLab email infrastructure."""
+    """Admin only: Dispatches invoice PDF + optional Cashfree Payment Link via email."""
     lab_settings = _get_lab_settings()
     log_row = email_service.send_corporate_invoice_email(
         db=db,
@@ -403,7 +428,9 @@ def send_invoice_email(
         current_user=current_user,
         cc_email=payload.cc_email,
         bcc_email=payload.bcc_email,
-        lab_settings=lab_settings
+        lab_settings=lab_settings,
+        include_payment_link=payload.include_payment_link,
+        payment_link_amount=payload.payment_link_amount,
     )
     return _build_email_log_response(log_row, current_user.name)
 

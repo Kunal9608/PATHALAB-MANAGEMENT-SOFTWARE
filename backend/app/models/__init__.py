@@ -28,6 +28,20 @@ from backend.app.models.corporate_billing import (
     CorporatePayment, PaymentModeEnum,
     CorporateInvoiceEmailLog,
     CorporateInvoiceSequence,
+    CorporatePaymentLink,
+)
+from backend.app.models.reliability import (
+    YearlyPatientCounter,
+    YearlyStaffCounter,
+    IdempotencyRecord,
+    AuditOutbox,
+    BackgroundJob,
+    PatientGlobalSummary,
+)
+from backend.app.models.payment import (
+    PaymentAttempt,
+    PaymentWebhookEvent,
+    PaymentStatusEnum,
 )
 
 __all__ = [
@@ -59,5 +73,15 @@ __all__ = [
     "CorporatePayment", "PaymentModeEnum",
     "CorporateInvoiceEmailLog",
     "CorporateInvoiceSequence",
+    "CorporatePaymentLink",
+    "YearlyPatientCounter",
+    "YearlyStaffCounter",
+    "IdempotencyRecord",
+    "AuditOutbox",
+    "BackgroundJob",
+    "PatientGlobalSummary",
+    "PaymentAttempt",
+    "PaymentWebhookEvent",
+    "PaymentStatusEnum",
 ]
 

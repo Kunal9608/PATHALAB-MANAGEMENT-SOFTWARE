@@ -129,7 +129,7 @@ class ConnectionManager {
             this.qrDataUrl = await QRCode.toDataURL(qr, {
               margin: 2,
               width: 280,
-              color: { dark: '#0E5C4E', light: '#FFFFFF' }
+              color: { dark: '#000000', light: '#FFFFFF' }
             });
             this.qrGeneratedAt = new Date().toISOString();
             this.qrExpiresAt = Date.now() + 60000; // QR valid for 60 seconds

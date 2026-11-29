@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/assets/css/skeleton.css">
   <link rel="stylesheet" href="/assets/css/layout.css">
   <script src="/assets/js/theme.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
   <style>
     .form-card {
       background: var(--color-surface);
@@ -325,9 +325,9 @@
             <!-- QR Code section -->
             <div id="qr-code-section" style="display:none;margin-top:16px">
               <div class="divider mb-4"></div>
-              <p class="text-sm text-muted mb-3">Scan to collect payment:</p>
+              <p class="text-sm text-muted mb-3">Scan this QR using any supported UPI app to complete the payment:</p>
               <div id="qr-code-canvas" style="text-align:center;padding:20px;background:var(--color-bg);border-radius:var(--radius-md);border:1px solid var(--color-border)"></div>
-              <p class="text-xs text-faint text-center mt-2">After payment, click "Save Patient"</p>
+              <p class="text-xs text-faint text-center mt-2">After payment confirmation, click "Save Patient"</p>
             </div>
           </div>
         </div>
@@ -374,18 +374,39 @@
     document.querySelector('.page-subtitle').textContent   = 'Update patient details and billing';
   }
 
+  // Check recovery context BEFORE initializing Cashfree draft state so a new patient
+  // never inherits a previous patient's completed/stale Cashfree payment draft.
+  const urlParams = new URLSearchParams(location.search);
+  const recoverId = urlParams.get('recover_id');
+  const recoverRef = urlParams.get('recover_ref');
+
+  let recoverDraft = null;
+  const draftRaw = localStorage.getItem('akriti_patient_draft');
+  if (draftRaw) {
+    try { recoverDraft = JSON.parse(draftRaw); } catch (_) {}
+  }
+  const activeRecoverId = recoverId || (recoverDraft && recoverDraft.recover_id);
+
+  if (!editId) {
+    if (activeRecoverId && recoverDraft && recoverDraft.registration_draft_id) {
+      PatientForm.setRegistrationDraftId?.(recoverDraft.registration_draft_id);
+    } else {
+      PatientForm.resetRegistrationDraftId?.();
+    }
+  }
+
   // Load tests, doctors and init form logic
   const [allTests, _] = await Promise.all([PatientForm.loadTests(), PatientForm.loadDoctors()]);
   PatientForm.renderTestPicker('test-picker-container', 'test-search-input');
   PatientForm.renderPopularChips('popular-test-chips');
   PatientForm.renderDoctorDropdown('patient-doctor');
   PatientForm.initGenderSelector();
-  PatientForm.initPaymentMode();
+  PatientForm.initPaymentMode(editId);
   PatientForm.initReturningPatientLookup();
 
   // Load draft if exists
-  const savedDraft = localStorage.getItem('akriti_patient_draft');
-  if (savedDraft && !editId) {
+  const savedDraft = draftRaw;
+  if (savedDraft && !editId && !activeRecoverId) {
     try {
       const draft = JSON.parse(savedDraft);
       if (draft.name) document.getElementById('patient-name').value = draft.name;
@@ -395,7 +416,7 @@
       if (draft.doctor_id) PatientForm.setDoctor(draft.doctor_id);
       if (draft.sample_date) document.getElementById('patient-sample-date').value = draft.sample_date;
       if (draft.amount_paid) document.getElementById('amount-paid').value = draft.amount_paid;
-      if (draft.payment_mode) document.getElementById('payment-mode').value = draft.payment_mode;
+      if (draft.payment_mode) document.getElementById('payment-mode').value = draft.payment_mode === 'upi' ? 'qr' : draft.payment_mode;
       if (draft.test_ids && draft.test_ids.length > 0) {
         const tests = allTests.filter(t => draft.test_ids.includes(t.id));
         PatientForm.setSelectedTests(tests);
@@ -407,13 +428,18 @@
     } catch (_) {}
   }
 
-  // Setup draft auto-save timer
+  // Setup draft auto-save timer (auto-stops on SPA navigation)
+  let draftSaveTimer = null;
   function saveDraft() {
+    if (!document.getElementById('patient-main-form')) {
+      if (draftSaveTimer) clearInterval(draftSaveTimer);
+      return;
+    }
     if (editId) return;
     const data = PatientForm.getFormData();
     localStorage.setItem('akriti_patient_draft', JSON.stringify(data));
   }
-  setInterval(saveDraft, 30000);
+  draftSaveTimer = setInterval(saveDraft, 30000);
 
   // ── Live Net Payable Calculation ──────────────────────────────────────────
   function updateNetPayable() {
@@ -486,17 +512,6 @@
   }
 
   // Recovery Mode for Failed Cached Registrations
-  const urlParams = new URLSearchParams(location.search);
-  const recoverId = urlParams.get('recover_id');
-  const recoverRef = urlParams.get('recover_ref');
-
-  let recoverDraft = null;
-  const draftRaw = localStorage.getItem('akriti_patient_draft');
-  if (draftRaw) {
-    try { recoverDraft = JSON.parse(draftRaw); } catch (_) {}
-  }
-
-  const activeRecoverId = recoverId || (recoverDraft && recoverDraft.recover_id);
   if (activeRecoverId) {
     const d = recoverDraft || {};
     const ref = recoverRef || d.temp_ref_id || 'Failed Registration';
@@ -675,6 +690,27 @@
     btn.innerHTML = `<span class="btn-loading-spinner"></span> Saving...`;
 
     const idempotencyKey = API.uuidv4();
+    const isOnline = await OfflineQueue.isOnline().catch(() => navigator.onLine);
+    if (isOnline && !editId && amountPaid > 0 && mode === 'qr') {
+      const upiOk = await PatientForm.ensureUpiVerifiedBeforeSave();
+      if (!upiOk) {
+        btn.removeAttribute('aria-busy');
+        btn.disabled = false;
+        btn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Patient`;
+        return;
+      }
+    }
+
+    const paymentFields = (!editId && PatientForm.getPaymentSubmissionFields)
+      ? PatientForm.getPaymentSubmissionFields()
+      : {};
+    const verifiedPayAmt = (!editId && mode === 'qr' && PatientForm.getVerifiedPaymentAmount)
+      ? PatientForm.getVerifiedPaymentAmount()
+      : null;
+    if (verifiedPayAmt != null && paymentFields.payment_attempt_id) {
+      amountPaid = verifiedPayAmt;
+    }
+
     const payload = {
       name, mobile, age, gender,
       doctor_id: doctorId,
@@ -684,10 +720,10 @@
       discount_amount: discountAmount,
       amount_paid: amountPaid,
       payment_mode: amountPaid > 0 ? mode : null,
+      ...paymentFields,
     };
 
     try {
-      const isOnline = await OfflineQueue.isOnline();
       if (!isOnline) {
         const tempRef = await OfflineQueue.enqueue(
           editId ? `/api/v1/patients/${editId}` : '/api/v1/offline-patients',
@@ -762,26 +798,56 @@
               <div style="font-weight:700;color:var(--color-ink)">${escapeHtml(existing.name || 'Existing Patient')}</div>
               ${existing.created_at ? `<div style="font-size:12px;color:var(--color-ink-faint);margin-top:2px">Registered: ${formatDateTime(existing.created_at)}</div>` : ''}
             </div>
-            <div style="font-size:14px;font-weight:500;color:var(--color-ink);margin-bottom:8px">Are these the same person?</div>
+            <div style="font-size:14px;font-weight:500;color:var(--color-ink);margin-bottom:12px">Are these the same person?</div>
+            <div class="form-field" style="margin-bottom:4px">
+              <label class="form-label" for="duplicate-override-reason" style="font-size:13px">Reason for Force Save <span class="required">*</span></label>
+              <input type="text" class="form-input" id="duplicate-override-reason" placeholder="e.g. Family member sharing same mobile (min 5 chars)" maxlength="200" autocomplete="off">
+            </div>
           `;
-          const force = await window.Modal.confirm('Duplicate Detected', content, {
+          let overrideReason = '';
+          const confirmPromise = window.Modal.confirm('Duplicate Detected', content, {
             confirmText: 'Keep Both (Force Save)',
             cancelText: 'Cancel Save',
             danger: true
           });
+          setTimeout(() => {
+            const reasonInput = document.getElementById('duplicate-override-reason');
+            const okBtn = document.getElementById('_confirm-ok');
+            if (okBtn) okBtn.disabled = true;
+            if (reasonInput) {
+              reasonInput.focus();
+              reasonInput.addEventListener('input', () => {
+                overrideReason = reasonInput.value.trim();
+                if (okBtn) okBtn.disabled = overrideReason.length < 5;
+              });
+            }
+          }, 0);
+          const force = await confirmPromise;
           if (force) {
+            if (overrideReason.length < 5) {
+              Toast.show('Please enter at least 5 characters for the force save reason.', 'warning');
+              return;
+            }
             payload.force_duplicate = true;
+            payload.duplicate_override_reason = overrideReason;
             const forceIdempotencyKey = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : (idempotencyKey + '-force');
             if (editId) {
-              await API.patch(`/api/v1/patients/${editId}`, payload, { idempotencyKey: forceIdempotencyKey });
+              await API.patch(`/api/v1/patients/${editId}`, payload, { idempotencyKey: forceIdempotencyKey, silent: true });
               Toast.show('Patient updated successfully', 'success');
             } else {
-              const res2 = await API.post('/api/v1/patients', payload, { idempotencyKey: forceIdempotencyKey });
+              const res2 = await API.post('/api/v1/patients', payload, { idempotencyKey: forceIdempotencyKey, silent: true });
               Toast.show(`Patient registered — ${res2.patient_code}`, 'success');
             }
           } else {
+            if (!editId && payload.payment_attempt_id) {
+              await savePaidRegistrationToFailed(payload, idempotencyKey, 'Duplicate patient — cancelled for review', '/staff/failed-patients');
+            }
             return;
           }
+        } else if (saveErr.status === 409 && (dupDetail?.code === 'UPI_ALREADY_PAID' || dupDetail?.code === 'ACTIVE_UPI_PENDING')) {
+          Toast.show(dupDetail.message || 'Active or verified UPI payment conflict on this draft.', 'warning', 6000);
+          await PatientForm.checkPaymentStatusNow?.(true);
+          return;
         } else {
           const isNetworkErr = !navigator.onLine || saveErr.status === 0 ||
             saveErr.message === 'No internet connection' ||
@@ -810,11 +876,148 @@
       PatientForm.clearForm();
       setTimeout(() => (window.Shell?.navigate ? window.Shell.navigate('/staff/patients') : window.location.href = '/staff/patients'), 1500);
     } catch (err) {
+      if (!editId && payload.payment_attempt_id) {
+        await savePaidRegistrationToFailed(payload, idempotencyKey, err.message, '/staff/failed-patients');
+        return;
+      }
       Toast.show(err.message || 'Failed to save patient', 'error');
     } finally {
       btn.removeAttribute('aria-busy');
       btn.disabled = false;
       btn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Patient`;
+    }
+  });
+
+  async function savePaidRegistrationToFailed(payload, idempotencyKey, reason, failedPageUrl) {
+    PatientForm.markSaved?.();
+    const verifiedAmt = PatientForm.getVerifiedPaymentAmount ? PatientForm.getVerifiedPaymentAmount() : null;
+    const failedPayload = {
+      ...payload,
+      amount_paid: verifiedAmt != null ? verifiedAmt : payload.amount_paid,
+      payment_mode: 'qr',
+      save_as_failed: true,
+      failure_reason: reason || 'Online payment succeeded, but registration failed.',
+    };
+    let tempRef = '';
+    try {
+      const offlineRes = await API.post('/api/v1/offline-patients', failedPayload, { idempotencyKey, silent: true });
+      tempRef = offlineRes?.temp_ref_id || '';
+    } catch (_) {
+      tempRef = await OfflineQueue.enqueue('/api/v1/offline-patients', 'POST', failedPayload, idempotencyKey);
+    }
+    localStorage.removeItem('akriti_patient_draft');
+    PatientForm.clearForm();
+    document.getElementById('patient-main-form')?.reset();
+    Toast.show(
+      `Payment received, but registration failed (${reason || 'Server error'}). Saved to Failed Registrations${tempRef ? ` [${tempRef}]` : ''}.`,
+      'warning',
+      7000
+    );
+    setTimeout(() => (window.Shell?.navigate ? window.Shell.navigate(failedPageUrl) : window.location.href = failedPageUrl), 1800);
+  }
+
+  let _paidUnsavedCaptured = false;
+  function buildPaidUnsavedPayload(reason) {
+    const paymentFields = PatientForm.getPaymentSubmissionFields ? PatientForm.getPaymentSubmissionFields() : {};
+    if (!paymentFields.payment_attempt_id) return null;
+    const name = (document.getElementById('patient-name')?.value || '').trim() || 'Paid Patient (Incomplete)';
+    const mobile = (document.getElementById('patient-mobile')?.value || '').trim();
+    const age = parseInt(document.getElementById('patient-age')?.value, 10) || 1;
+    const gender = document.getElementById('patient-gender')?.value || 'male';
+    const doctorId = document.getElementById('patient-doctor')?.value || null;
+    const sampleDate = document.getElementById('patient-sample-date')?.value || new Date().toISOString().split('T')[0];
+    const testIds = PatientForm.getSelectedTestIds ? PatientForm.getSelectedTestIds() : [];
+    const total = parseFloat(document.getElementById('total-amount-hidden')?.value) || 0;
+    const discountAmount = parseFloat(document.getElementById('discount-amount')?.value) || 0;
+    const verifiedAmt = PatientForm.getVerifiedPaymentAmount ? PatientForm.getVerifiedPaymentAmount() : null;
+    const amountPaid = verifiedAmt != null
+      ? verifiedAmt
+      : (parseFloat(document.getElementById('amount-paid')?.value) || Math.max(0, total - discountAmount));
+    return {
+      name,
+      mobile,
+      age,
+      gender,
+      doctor_id: doctorId,
+      sample_date: sampleDate,
+      test_ids: testIds,
+      total_amount: total,
+      discount_amount: discountAmount,
+      amount_paid: amountPaid,
+      payment_mode: 'qr',
+      ...paymentFields,
+      save_as_failed: true,
+      failure_reason: reason || 'Online payment succeeded, but registration was not completed.',
+    };
+  }
+
+  window.__savePaidDraftIfUnsaved = async ({ useKeepalive = false, reason = 'Online payment succeeded, but user left before saving.' } = {}) => {
+    if (editId || _paidUnsavedCaptured || !document.getElementById('patient-main-form')) return false;
+    if (!PatientForm.hasUnsavedPaidAttempt || !PatientForm.hasUnsavedPaidAttempt()) return false;
+    const draftPayload = buildPaidUnsavedPayload(reason);
+    if (!draftPayload || !draftPayload.payment_attempt_id) return false;
+
+    _paidUnsavedCaptured = true;
+    const idemKey = `paid-unsaved-${draftPayload.payment_attempt_id}`;
+
+    if (useKeepalive) {
+      if (!navigator.onLine) {
+        try { await OfflineQueue.enqueue('/api/v1/offline-patients', 'POST', draftPayload, idemKey); } catch (_) {}
+      } else {
+        try {
+          const csrf = window.API?.getCsrfToken ? window.API.getCsrfToken() : '';
+          fetch('/api/v1/offline-patients', {
+            method: 'POST',
+            credentials: 'include',
+            keepalive: true,
+            headers: {
+              'Content-Type': 'application/json',
+              ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+              'Idempotency-Key': idemKey,
+            },
+            body: JSON.stringify(draftPayload),
+          }).catch(() => {});
+        } catch (_) {}
+      }
+      localStorage.removeItem('akriti_patient_draft');
+      PatientForm.clearForm?.();
+      return true;
+    }
+
+    let tempRef = '';
+    try {
+      const res = await API.post('/api/v1/offline-patients', draftPayload, { idempotencyKey: idemKey, silent: true });
+      tempRef = res?.temp_ref_id || '';
+    } catch (_) {
+      try {
+        tempRef = await OfflineQueue.enqueue('/api/v1/offline-patients', 'POST', draftPayload, idemKey);
+      } catch (__) {}
+    }
+    localStorage.removeItem('akriti_patient_draft');
+    PatientForm.clearForm?.();
+    Toast.show(
+      `Online payment received — saved to Failed Registrations${tempRef ? ` [${tempRef}]` : ''} for recovery.`,
+      'warning',
+      6000
+    );
+    return true;
+  };
+
+  window.addEventListener('pagehide', () => {
+    if (typeof window.__savePaidDraftIfUnsaved === 'function') {
+      window.__savePaidDraftIfUnsaved({
+        useKeepalive: true,
+        reason: 'Online payment succeeded, but page was closed or reloaded before saving.',
+      });
+    }
+  });
+
+  window.addEventListener('offline', () => {
+    if (typeof window.__savePaidDraftIfUnsaved === 'function') {
+      window.__savePaidDraftIfUnsaved({
+        useKeepalive: false,
+        reason: 'Online payment succeeded, but network connection was lost before saving.',
+      });
     }
   });
 })();

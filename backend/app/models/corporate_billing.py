@@ -315,3 +315,51 @@ class CorporateInvoiceEmailLog(Base):
     # Relationships
     invoice = relationship("CorporateInvoice", back_populates="email_logs")
     sender = relationship("User", foreign_keys=[sent_by])
+
+
+class CorporatePaymentLink(Base):
+    """Real-time Cashfree Payment Links generated for Corporate Invoices."""
+    __tablename__ = "corporate_payment_links"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4,
+                server_default=text("gen_random_uuid()"))
+    invoice_id = Column(UUID(as_uuid=True), ForeignKey("corporate_invoices.id", ondelete="CASCADE"), nullable=False, index=True)
+    company_id = Column(UUID(as_uuid=True), ForeignKey("corporate_companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
+
+    provider = Column(String(32), nullable=False, default="cashfree")
+    link_id = Column(String(64), nullable=False, unique=True, index=True)
+    cf_link_id = Column(String(64), nullable=True, index=True)
+    link_url = Column(Text, nullable=False)
+    amount = Column(Numeric(12, 2), nullable=False)
+    amount_paid = Column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    currency = Column(String(8), nullable=False, default="INR")
+    status = Column(String(32), nullable=False, default="ACTIVE", index=True)
+    gateway_status = Column(String(32), nullable=True)
+    recipient_email = Column(String(255), nullable=True)
+
+    cashfree_order_id = Column(String(64), nullable=True, index=True)
+    cf_payment_id = Column(String(64), nullable=True, index=True)
+    bank_reference = Column(String(64), nullable=True)
+    payment_method = Column(String(40), nullable=True)
+
+    corporate_payment_id = Column(UUID(as_uuid=True), ForeignKey("corporate_payments.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    refund_id = Column(String(64), nullable=True)
+    cf_refund_id = Column(String(64), nullable=True)
+    refund_status = Column(String(32), nullable=True)
+    refund_amount = Column(Numeric(12, 2), nullable=True)
+    refund_reason = Column(String(255), nullable=True)
+
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+    paid_at = Column(DateTime(timezone=True), nullable=True)
+    last_verified_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc),
+                        onupdate=lambda: datetime.now(timezone.utc))
+
+    # Relationships
+    invoice = relationship("CorporateInvoice", backref="payment_links")
+    company = relationship("CorporateCompany")
+    creator = relationship("User", foreign_keys=[created_by])
+    corporate_payment = relationship("CorporatePayment", foreign_keys=[corporate_payment_id])

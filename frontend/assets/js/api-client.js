@@ -23,10 +23,17 @@ const API = (() => {
     });
   }
 
+  function getCsrfToken() {
+    const m = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
   async function refreshToken() {
+    const csrf = getCsrfToken();
     const res = await fetch('/api/v1/auth/refresh', {
       method: 'POST',
       credentials: 'include',
+      headers: csrf ? { 'X-CSRF-Token': csrf } : {},
     });
     if (!res.ok) throw new Error('Session expired');
     return res.ok;
@@ -45,11 +52,10 @@ const API = (() => {
         if (typeof window.OfflineQueue.stop === 'function') {
           window.OfflineQueue.stop();
         }
-        if (typeof window.OfflineQueue.clear === 'function') {
-          await window.OfflineQueue.clear();
-        }
+        // IMPORTANT: Do NOT wipe IndexedDB OfflineQueue on logout so unsynced patient registrations
+        // on shared reception devices survive session expiration or staff shift handoffs cleanly.
       } catch (e) {
-        console.error("OfflineQueue clear failed on logout:", e);
+        console.error("OfflineQueue stop failed on logout:", e);
       }
     }
     if (window.CacheManager) {
@@ -61,40 +67,126 @@ const API = (() => {
     }
     if (!skipLogoutCall) {
       try {
+        const csrf = getCsrfToken();
         await fetch('/api/v1/auth/logout', {
           method: 'POST',
-          credentials: 'include'
+          credentials: 'include',
+          headers: csrf ? { 'X-CSRF-Token': csrf } : {},
         });
       } catch (e) {
         console.error("Logout request failed:", e);
       }
     }
-    document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=strict";
-    document.cookie = "refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=strict";
+    document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
+    document.cookie = "refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
+    document.cookie = "csrf_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
   }
 
   const activeRequests = new Map();
   const failureCounters = new Map(); // key -> { count, resetAt }
+  const fetchObservers = new Set();
 
-  async function _doNetworkFetch(method, path, body, options, requestKey, endpointKey, cachedData) {
+  function getInvalidationPrefixes(path) {
+    const cleanPath = String(path || '').split('?')[0];
+    const parts = cleanPath.split('/').filter(Boolean);
+    const prefixes = new Set();
+    if (cleanPath) prefixes.add(cleanPath);
+
+    let root = cleanPath;
+    if (parts[0] === 'api' && parts[1] === 'v1' && parts[2]) {
+      if (parts[2] === 'admin' && parts[3]) {
+        root = `/api/v1/admin/${parts[3]}`;
+      } else {
+        root = `/api/v1/${parts[2]}`;
+      }
+      prefixes.add(root);
+    } else if (parts[0] === 'api' && parts[1]) {
+      root = `/api/${parts[1]}`;
+      prefixes.add(root);
+    }
+
+    if (
+      root.startsWith('/api/v1/patients') ||
+      root.startsWith('/api/v1/reports') ||
+      root.startsWith('/api/payments') ||
+      root.startsWith('/api/v1/offline-patients')
+    ) {
+      prefixes.add('/api/v1/patients');
+      prefixes.add('/api/v1/reports');
+      prefixes.add('/api/v1/offline-patients');
+      prefixes.add('/api/payments');
+      prefixes.add('/api/v1/dashboard');
+      prefixes.add('/api/v1/finance');
+      prefixes.add('/api/v1/revenue');
+    } else if (
+      root.startsWith('/api/v1/doctors') ||
+      root.startsWith('/api/v1/tests') ||
+      root.startsWith('/api/v1/corporate-billing') ||
+      root.startsWith('/api/v1/finance')
+    ) {
+      prefixes.add('/api/v1/dashboard');
+      prefixes.add('/api/v1/finance');
+      prefixes.add('/api/v1/revenue');
+    } else if (root.startsWith('/api/v1/staff') || root.startsWith('/api/v1/attendance')) {
+      prefixes.add('/api/v1/staff');
+      prefixes.add('/api/v1/attendance');
+      prefixes.add('/api/v1/dashboard');
+    }
+
+    return Array.from(prefixes);
+  }
+
+  function _escapeRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  async function invalidateCacheForPath(path) {
+    if (!window.CacheManager || !path) return [];
+    const prefixes = getInvalidationPrefixes(path);
+    const pattern = new RegExp(`(?:${prefixes.map(_escapeRegex).join('|')})`);
+    await window.CacheManager.invalidate(pattern);
+    return prefixes;
+  }
+
+  async function notifyMutation(path, method = 'POST') {
+    const cleanPath = String(path || '').split('?')[0];
+    const prefixes = await invalidateCacheForPath(cleanPath);
+    const list = prefixes && prefixes.length ? prefixes : getInvalidationPrefixes(cleanPath);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('akriti:data-mutated', {
+        detail: { method, path: cleanPath, prefixes: list },
+      }));
+    }
+    return list;
+  }
+
+  function registerFetchObserver(fn) {
+    if (typeof fn === 'function') fetchObservers.add(fn);
+    return () => fetchObservers.delete(fn);
+  }
+
+  async function _doNetworkFetch(method, path, body, options, requestKey, endpointKey, cachedData, isReadOnlyQuery) {
     if (cachedData && activeRequests.has(requestKey)) {
       return activeRequests.get(requestKey);
     }
 
     const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+    const csrf = getCsrfToken();
+    const mutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method.toUpperCase());
     const headers = {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(mutating && csrf ? { 'X-CSRF-Token': csrf } : {}),
       ...(options.headers || {}),
     };
 
-    const mutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method.toUpperCase());
-    if (mutating && !options.skipIdempotency) {
+    if (mutating && !isReadOnlyQuery && !options.skipIdempotency) {
       headers['Idempotency-Key'] = options.idempotencyKey || uuidv4();
     }
 
     const init = {
       method: method.toUpperCase(),
       credentials: 'include',
+      cache: 'no-store',
       headers,
     };
 
@@ -166,7 +258,7 @@ const API = (() => {
           throw err;
         }
 
-        return _doNetworkFetch(method, path, body, { ...options, _retry: true }, requestKey, endpointKey, cachedData);
+        return _doNetworkFetch(method, path, body, { ...options, _retry: true }, requestKey, endpointKey, cachedData, isReadOnlyQuery);
       }
 
       if (!res.ok) {
@@ -221,9 +313,18 @@ const API = (() => {
 
       failureCounters.delete(endpointKey);
 
-      if (res.status === 204) return null;
+      if (res.status === 204) {
+          if (mutating && !isReadOnlyQuery && !options.skipCache) {
+              await notifyMutation(path, method.toUpperCase());
+          }
+          return null;
+      }
 
       const freshData = await res.json();
+
+      if (mutating && !isReadOnlyQuery && !options.skipCache) {
+          await notifyMutation(path, method.toUpperCase());
+      }
 
       if (!mutating && window.CacheManager && options.cache !== false) {
           if (cachedData) {
@@ -248,11 +349,18 @@ const API = (() => {
   }
 
   async function request(method, path, body = null, options = {}) {
-    const mutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method.toUpperCase());
-    const endpointKey = `${method.toUpperCase()}:${path}`;
+    const cleanPath = String(path || '').split('?')[0];
+    const upperMethod = method.toUpperCase();
+    const mutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(upperMethod);
+    const isReadOnlyQuery = !mutating || options.readOnly === true || (upperMethod === 'POST' && cleanPath.endsWith('/search'));
+    const endpointKey = `${upperMethod}:${path}`;
     const requestKey = window.CacheManager && typeof window.CacheManager.buildKey === 'function'
       ? window.CacheManager.buildKey(method, path, body)
       : `${endpointKey}:${body ? JSON.stringify(body) : ''}`;
+
+    fetchObservers.forEach(fn => {
+      try { fn(cleanPath, upperMethod, isReadOnlyQuery); } catch (_) {}
+    });
     
     const failState = failureCounters.get(endpointKey);
     if (failState && failState.resetAt > Date.now()) {
@@ -265,12 +373,12 @@ const API = (() => {
       return Promise.reject(rateErr);
     }
 
-    if (mutating && window.CacheManager && !options.skipCache) {
-       window.CacheManager.invalidate(path.split('?')[0]);
+    if (mutating && !isReadOnlyQuery && window.CacheManager && !options.skipCache) {
+       await invalidateCacheForPath(path);
     }
 
     if (activeRequests.has(requestKey)) {
-        if (mutating && !options.allowConcurrent) {
+        if (mutating && !isReadOnlyQuery && !options.allowConcurrent) {
             console.warn("Blocked duplicate concurrent mutation:", requestKey);
             const dupErr = new Error("Blocked duplicate concurrent mutation. Please wait for the current action to finish.");
             dupErr.category = 'DUPLICATE_MUTATION';
@@ -286,12 +394,12 @@ const API = (() => {
            if (options.skipBackgroundRefresh) {
                return cached;
            }
-           _doNetworkFetch(method, path, body, options, requestKey, endpointKey, cached);
+           _doNetworkFetch(method, path, body, options, requestKey, endpointKey, cached, isReadOnlyQuery);
            return cached;
        }
     }
 
-    const promise = _doNetworkFetch(method, path, body, options, requestKey, endpointKey, null);
+    const promise = _doNetworkFetch(method, path, body, options, requestKey, endpointKey, null, isReadOnlyQuery);
     activeRequests.set(requestKey, promise);
     try {
         return await promise;
@@ -309,7 +417,11 @@ const API = (() => {
       delete:   (path, opts)         => request('DELETE', path, null, opts),
       // Raw request with full control
       raw:    (method, path, body, opts) => request(method, path, body, opts),
+      invalidateCache: invalidateCacheForPath,
+      notifyMutation,
+      registerFetchObserver,
       uuidv4,
+      getCsrfToken,
       clearLocalAuthState,
     };
   })();

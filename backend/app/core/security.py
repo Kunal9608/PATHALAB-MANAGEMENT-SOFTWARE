@@ -113,7 +113,7 @@ def create_access_token(user_id: str, role: str, session_id: Optional[str] = Non
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def create_refresh_token(user_id: str) -> str:
+def create_refresh_token(user_id: str, session_id: Optional[str] = None) -> str:
     import uuid
     expire = datetime.now(timezone.utc) + timedelta(hours=settings.JWT_REFRESH_EXPIRE_HOURS)
     payload = {
@@ -122,6 +122,8 @@ def create_refresh_token(user_id: str) -> str:
         "jti": str(uuid.uuid4()),
         "type": "refresh",
     }
+    if session_id:
+        payload["sid"] = str(session_id)
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
@@ -148,12 +150,21 @@ def generate_otp(length: int = 6) -> str:
     return "".join(secrets.choice(string.digits) for _ in range(length))
 
 
-def hash_otp(otp: str) -> str:
-    return hashlib.sha256(otp.encode()).hexdigest()
+def hash_otp(otp: str, purpose: str = "", email: str = "") -> str:
+    """Compute keyed HMAC-SHA256 OTP digest bound to application secret, purpose, and normalized email."""
+    msg = f"{(purpose or '').strip().lower()}:{(email or '').strip().lower()}:{(otp or '').strip()}"
+    hmac_key = (getattr(settings, "SECRET_KEY", None) or settings.JWT_SECRET_KEY).encode("utf-8")
+    return hmac.new(
+        hmac_key,
+        msg.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
-def verify_otp(plain: str, hashed: str) -> bool:
-    return hmac.compare_digest(hashlib.sha256(plain.encode()).hexdigest(), hashed)
+def verify_otp(plain: str, hashed: str, purpose: str = "", email: str = "") -> bool:
+    """Constant-time verification of keyed HMAC-SHA256 OTP digest."""
+    expected = hash_otp(plain, purpose=purpose, email=email)
+    return hmac.compare_digest(expected, hashed or "")
 
 
 def hash_token(token: str) -> str:
@@ -170,10 +181,28 @@ def canonical_json(data: dict) -> str:
     return json.dumps(data, sort_keys=True, default=str, ensure_ascii=True)
 
 
+_COMMON_BREACHED_PASSWORDS = frozenset({
+    "password1234", "password12345", "123456789012", "qwerty123456",
+    "admin1234567", "akriti123456", "akritilab123", "welcome12345",
+    "letmein12345", "diagnostics1", "pathlab12345", "changeme1234",
+})
+
+
+_WEAK_PREDICTABLE_SUBSTRINGS = (
+    "password", "qwerty", "123456", "letmein", "welcome", "changeme", "admin123", "pathlab123",
+)
+
+
 def validate_password_policy(password: str) -> bool:
-    """Password policy: min 6 chars, up to 128 chars (supports modern passphrases), at least one letter and one digit."""
+    """Passphrase policy: 12 to 128 chars, rejects trivial/breached strings, >=1 letter and >=1 digit."""
     import re
-    if not password or len(password) < 6 or len(password) > 128:
+    if not password or len(password) < 12 or len(password) > 128:
+        return False
+    lower_pw = password.strip().lower()
+    if lower_pw in _COMMON_BREACHED_PASSWORDS or len(set(lower_pw)) < 4:
+        return False
+    compact_alnum = re.sub(r"[^a-z0-9]", "", lower_pw)
+    if any(token in compact_alnum for token in _WEAK_PREDICTABLE_SUBSTRINGS):
         return False
     if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password):
         return False

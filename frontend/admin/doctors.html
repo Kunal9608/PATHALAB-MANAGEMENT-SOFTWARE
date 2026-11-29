@@ -119,8 +119,8 @@
       { key: 'is_active',      label: 'Status',         width: '100px',  render: v => v ? `<span class="badge badge-success">Active</span>` : `<span class="badge badge-neutral">Inactive</span>` },
       { key: null,             label: 'Actions',        width: '180px', render: (_, row) => `
         <div style="display:flex;gap:5px">
-          <button class="btn btn-sm btn-ghost" onclick="openEdit('${row.id}')">Edit</button>
-          <button class="btn btn-sm ${row.is_active ? 'btn-ghost text-error' : 'btn-ghost text-success'}" onclick="toggleStatus('${row.id}', ${row.is_active}, '${escapeHtml(row.name)}')">
+          <button type="button" class="btn btn-sm btn-ghost" data-doc-action="edit" data-id="${escapeHtml(row.id)}">Edit</button>
+          <button type="button" class="btn btn-sm ${row.is_active ? 'btn-ghost text-error' : 'btn-ghost text-success'}" data-doc-action="toggle" data-id="${escapeHtml(row.id)}" data-active="${Boolean(row.is_active)}" data-name="${escapeHtml(row.name)}">
             ${row.is_active ? 'Deactivate' : 'Activate'}
           </button>
         </div>
@@ -216,6 +216,15 @@
       table.refresh();
     } catch { Toast.show('Failed to toggle status', 'error'); }
   };
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-doc-action]');
+    if (!btn) return;
+    const act = btn.getAttribute('data-doc-action');
+    const id = btn.getAttribute('data-id');
+    if (act === 'edit') window.openEdit(id);
+    else if (act === 'toggle') window.toggleStatus(id, btn.getAttribute('data-active') === 'true', btn.getAttribute('data-name') || '');
+  });
 })();
 </script>
 </body>

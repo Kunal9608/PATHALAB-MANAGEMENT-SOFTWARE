@@ -187,7 +187,6 @@ def calculate_line_item(item_data: Any, tax_type: str = "gst_split") -> Dict[str
         disc_amount = min(disc_val, gross).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     taxable = max(Decimal("0.00"), gross - disc_amount)
-    tax_rate = _to_decimal(getattr(item_data, "tax_rate", 0))
     if tax_rate < 0 or tax_rate > 100:
         raise ValueError("Tax rate must be between 0 and 100")
 
@@ -295,62 +294,43 @@ def calculate_invoice_financials(
 # ── Dashboard Statistics ──────────────────────────────────────────────────────
 
 def get_corporate_dashboard_stats(db: Session) -> Dict[str, Any]:
-    """Returns real-time PostgreSQL statistics for corporate invoices."""
+    """Returns real-time PostgreSQL aggregate statistics for corporate invoices using Decimal precision."""
+    from sqlalchemy import case
     today = date.today()
 
-    invoices = db.query(CorporateInvoice).all()
+    is_overdue = and_(
+        CorporateInvoice.status.in_([InvoiceStatusEnum.issued.value, InvoiceStatusEnum.partially_paid.value]),
+        CorporateInvoice.due_date < today,
+        CorporateInvoice.outstanding_amount > 0,
+    )
+    active_filter = CorporateInvoice.status.notin_([InvoiceStatusEnum.draft.value, InvoiceStatusEnum.cancelled.value])
 
-    total_invoices = len(invoices)
-    total_billed = Decimal("0.00")
-    total_paid = Decimal("0.00")
-    total_outstanding = Decimal("0.00")
-    total_overdue = Decimal("0.00")
-
-    draft_count = 0
-    issued_count = 0
-    partially_paid_count = 0
-    paid_count = 0
-    cancelled_count = 0
-
-    for inv in invoices:
-        status = inv.status
-        # Dynamically check overdue for issued / partially_paid
-        if status in (InvoiceStatusEnum.issued.value, InvoiceStatusEnum.partially_paid.value) and inv.due_date < today and inv.outstanding_amount > 0:
-            status = InvoiceStatusEnum.overdue.value
-
-        if status == InvoiceStatusEnum.draft.value:
-            draft_count += 1
-        elif status == InvoiceStatusEnum.cancelled.value:
-            cancelled_count += 1
-        else:
-            total_billed += inv.grand_total or Decimal("0.00")
-            total_paid += inv.paid_amount or Decimal("0.00")
-            total_outstanding += inv.outstanding_amount or Decimal("0.00")
-
-            if status == InvoiceStatusEnum.issued.value:
-                issued_count += 1
-            elif status == InvoiceStatusEnum.partially_paid.value:
-                partially_paid_count += 1
-            elif status == InvoiceStatusEnum.paid.value:
-                paid_count += 1
-            elif status == InvoiceStatusEnum.overdue.value:
-                total_overdue += inv.outstanding_amount or Decimal("0.00")
-                if inv.paid_amount > 0:
-                    partially_paid_count += 1
-                else:
-                    issued_count += 1
+    row = db.query(
+        func.count(CorporateInvoice.id),
+        func.coalesce(func.sum(case((active_filter, CorporateInvoice.grand_total), else_=Decimal("0.00"))), Decimal("0.00")),
+        func.coalesce(func.sum(case((active_filter, CorporateInvoice.paid_amount), else_=Decimal("0.00"))), Decimal("0.00")),
+        func.coalesce(func.sum(case((active_filter, CorporateInvoice.outstanding_amount), else_=Decimal("0.00"))), Decimal("0.00")),
+        func.coalesce(func.sum(case((is_overdue, CorporateInvoice.outstanding_amount), else_=Decimal("0.00"))), Decimal("0.00")),
+        func.coalesce(func.sum(case((CorporateInvoice.status == InvoiceStatusEnum.draft.value, 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(CorporateInvoice.status == InvoiceStatusEnum.issued.value, ~is_overdue), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(CorporateInvoice.status == InvoiceStatusEnum.partially_paid.value, ~is_overdue), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((CorporateInvoice.status == InvoiceStatusEnum.paid.value, 1), else_=0)), 0),
+        func.coalesce(func.sum(case((CorporateInvoice.status == InvoiceStatusEnum.cancelled.value, 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_overdue, CorporateInvoice.paid_amount > 0), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((and_(is_overdue, CorporateInvoice.paid_amount <= 0), 1), else_=0)), 0),
+    ).one()
 
     return {
-        "total_invoices": total_invoices,
-        "total_billed": total_billed,
-        "total_paid": total_paid,
-        "total_outstanding": total_outstanding,
-        "total_overdue": total_overdue,
-        "draft_count": draft_count,
-        "issued_count": issued_count,
-        "partially_paid_count": partially_paid_count,
-        "paid_count": paid_count,
-        "cancelled_count": cancelled_count,
+        "total_invoices": int(row[0] or 0),
+        "total_billed": _to_decimal(row[1]),
+        "total_paid": _to_decimal(row[2]),
+        "total_outstanding": _to_decimal(row[3]),
+        "total_overdue": _to_decimal(row[4]),
+        "draft_count": int(row[5] or 0),
+        "issued_count": int(row[6] or 0) + int(row[11] or 0),
+        "partially_paid_count": int(row[7] or 0) + int(row[10] or 0),
+        "paid_count": int(row[8] or 0),
+        "cancelled_count": int(row[9] or 0),
     }
 
 
@@ -1059,7 +1039,16 @@ def record_payment(
             "new_outstanding": float(invoice.outstanding_amount)
         }
     )
+    from backend.app.services import corporate_email_service
+    corporate_email_service.queue_corporate_payment_receipt_email(
+        db,
+        invoice_id=invoice.id,
+        payment_id=payment.id,
+        cf_payment_id=payment.transaction_reference,
+        actor_user_id=current_user.id,
+    )
     db.commit()
+    corporate_email_service.flush_corporate_payment_receipt_emails(db)
     db.refresh(payment)
     return payment
 

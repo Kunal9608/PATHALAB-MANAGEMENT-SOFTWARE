@@ -241,9 +241,11 @@ const OfflineQueue = (() => {
       broadcastState('syncing', items.length - i, progressMsg);
 
       try {
+        const csrfToken = (window.API && window.API.getCsrfToken) ? window.API.getCsrfToken() : '';
         const headers = {
           'Content-Type': 'application/json',
           'Idempotency-Key': item.idempotencyKey,
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
         };
         if (item.tempRefId) {
           headers['X-Temp-Ref-ID'] = item.tempRefId;
@@ -336,9 +338,11 @@ const OfflineQueue = (() => {
       if ((targetEndpoint === '/api/v1/patients' || !targetEndpoint) && item.method === 'POST') {
         targetEndpoint = '/api/v1/offline-patients';
       }
+      const csrfToken = (window.API && window.API.getCsrfToken) ? window.API.getCsrfToken() : '';
       const headers = {
         'Content-Type': 'application/json',
         'Idempotency-Key': item.idempotencyKey,
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
       };
       if (item.tempRefId) {
         headers['X-Temp-Ref-ID'] = item.tempRefId;
@@ -424,7 +428,7 @@ const OfflineQueue = (() => {
     return { succeeded, failed, total: failedItems.length, results };
   }
 
-  async function resolveConflict(itemId, resolution) {
+  async function resolveConflict(itemId, resolution, reason = 'Admin verified duplicate registration') {
     const items = await getAll(true);
     const item = items.find(i => i.id === itemId);
     if (!item) {
@@ -436,6 +440,7 @@ const OfflineQueue = (() => {
       await remove(itemId);
     } else if (resolution === 'force') {
       item.payload.force_duplicate = true;
+      item.payload.duplicate_override_reason = (reason || 'Admin verified duplicate registration').trim();
       item.idempotencyKey = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('idem-' + Date.now() + '-' + Math.random().toString(36).slice(2));
       item.status = 'PENDING';
       await updateItem(item);
@@ -483,7 +488,14 @@ const OfflineQueue = (() => {
     init();
   }
 
-  async function clear() {
+  async function clear(clearAll = false) {
+    if (!clearAll) {
+      const uid = getCurrentUserId();
+      if (uid) {
+        return purgeUserQueue(uid);
+      }
+      return;
+    }
     const d = await openDB();
     return new Promise((resolve, reject) => {
       const tx = d.transaction(STORE, 'readwrite');

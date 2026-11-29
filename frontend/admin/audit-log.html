@@ -82,7 +82,7 @@
     </div>
     <div class="modal-body" id="audit-detail-body"></div>
     <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="Modal.close('audit-detail-modal')">Close</button>
+      <button class="btn btn-ghost" data-modal-close="audit-detail-modal">Close</button>
     </div>
   </div>
 </div>
@@ -116,7 +116,7 @@
         return `<span class="diff-cell" title="${escapeHtml(JSON.stringify(v||{}))}">... ${escapeHtml(text)}</span>`;
       }},
       { key: 'record_hash',  label: 'Hash',         width: '100px', render: v => `<span class="hash-cell" title="${escapeHtml(v||'')}">${v ? v.substring(0,12)+'...' : '—'}</span>` },
-      { key: null,           label: '',             width: '60px',  render: (_, row) => `<button class="btn btn-sm btn-ghost" onclick="showDetail(${JSON.stringify(JSON.stringify(row)).replace(/"/g,'&quot;')})">View</button>` },
+      { key: null,           label: '',             width: '60px',  render: (_, row) => `<button type="button" class="btn btn-sm btn-ghost audit-view-btn" data-audit-row="${encodeURIComponent(JSON.stringify(row))}">View</button>` },
     ],
     fetchFn: async (params, options = {}) => {
       const qs = new URLSearchParams({ page: params.page, page_size: params.page_size,
@@ -163,6 +163,12 @@
   };
 
   document.getElementById('audit-detail-close').addEventListener('click', () => Modal.close('audit-detail-modal'));
+  document.getElementById('audit-table-container').addEventListener('click', (e) => {
+    const viewBtn = e.target.closest('.audit-view-btn');
+    if (viewBtn) {
+      window.showDetail(decodeURIComponent(viewBtn.getAttribute('data-audit-row') || '{}'));
+    }
+  });
 })();
 </script>
 </body>

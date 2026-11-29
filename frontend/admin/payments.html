@@ -1,0 +1,1615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+
+  <title>Track Payments — Akriti Diagnostics Center</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧪</text></svg>">
+
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/components.css">
+  <link rel="stylesheet" href="/assets/css/skeleton.css">
+  <link rel="stylesheet" href="/assets/css/layout.css">
+  <script src="/assets/js/theme.js"></script>
+  <style>
+    .section-tabs {
+      display: inline-flex;
+      gap: 6px;
+      padding: 4px;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+      max-width: 100%;
+    }
+    .section-tab-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 15px;
+      border: none;
+      border-radius: var(--radius-md);
+      background: transparent;
+      color: var(--color-ink-muted);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color var(--transition-fast), color var(--transition-fast);
+    }
+    .section-tab-btn:hover { color: var(--color-ink); }
+    .section-tab-btn.active {
+      background: var(--color-primary);
+      color: #fff;
+    }
+    .section-tab-count {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.18);
+      color: inherit;
+      font-variant-numeric: tabular-nums;
+    }
+    .section-tab-btn:not(.active) .section-tab-count {
+      background: var(--color-surface-raised);
+      border: 1px solid var(--color-border);
+    }
+    .pay-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .pay-kpi-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+    }
+    .pay-kpi-card:hover {
+      border-color: var(--color-border-strong);
+      box-shadow: var(--shadow-sm);
+    }
+    .pay-kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .pay-kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--color-ink-muted);
+    }
+    .pay-kpi-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .pay-kpi-value {
+      font-family: var(--font-display);
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--color-ink);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+    }
+    .pay-kpi-sub {
+      font-size: 12px;
+      color: var(--color-ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .env-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--color-border);
+      background: var(--color-surface-raised);
+      color: var(--color-ink-muted);
+      white-space: nowrap;
+    }
+    .env-pill.live {
+      background: var(--color-success-bg);
+      color: var(--color-success);
+      border-color: color-mix(in srgb, var(--color-success) 35%, transparent);
+    }
+    .env-pill.sandbox {
+      background: var(--color-info-bg);
+      color: var(--color-info);
+      border-color: color-mix(in srgb, var(--color-info) 35%, transparent);
+    }
+    .env-pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: currentColor;
+    }
+
+    .pay-toolbar {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg);
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .pay-status-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--color-border);
+      background: var(--color-surface-raised);
+      color: var(--color-ink-muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+    }
+    .status-chip:hover {
+      color: var(--color-ink);
+      border-color: var(--color-border-strong);
+    }
+    .status-chip.active {
+      background: var(--color-primary);
+      color: #fff;
+      border-color: var(--color-primary);
+    }
+    .status-chip-count {
+      font-variant-numeric: tabular-nums;
+      opacity: 0.85;
+      font-size: 11px;
+    }
+
+    .pay-filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .pay-search-wrap {
+      position: relative;
+      flex: 1 1 260px;
+      min-width: 210px;
+    }
+    .pay-search-wrap svg {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--color-ink-muted);
+      pointer-events: none;
+    }
+    .pay-search-wrap input {
+      padding-left: 34px;
+      height: 36px;
+      font-size: 13px;
+    }
+    .pay-date-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      flex: 0 0 auto;
+      max-width: 100%;
+    }
+    .pay-date-group input[type="date"] {
+      height: 36px;
+      font-size: 13px;
+      width: 142px;
+      flex: 0 0 142px;
+      max-width: 100%;
+    }
+    .main-area,
+    .page-content,
+    .pay-toolbar,
+    #payments-table-container {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .main-area,
+    .page-content {
+      overflow-x: hidden;
+    }
+    .table-wrapper {
+      display: block;
+      width: 100%;
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    @media (max-width: 600px) {
+      .pay-filter-row,
+      .pay-date-group {
+        width: 100%;
+      }
+      .pay-date-group input[type="date"] {
+        flex: 1 1 128px;
+        width: auto;
+      }
+      .pay-search-wrap {
+        flex: 1 1 100%;
+        min-width: 0;
+      }
+    }
+
+    .mono-ref {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--color-ink);
+      word-break: break-all;
+    }
+    .copy-mini {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--color-border);
+      background: var(--color-surface-raised);
+      color: var(--color-ink-muted);
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-left: 5px;
+      vertical-align: middle;
+    }
+    .copy-mini:hover {
+      color: var(--color-ink);
+      border-color: var(--color-border-strong);
+    }
+
+    .source-tag {
+      display: inline-block;
+      margin-top: 3px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      background: var(--color-surface-raised);
+      color: var(--color-ink-muted);
+      border: 1px solid var(--color-border);
+    }
+    .source-tag.draft {
+      background: var(--color-warning-bg);
+      color: var(--color-warning);
+      border-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
+    }
+    .source-tag.due {
+      background: var(--color-info-bg);
+      color: var(--color-info);
+      border-color: color-mix(in srgb, var(--color-info) 30%, transparent);
+    }
+
+    .pay-actions-cell {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 600px) {
+      .detail-grid { grid-template-columns: 1fr; }
+    }
+    .detail-box {
+      background: var(--color-surface-raised);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+    }
+    .detail-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--color-ink-muted);
+      margin-bottom: 3px;
+    }
+    .detail-val {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--color-ink);
+      word-break: break-word;
+    }
+
+    .refund-summary-card {
+      background: var(--color-surface-raised);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 14px;
+    }
+    @media (max-width: 520px) {
+      .refund-summary-card { grid-template-columns: 1fr; }
+    }
+    .refund-mode-pills {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .refund-mode-btn {
+      flex: 1;
+      padding: 8px 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border);
+      background: var(--color-surface-raised);
+      color: var(--color-ink-muted);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .refund-mode-btn.active {
+      border-color: var(--color-primary);
+      background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+      color: var(--color-primary);
+    }
+    .reason-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .reason-preset-btn {
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--color-border);
+      background: var(--color-surface-raised);
+      color: var(--color-ink-muted);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .reason-preset-btn:hover {
+      color: var(--color-ink);
+      border-color: var(--color-border-strong);
+    }
+    .refund-warn {
+      background: var(--color-warning-bg);
+      border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
+      color: var(--color-warning);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      font-size: 12px;
+      line-height: 1.5;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <div class="sidebar-overlay" id="sidebar-overlay"></div>
+  <nav class="sidebar" id="sidebar"></nav>
+
+  <div class="main-area">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="hamburger" id="hamburger-btn" aria-label="Open menu">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <h1 class="page-heading" id="topbar-title">Track Payments</h1>
+      </div>
+    </header>
+    <div class="offline-banner" role="status"></div>
+
+    <main class="page-content">
+      <div class="page-header">
+        <div>
+          <h2 class="page-title">Cashfree Payment Gateway Dashboard</h2>
+          <p class="page-subtitle">Live Patient UPI QR &amp; Corporate Payment Links — transaction IDs, UTR tracking, sync, and direct refunds</p>
+        </div>
+        <div class="page-actions" style="flex-wrap:wrap">
+          <span class="env-pill" id="cf-env-pill">
+            <span class="env-pill-dot"></span>
+            <span id="cf-env-label">Cashfree Gateway</span>
+          </span>
+          <button class="btn btn-secondary btn-sm" id="sync-pending-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+            Sync Pending
+          </button>
+          <button class="btn btn-ghost btn-sm" id="export-csv-btn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      <!-- Gateway Section Switcher -->
+      <div class="section-tabs" id="gateway-section-tabs" role="tablist" aria-label="Payment gateway sections">
+        <button type="button" class="section-tab-btn active" data-section="patient" role="tab" aria-selected="true">
+          <span>Patient Payments (UPI QR)</span>
+          <span class="section-tab-count" id="tab-cnt-patient">0</span>
+        </button>
+        <button type="button" class="section-tab-btn" data-section="corporate" role="tab" aria-selected="false">
+          <span>Corporate Payments (Links)</span>
+          <span class="section-tab-count" id="tab-cnt-corporate">0</span>
+        </button>
+      </div>
+
+      <div id="patient-gateway-section">
+      <!-- KPI Summary Strip -->
+      <section class="pay-kpi-grid" aria-label="Cashfree payment summary">
+        <div class="pay-kpi-card">
+          <div class="pay-kpi-top">
+            <span class="pay-kpi-label">Total UPI Collected</span>
+            <span class="pay-kpi-dot" style="background:var(--color-success)"></span>
+          </div>
+          <div class="pay-kpi-value" id="kpi-total-collected">—</div>
+          <div class="pay-kpi-sub" id="kpi-net-sub">Net collected: —</div>
+        </div>
+
+        <div class="pay-kpi-card">
+          <div class="pay-kpi-top">
+            <span class="pay-kpi-label">Today's UPI (IST)</span>
+            <span class="pay-kpi-dot" style="background:var(--color-primary)"></span>
+          </div>
+          <div class="pay-kpi-value" id="kpi-today-collected">—</div>
+          <div class="pay-kpi-sub" id="kpi-success-sub">0 settled transactions</div>
+        </div>
+
+        <div class="pay-kpi-card">
+          <div class="pay-kpi-top">
+            <span class="pay-kpi-label">Refunded / Processing</span>
+            <span class="pay-kpi-dot" style="background:var(--color-warning)"></span>
+          </div>
+          <div class="pay-kpi-value" id="kpi-refunded-total">—</div>
+          <div class="pay-kpi-sub" id="kpi-refund-sub">0 refunds</div>
+        </div>
+
+        <div class="pay-kpi-card">
+          <div class="pay-kpi-top">
+            <span class="pay-kpi-label">Pending QR Sessions</span>
+            <span class="pay-kpi-dot" style="background:var(--color-info)"></span>
+          </div>
+          <div class="pay-kpi-value" id="kpi-pending-count">—</div>
+          <div class="pay-kpi-sub" id="kpi-review-sub">0 needs review</div>
+        </div>
+
+        <div class="pay-kpi-card">
+          <div class="pay-kpi-top">
+            <span class="pay-kpi-label">Failed / Expired</span>
+            <span class="pay-kpi-dot" style="background:var(--color-error)"></span>
+          </div>
+          <div class="pay-kpi-value" id="kpi-failed-count">—</div>
+          <div class="pay-kpi-sub" id="kpi-total-tx-sub">0 total gateway orders</div>
+        </div>
+      </section>
+
+      <!-- Filters & Search Toolbar -->
+      <section class="pay-toolbar" aria-label="Filter payments">
+        <div class="pay-status-pills" id="status-pills">
+          <button type="button" class="status-chip active" data-status="ALL">All <span class="status-chip-count" id="cnt-all">0</span></button>
+          <button type="button" class="status-chip" data-status="SUCCESS">Paid (Success) <span class="status-chip-count" id="cnt-success">0</span></button>
+          <button type="button" class="status-chip" data-status="PENDING_ALL">Pending QR <span class="status-chip-count" id="cnt-pending">0</span></button>
+          <button type="button" class="status-chip" data-status="REFUND_ALL">Refunds <span class="status-chip-count" id="cnt-refund">0</span></button>
+          <button type="button" class="status-chip" data-status="FAILED_ALL">Failed / Expired <span class="status-chip-count" id="cnt-failed">0</span></button>
+          <button type="button" class="status-chip" data-status="REVIEW">Needs Review <span class="status-chip-count" id="cnt-review">0</span></button>
+        </div>
+
+        <div class="pay-filter-row">
+          <div class="pay-search-wrap">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" class="form-input" id="pay-search" placeholder="Search patient, mobile, code, Txn ID, Order Ref, UTR...">
+          </div>
+          <div class="pay-date-group">
+            <input type="date" class="form-input" id="pay-from" aria-label="From date" style="height:36px;font-size:13px;width:145px;flex:0 0 145px">
+            <span class="text-muted text-sm">to</span>
+            <input type="date" class="form-input" id="pay-to" aria-label="To date" style="height:36px;font-size:13px;width:145px;flex:0 0 145px">
+            <button type="button" class="btn btn-ghost btn-sm" id="pay-clear-filters">Reset</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Transactions Table -->
+      <div id="payments-table-container"></div>
+      </div><!-- /#patient-gateway-section -->
+
+      <!-- Dedicated Corporate Cashfree Payment Links Section -->
+      <div id="corporate-gateway-section" style="display:none">
+        <section class="pay-kpi-grid" aria-label="Corporate Cashfree payment summary">
+          <div class="pay-kpi-card">
+            <div class="pay-kpi-top">
+              <span class="pay-kpi-label">Corporate Collected</span>
+              <span class="pay-kpi-dot" style="background:var(--color-success)"></span>
+            </div>
+            <div class="pay-kpi-value" id="corp-kpi-total">—</div>
+            <div class="pay-kpi-sub" id="corp-kpi-paid-sub">0 paid links</div>
+          </div>
+
+          <div class="pay-kpi-card">
+            <div class="pay-kpi-top">
+              <span class="pay-kpi-label">Today's Corporate</span>
+              <span class="pay-kpi-dot" style="background:var(--color-primary)"></span>
+            </div>
+            <div class="pay-kpi-value" id="corp-kpi-today">—</div>
+            <div class="pay-kpi-sub">Settled automatically to invoices</div>
+          </div>
+
+          <div class="pay-kpi-card">
+            <div class="pay-kpi-top">
+              <span class="pay-kpi-label">Active Payment Links</span>
+              <span class="pay-kpi-dot" style="background:var(--color-info)"></span>
+            </div>
+            <div class="pay-kpi-value" id="corp-kpi-active-cnt">—</div>
+            <div class="pay-kpi-sub" id="corp-kpi-pending-amt">₹0.00 awaiting payment</div>
+          </div>
+
+          <div class="pay-kpi-card">
+            <div class="pay-kpi-top">
+              <span class="pay-kpi-label">Refunded Total</span>
+              <span class="pay-kpi-dot" style="background:var(--color-warning)"></span>
+            </div>
+            <div class="pay-kpi-value" id="corp-kpi-refunded">—</div>
+            <div class="pay-kpi-sub" id="corp-kpi-refund-sub">0 refunded links</div>
+          </div>
+
+          <div class="pay-kpi-card">
+            <div class="pay-kpi-top">
+              <span class="pay-kpi-label">Expired / Cancelled</span>
+              <span class="pay-kpi-dot" style="background:var(--color-error)"></span>
+            </div>
+            <div class="pay-kpi-value" id="corp-kpi-expired-cnt">—</div>
+            <div class="pay-kpi-sub" id="corp-kpi-total-links">0 total links generated</div>
+          </div>
+        </section>
+
+        <section class="pay-toolbar" aria-label="Filter corporate payments">
+          <div class="pay-status-pills" id="corp-status-pills">
+            <button type="button" class="status-chip active" data-status="ALL">All <span class="status-chip-count" id="corp-cnt-all">0</span></button>
+            <button type="button" class="status-chip" data-status="PAID">Paid <span class="status-chip-count" id="corp-cnt-paid">0</span></button>
+            <button type="button" class="status-chip" data-status="ACTIVE_ALL">Active Links <span class="status-chip-count" id="corp-cnt-active">0</span></button>
+            <button type="button" class="status-chip" data-status="REFUND_ALL">Refunds <span class="status-chip-count" id="corp-cnt-refund">0</span></button>
+            <button type="button" class="status-chip" data-status="FAILED_ALL">Expired / Cancelled <span class="status-chip-count" id="corp-cnt-expired">0</span></button>
+          </div>
+
+          <div class="pay-filter-row">
+            <div class="pay-search-wrap">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" class="form-input" id="corp-search" placeholder="Search company, invoice #, email, Link ID, Txn ID, UTR...">
+            </div>
+            <div class="pay-date-group">
+              <input type="date" class="form-input" id="corp-from" aria-label="Corporate from date" style="height:36px;font-size:13px;width:145px;flex:0 0 145px">
+              <span class="text-muted text-sm">to</span>
+              <input type="date" class="form-input" id="corp-to" aria-label="Corporate to date" style="height:36px;font-size:13px;width:145px;flex:0 0 145px">
+              <button type="button" class="btn btn-ghost btn-sm" id="corp-clear-filters">Reset</button>
+            </div>
+          </div>
+        </section>
+
+        <div id="corporate-table-container"></div>
+      </div><!-- /#corporate-gateway-section -->
+    </main>
+  </div>
+</div>
+
+<!-- Transaction Detail Modal -->
+<div class="modal-backdrop" id="detail-modal">
+  <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
+    <div class="modal-header">
+      <h2 class="modal-title" id="detail-modal-title">Cashfree Payment Details</h2>
+      <button class="modal-close" id="detail-close-x" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="detail-modal-body"></div>
+    <div class="modal-footer" id="detail-modal-footer">
+      <button type="button" class="btn btn-ghost" id="detail-close-btn">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Initiate Refund Modal -->
+<div class="modal-backdrop" id="refund-modal">
+  <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="refund-modal-title" style="max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-header" style="flex-shrink:0">
+      <h2 class="modal-title" id="refund-modal-title">Initiate Cashfree Refund</h2>
+      <button class="modal-close" id="refund-close-x" aria-label="Close">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form id="refund-form" novalidate style="display:flex;flex-direction:column;flex:1;min-height:0">
+      <div class="modal-body" style="overflow-y:auto;flex:1;padding:14px 18px">
+        <div class="refund-summary-card" id="refund-tx-summary" style="margin-bottom:10px;padding:10px 12px"></div>
+
+        <div class="refund-mode-pills" style="margin-bottom:10px">
+          <button type="button" class="refund-mode-btn active" id="mode-full-btn">Full Refund</button>
+          <button type="button" class="refund-mode-btn" id="mode-partial-btn">Partial Refund</button>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="refund-amount-input">Refund Amount (INR) *</label>
+          <input type="number" step="0.01" min="0.01" class="form-input" id="refund-amount-input" required readonly>
+          <div class="text-sm text-muted mt-1" id="refund-max-hint"></div>
+        </div>
+
+        <div class="form-group mt-2">
+          <label class="form-label" for="refund-reason-input">Refund Reason *</label>
+          <div class="reason-presets" id="reason-presets" style="margin-bottom:6px">
+            <button type="button" class="reason-preset-btn" data-reason="Test cancelled by patient">Test cancelled</button>
+            <button type="button" class="reason-preset-btn" data-reason="Duplicate UPI payment collected">Duplicate payment</button>
+            <button type="button" class="reason-preset-btn" data-reason="Registration failed after payment">Registration failed</button>
+            <button type="button" class="reason-preset-btn" data-reason="Billing amount adjustment">Amount adjustment</button>
+          </div>
+          <textarea class="form-input" id="refund-reason-input" rows="2" maxlength="255" placeholder="Enter reason for Cashfree refund (min 3 chars)" required></textarea>
+        </div>
+
+        <label class="mt-2" style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:12.5px;color:var(--color-ink)">
+          <input type="checkbox" id="refund-cancel-order" style="margin-top:2px;flex-shrink:0">
+          <span>
+            <strong>Cancel all patient tests &amp; block result/report release</strong>
+            <span style="display:block;font-size:11.5px;color:var(--color-ink-muted);margin-top:2px">Marks patient as Cancelled in Patients table, updates refund reason, and disables result entry, download &amp; WhatsApp release.</span>
+          </span>
+        </label>
+
+        <div class="refund-warn" style="margin-top:10px;padding:8px 10px">
+          This triggers an instant refund request via Cashfree Payment Gateway to the customer's original UPI account and sends a WhatsApp refund update to the patient.
+        </div>
+      </div>
+      <div class="modal-footer" style="flex-shrink:0">
+        <button type="button" class="btn btn-ghost" id="refund-cancel-btn">Cancel</button>
+        <button type="submit" class="btn btn-danger" id="refund-submit-btn">Initiate Refund</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="/assets/js/toast.js"></script>
+<script src="/assets/js/modal.js"></script>
+<script src="/assets/js/cache-manager.js"></script>
+<script src="/assets/js/api-client.js"></script>
+<script src="/assets/js/table.js"></script>
+<script src="/assets/js/shell.js"></script>
+<script>
+(async function() {
+  await Shell.init({ role: 'admin', pageTitle: 'Track Payments' });
+
+  let activeSection = 'patient';
+  let currentStatusFilter = 'ALL';
+  let currentCorpStatusFilter = 'ALL';
+  let latestItemsById = new Map();
+  let latestCorpItemsById = new Map();
+  let activeRefundItem = null;
+  let activeRefundKind = 'patient';
+  let refundMode = 'full';
+  let searchDebounce = null;
+  let corpSearchDebounce = null;
+
+  function escHtml(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function fmtInr(v) {
+    const n = Number(v || 0);
+    return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function fmtIst(iso) {
+    if (!iso) return '—';
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  async function copyText(txt, label) {
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      Toast.success(`${label || 'Reference'} copied`);
+    } catch (_) {
+      Toast.info(txt);
+    }
+  }
+
+  function renderStatusBadge(status, overpaymentFlag) {
+    const s = String(status || '').toUpperCase();
+    let cls = 'badge-neutral';
+    let label = s || 'UNKNOWN';
+    if (s === 'SUCCESS' || s === 'PAID') {
+      cls = 'badge-success';
+      label = 'PAID';
+    } else if (s === 'PENDING' || s === 'CREATED' || s === 'ACTIVE' || s === 'PARTIALLY_PAID') {
+      cls = 'badge-info';
+      label = s === 'CREATED' ? 'QR CREATED' : (s === 'ACTIVE' ? 'ACTIVE LINK' : s.replace(/_/g, ' '));
+    } else if (s === 'REFUND_PENDING') {
+      cls = 'badge-warning';
+      label = 'REFUND PENDING';
+    } else if (s === 'REFUNDED') {
+      cls = 'badge-warning';
+      label = 'REFUNDED';
+    } else if (s === 'FAILED' || s === 'EXPIRED' || s === 'CANCELLED') {
+      cls = 'badge-danger';
+      label = s;
+    } else if (s === 'REQUIRES_REVIEW') {
+      cls = 'badge-warning';
+      label = 'NEEDS REVIEW';
+    }
+    const flagTag = overpaymentFlag
+      ? ` <span class="badge badge-warning" style="margin-left:4px">OVERPAID</span>`
+      : '';
+    return `<span class="badge ${cls}">${escHtml(label)}</span>${flagTag}`;
+  }
+
+  function renderSummary(summary) {
+    if (!summary) return;
+
+    const envPill = document.getElementById('cf-env-pill');
+    const envLabel = document.getElementById('cf-env-label');
+    envPill.classList.remove('live', 'sandbox');
+    if (!summary.cashfree_configured) {
+      envLabel.textContent = 'Cashfree Not Configured';
+    } else if (summary.cashfree_env === 'production') {
+      envPill.classList.add('live');
+      envLabel.textContent = 'Cashfree Live';
+    } else {
+      envPill.classList.add('sandbox');
+      envLabel.textContent = 'Cashfree Sandbox';
+    }
+
+    document.getElementById('kpi-total-collected').textContent = fmtInr(summary.total_collected);
+    document.getElementById('kpi-net-sub').textContent = `Net after refunds: ${fmtInr(summary.net_collected)}`;
+    document.getElementById('kpi-today-collected').textContent = fmtInr(summary.today_collected);
+    document.getElementById('kpi-success-sub').textContent = `${summary.success_count} active paid transaction(s)`;
+    document.getElementById('kpi-refunded-total').textContent = fmtInr(summary.refunded_total);
+    document.getElementById('kpi-refund-sub').textContent = `${summary.refunded_count} refunded · ${summary.refund_pending_count} pending`;
+    document.getElementById('kpi-pending-count').textContent = String(summary.pending_count || 0);
+    document.getElementById('kpi-review-sub').textContent = `${summary.review_count || 0} needs review`;
+    document.getElementById('kpi-failed-count').textContent = String(summary.failed_count || 0);
+    document.getElementById('kpi-total-tx-sub').textContent = `${summary.total_transactions || 0} total Cashfree orders`;
+
+    document.getElementById('cnt-all').textContent = summary.total_transactions || 0;
+    document.getElementById('cnt-success').textContent = summary.success_count || 0;
+    document.getElementById('cnt-pending').textContent = summary.pending_count || 0;
+    document.getElementById('cnt-refund').textContent = (summary.refunded_count || 0) + (summary.refund_pending_count || 0);
+    document.getElementById('cnt-failed').textContent = summary.failed_count || 0;
+    document.getElementById('cnt-review').textContent = summary.review_count || 0;
+    const pTabCnt = document.getElementById('tab-cnt-patient');
+    if (pTabCnt) pTabCnt.textContent = summary.total_transactions || 0;
+  }
+
+  function renderCorpSummary(summary) {
+    if (!summary) return;
+    document.getElementById('corp-kpi-total').textContent = fmtInr(summary.total_collected);
+    document.getElementById('corp-kpi-paid-sub').textContent = `${summary.paid_count || 0} paid link(s)`;
+    document.getElementById('corp-kpi-today').textContent = fmtInr(summary.today_collected);
+    document.getElementById('corp-kpi-active-cnt').textContent = String(summary.active_count || 0);
+    document.getElementById('corp-kpi-pending-amt').textContent = `${fmtInr(summary.active_pending_amount)} awaiting payment`;
+    document.getElementById('corp-kpi-refunded').textContent = fmtInr(summary.refunded_total);
+    document.getElementById('corp-kpi-refund-sub').textContent = `${summary.refunded_count || 0} refunded link(s)`;
+    document.getElementById('corp-kpi-expired-cnt').textContent = String(summary.expired_count || 0);
+    document.getElementById('corp-kpi-total-links').textContent = `${summary.total_links || 0} total corporate links`;
+
+    document.getElementById('corp-cnt-all').textContent = summary.total_links || 0;
+    document.getElementById('corp-cnt-paid').textContent = summary.paid_count || 0;
+    document.getElementById('corp-cnt-active').textContent = summary.active_count || 0;
+    document.getElementById('corp-cnt-refund').textContent = summary.refunded_count || 0;
+    document.getElementById('corp-cnt-expired').textContent = summary.expired_count || 0;
+    const cTabCnt = document.getElementById('tab-cnt-corporate');
+    if (cTabCnt) cTabCnt.textContent = summary.total_links || 0;
+  }
+
+  function currentFilterParams() {
+    return {
+      status: currentStatusFilter,
+      q: document.getElementById('pay-search').value.trim(),
+      from_date: document.getElementById('pay-from').value,
+      to_date: document.getElementById('pay-to').value,
+    };
+  }
+
+  const table = new DataTable({
+    containerId: 'payments-table-container',
+    pageSize: 20,
+    emptyMessage: 'No Cashfree UPI transactions match the current filter.',
+    columns: [
+      {
+        key: 'created_at',
+        label: 'Date & Time',
+        render: (_, row) => {
+          const ts = row.paid_at || row.created_at;
+          const srcCls = row.payment_source.includes('Draft')
+            ? 'draft'
+            : (row.payment_source.includes('Due') ? 'due' : '');
+          return `
+            <div style="font-size:13px;font-weight:600;white-space:nowrap">${escHtml(fmtIst(ts))}</div>
+            <span class="source-tag ${srcCls}">${escHtml(row.payment_source)}</span>
+          `;
+        },
+      },
+      {
+        key: 'patient_name',
+        label: 'Patient',
+        render: (_, row) => {
+          const name = row.patient_name || 'Unknown / Draft';
+          const codeHtml = row.patient_code
+            ? `<a href="/admin/patients?q=${encodeURIComponent(row.patient_code)}" style="color:var(--color-primary);font-weight:600;font-size:12px;text-decoration:none">${escHtml(row.patient_code)}</a>`
+            : `<span class="text-muted text-sm">${escHtml(row.invoice_ref || row.registration_draft_id)}</span>`;
+          const mobileHtml = row.patient_mobile
+            ? `<div class="text-muted text-sm" style="font-variant-numeric:tabular-nums">${escHtml(row.patient_mobile)}</div>`
+            : '';
+          return `
+            <div style="font-weight:600;color:var(--color-ink)">${escHtml(name)}</div>
+            <div>${codeHtml}</div>
+            ${mobileHtml}
+          `;
+        },
+      },
+      {
+        key: 'cf_payment_id',
+        label: 'Cashfree Txn ID / UTR / Order Ref',
+        render: (_, row) => {
+          const txnLine = row.cf_payment_id
+            ? `<div><span class="text-muted text-sm">Txn:</span> <span class="mono-ref">${escHtml(row.cf_payment_id)}</span><button type="button" class="copy-mini" data-action="copy" data-copy="${escHtml(row.cf_payment_id)}" data-label="Transaction ID">Copy</button></div>`
+            : `<div><span class="text-muted text-sm">Txn:</span> <span class="text-muted text-sm">—</span></div>`;
+          const utrLine = row.bank_reference
+            ? `<div style="margin-top:2px"><span class="text-muted text-sm">UTR:</span> <span class="mono-ref">${escHtml(row.bank_reference)}</span><button type="button" class="copy-mini" data-action="copy" data-copy="${escHtml(row.bank_reference)}" data-label="Bank UTR">Copy</button></div>`
+            : '';
+          const orderLine = `<div style="margin-top:2px"><span class="text-muted text-sm">Order:</span> <span class="mono-ref" style="color:var(--color-ink-muted)">${escHtml(row.cashfree_order_id)}</span></div>`;
+          return txnLine + utrLine + orderLine;
+        },
+      },
+      {
+        key: 'amount',
+        label: 'Amount',
+        render: (_, row) => {
+          const refHtml = row.refund_amount != null
+            ? `<div class="text-sm" style="color:var(--color-warning);font-variant-numeric:tabular-nums;margin-top:2px">Refund: ${escHtml(fmtInr(row.refund_amount))}</div>`
+            : '';
+          return `
+            <div style="font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap">${escHtml(fmtInr(row.amount))}</div>
+            <div class="text-muted text-sm" style="text-transform:uppercase;font-size:11px">${escHtml(row.payment_method || 'UPI')}</div>
+            ${refHtml}
+          `;
+        },
+      },
+      {
+        key: 'status',
+        label: 'Status',
+        render: (_, row) => renderStatusBadge(row.status, row.overpayment_flag),
+      },
+      {
+        key: null,
+        label: 'Actions',
+        render: (_, row) => {
+          const canSync = ['CREATED', 'PENDING', 'REFUND_PENDING', 'REQUIRES_REVIEW'].includes(row.status);
+          const canRefund = row.status === 'SUCCESS';
+          return `
+            <div class="pay-actions-cell">
+              <button type="button" class="btn btn-ghost btn-sm" data-action="detail" data-id="${escHtml(row.id)}">Details</button>
+              ${canSync ? `<button type="button" class="btn btn-secondary btn-sm" data-action="sync" data-id="${escHtml(row.id)}">Sync</button>` : ''}
+              ${canRefund ? `<button type="button" class="btn btn-danger btn-sm" data-action="refund" data-id="${escHtml(row.id)}">Refund</button>` : ''}
+            </div>
+          `;
+        },
+      },
+    ],
+    fetchFn: async (params) => {
+      const filters = currentFilterParams();
+      const qs = new URLSearchParams();
+      qs.set('page', String(params.page || 1));
+      qs.set('page_size', String(params.page_size || 20));
+      if (filters.status && filters.status !== 'ALL') qs.set('status', filters.status);
+      if (filters.q) qs.set('q', filters.q);
+      if (filters.from_date) qs.set('from_date', filters.from_date);
+      if (filters.to_date) qs.set('to_date', filters.to_date);
+
+      const res = await API.get(`/api/payments/admin/transactions?${qs.toString()}`);
+      renderSummary(res.summary);
+      latestItemsById.clear();
+      (res.items || []).forEach(it => latestItemsById.set(it.id, it));
+      return { items: res.items || [], total: res.total || 0 };
+    },
+  });
+
+  if (table.watch) {
+    table.watch(['/api/payments']);
+  }
+
+  function openDetailModal(item) {
+    if (!item) return;
+    const body = document.getElementById('detail-modal-body');
+    const footer = document.getElementById('detail-modal-footer');
+    const patientDisplay = item.patient_name
+      ? `${item.patient_name}${item.patient_code ? ` (${item.patient_code})` : ''}`
+      : 'Unsaved Draft';
+
+    body.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums">${escHtml(fmtInr(item.amount))}</div>
+          <div class="text-muted text-sm">${escHtml(item.payment_source)} · ${escHtml(item.cashfree_env.toUpperCase())}</div>
+        </div>
+        <div>${renderStatusBadge(item.status, item.overpayment_flag)}</div>
+      </div>
+
+      <div class="detail-grid">
+        <div class="detail-box">
+          <div class="detail-label">Patient</div>
+          <div class="detail-val">${escHtml(patientDisplay)}</div>
+          <div class="text-muted text-sm mt-1">${escHtml(item.patient_mobile || 'No mobile recorded')}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Collected By</div>
+          <div class="detail-val">${escHtml(item.cashier_name || '—')}</div>
+          <div class="text-muted text-sm mt-1">Order Status: ${escHtml(item.gateway_order_status || '—')}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Cashfree Transaction ID</div>
+          <div class="detail-val mono-ref">${escHtml(item.cf_payment_id || '—')}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Bank / UTR Reference</div>
+          <div class="detail-val mono-ref">${escHtml(item.bank_reference || '—')}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Cashfree Order Reference</div>
+          <div class="detail-val mono-ref">${escHtml(item.cashfree_order_id)}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Draft / Invoice Ref</div>
+          <div class="detail-val mono-ref">${escHtml(item.invoice_ref || item.registration_draft_id)}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Created / Paid Time (IST)</div>
+          <div class="detail-val">${escHtml(fmtIst(item.created_at))}</div>
+          <div class="text-muted text-sm mt-1">Paid: ${escHtml(fmtIst(item.paid_at))}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Last Gateway Verification</div>
+          <div class="detail-val">${escHtml(fmtIst(item.last_verified_at))}</div>
+        </div>
+      </div>
+
+      ${(item.refund_id || item.refund_status) ? `
+        <div class="detail-box" style="margin-top:12px;border-color:color-mix(in srgb, var(--color-warning) 40%, transparent)">
+          <div class="detail-label" style="color:var(--color-warning)">Refund Details</div>
+          <div class="detail-val">${escHtml(fmtInr(item.refund_amount || item.amount))} — Status: ${escHtml(item.refund_status || item.status)}</div>
+          <div class="text-sm text-muted mt-1">Refund ID: <span class="mono-ref">${escHtml(item.refund_id || '—')}</span> ${item.cf_refund_id ? `· CF Ref: <span class="mono-ref">${escHtml(item.cf_refund_id)}</span>` : ''}</div>
+          ${item.refund_reason ? `<div class="text-sm mt-1">Reason: ${escHtml(item.refund_reason)}</div>` : ''}
+        </div>
+      ` : ''}
+
+      ${(item.error_message || item.reconciliation_note) ? `
+        <div class="detail-box" style="margin-top:12px">
+          <div class="detail-label">Gateway / Reconciliation Notes</div>
+          ${item.error_message ? `<div class="text-sm" style="color:var(--color-error)">${escHtml(item.error_code ? item.error_code + ': ' : '')}${escHtml(item.error_message)}</div>` : ''}
+          ${item.reconciliation_note ? `<div class="text-sm text-muted mt-1">${escHtml(item.reconciliation_note)}</div>` : ''}
+        </div>
+      ` : ''}
+    `;
+
+    const actionBtns = [];
+    if (['CREATED', 'PENDING', 'REFUND_PENDING', 'REQUIRES_REVIEW'].includes(item.status)) {
+      actionBtns.push(`<button type="button" class="btn btn-secondary" id="detail-sync-btn">Sync with Cashfree</button>`);
+    }
+    if (item.status === 'SUCCESS') {
+      actionBtns.push(`<button type="button" class="btn btn-danger" id="detail-refund-btn">Initiate Refund</button>`);
+    }
+    actionBtns.push(`<button type="button" class="btn btn-ghost" id="detail-close-btn">Close</button>`);
+    footer.innerHTML = actionBtns.join('');
+
+    document.getElementById('detail-close-btn').addEventListener('click', () => Modal.close('detail-modal'));
+    const syncBtn = document.getElementById('detail-sync-btn');
+    if (syncBtn) {
+      syncBtn.addEventListener('click', async () => {
+        Modal.close('detail-modal');
+        await syncSinglePayment(item.id, syncBtn);
+      });
+    }
+    const refBtn = document.getElementById('detail-refund-btn');
+    if (refBtn) {
+      refBtn.addEventListener('click', () => {
+        Modal.close('detail-modal');
+        openRefundModal(item);
+      });
+    }
+
+    Modal.open('detail-modal');
+  }
+
+  function setRefundMode(mode) {
+    refundMode = mode;
+    const fullBtn = document.getElementById('mode-full-btn');
+    const partialBtn = document.getElementById('mode-partial-btn');
+    const amtInput = document.getElementById('refund-amount-input');
+    if (!activeRefundItem) return;
+
+    const maxAmt = Number(activeRefundItem.amount || 0).toFixed(2);
+    if (mode === 'full') {
+      fullBtn.classList.add('active');
+      partialBtn.classList.remove('active');
+      amtInput.value = maxAmt;
+      amtInput.readOnly = true;
+    } else {
+      partialBtn.classList.add('active');
+      fullBtn.classList.remove('active');
+      amtInput.readOnly = false;
+      amtInput.focus();
+    }
+  }
+
+  function currentCorpFilterParams() {
+    return {
+      status: currentCorpStatusFilter,
+      q: document.getElementById('corp-search').value.trim(),
+      from_date: document.getElementById('corp-from').value,
+      to_date: document.getElementById('corp-to').value,
+    };
+  }
+
+  const corpTable = new DataTable({
+    containerId: 'corporate-table-container',
+    pageSize: 20,
+    emptyMessage: 'No corporate Cashfree payment links match the current filter.',
+    columns: [
+      {
+        key: 'created_at',
+        label: 'Date & Time',
+        render: (_, row) => {
+          const ts = row.paid_at || row.created_at;
+          return `
+            <div style="font-size:13px;font-weight:600;white-space:nowrap">${escHtml(fmtIst(ts))}</div>
+            ${row.camp_name ? `<span class="source-tag due">${escHtml(row.camp_name)}</span>` : `<span class="source-tag">${escHtml(row.link_id)}</span>`}
+          `;
+        },
+      },
+      {
+        key: 'company_name',
+        label: 'Company & Invoice',
+        render: (_, row) => `
+          <div style="font-weight:600;color:var(--color-ink)">${escHtml(row.company_name || 'Organization')}</div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px">
+            <a href="/admin/corporate-billing" style="color:var(--color-primary);font-weight:600;font-size:12px;text-decoration:none">${escHtml(row.invoice_number || '—')}</a>
+            ${row.invoice_status ? `<span class="source-tag" style="margin-top:0">${escHtml(row.invoice_status.replace(/_/g, ' ').toUpperCase())}</span>` : ''}
+          </div>
+          ${row.recipient_email ? `<div class="text-muted text-sm">${escHtml(row.recipient_email)}</div>` : ''}
+        `,
+      },
+      {
+        key: 'cf_payment_id',
+        label: 'Gateway Txn / UTR / Link',
+        render: (_, row) => {
+          const txn = row.cf_payment_id
+            ? `<div><span class="text-muted text-sm">Txn:</span> <span class="mono-ref">${escHtml(row.cf_payment_id)}</span><button type="button" class="copy-mini" data-action="copy" data-copy="${escHtml(row.cf_payment_id)}" data-label="Transaction ID">Copy</button></div>`
+            : `<div><span class="text-muted text-sm">Link:</span> <span class="mono-ref">${escHtml(row.link_id)}</span><button type="button" class="copy-mini" data-action="copy" data-copy="${escHtml(row.link_url)}" data-label="Payment Link URL">Copy URL</button></div>`;
+          const utr = row.bank_reference
+            ? `<div style="margin-top:2px"><span class="text-muted text-sm">UTR:</span> <span class="mono-ref">${escHtml(row.bank_reference)}</span><button type="button" class="copy-mini" data-action="copy" data-copy="${escHtml(row.bank_reference)}" data-label="Bank UTR">Copy</button></div>`
+            : '';
+          const ord = row.cashfree_order_id
+            ? `<div style="margin-top:2px"><span class="text-muted text-sm">Order:</span> <span class="mono-ref" style="color:var(--color-ink-muted)">${escHtml(row.cashfree_order_id)}</span></div>`
+            : (row.status === 'ACTIVE' ? `<div style="margin-top:2px"><a href="${escHtml(row.link_url)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px;color:var(--color-primary);font-weight:600;text-decoration:none">Open Payment Page ↗</a></div>` : '');
+          return txn + utr + ord;
+        },
+      },
+      {
+        key: 'amount',
+        label: 'Amount',
+        render: (_, row) => {
+          const outHtml = Number(row.invoice_outstanding_amount || 0) > 0
+            ? `<div class="text-muted text-sm">Inv Due: ${escHtml(fmtInr(row.invoice_outstanding_amount))}</div>`
+            : `<div class="text-sm" style="color:var(--color-success)">✓ Inv Settled</div>`;
+          return `
+            <div style="font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap">${escHtml(fmtInr(row.amount))}</div>
+            ${row.refund_amount != null ? `<div class="text-sm" style="color:var(--color-warning)">Refund: ${escHtml(fmtInr(row.refund_amount))}</div>` : outHtml}
+          `;
+        },
+      },
+      {
+        key: 'status',
+        label: 'Status',
+        render: (_, row) => renderStatusBadge(row.status, false),
+      },
+      {
+        key: null,
+        label: 'Actions',
+        render: (_, row) => {
+          const canSync = ['ACTIVE', 'PARTIALLY_PAID', 'REFUND_PENDING'].includes(row.status);
+          const canCancel = row.status === 'ACTIVE';
+          const canRefund = row.status === 'PAID';
+          return `
+            <div class="pay-actions-cell">
+              <button type="button" class="btn btn-ghost btn-sm" data-corp-action="detail" data-id="${escHtml(row.id)}">Details</button>
+              ${canSync ? `<button type="button" class="btn btn-secondary btn-sm" data-corp-action="sync" data-id="${escHtml(row.id)}">Sync</button>` : ''}
+              ${canCancel ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--color-error)" data-corp-action="cancel" data-id="${escHtml(row.id)}">Cancel</button>` : ''}
+              ${canRefund ? `<button type="button" class="btn btn-danger btn-sm" data-corp-action="refund" data-id="${escHtml(row.id)}">Refund</button>` : ''}
+            </div>
+          `;
+        },
+      },
+    ],
+    fetchFn: async (params) => {
+      const filters = currentCorpFilterParams();
+      const qs = new URLSearchParams();
+      qs.set('page', String(params.page || 1));
+      qs.set('page_size', String(params.page_size || 20));
+      if (filters.status && filters.status !== 'ALL') qs.set('status', filters.status);
+      if (filters.q) qs.set('q', filters.q);
+      if (filters.from_date) qs.set('from_date', filters.from_date);
+      if (filters.to_date) qs.set('to_date', filters.to_date);
+
+      const res = await API.get(`/api/payments/admin/corporate/transactions?${qs.toString()}`);
+      renderCorpSummary(res.summary);
+      latestCorpItemsById.clear();
+      (res.items || []).forEach(it => latestCorpItemsById.set(it.id, it));
+      return { items: res.items || [], total: res.total || 0 };
+    },
+  });
+
+  function openCorpDetailModal(item) {
+    if (!item) return;
+    const body = document.getElementById('detail-modal-body');
+    const footer = document.getElementById('detail-modal-footer');
+    body.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:18px;font-weight:700;font-variant-numeric:tabular-nums">${escHtml(fmtInr(item.amount))}</div>
+          <div class="text-muted text-sm">Corporate Payment Link · ${escHtml(item.cashfree_env.toUpperCase())}</div>
+        </div>
+        <div>${renderStatusBadge(item.status, false)}</div>
+      </div>
+
+      <div class="detail-grid">
+        <div class="detail-box">
+          <div class="detail-label">Organization</div>
+          <div class="detail-val">${escHtml(item.company_name || '—')}</div>
+          <div class="text-muted text-sm mt-1">${escHtml(item.recipient_email || '—')}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Corporate Invoice</div>
+          <div class="detail-val mono-ref">${escHtml(item.invoice_number || '—')}</div>
+          <div class="text-muted text-sm mt-1">Status: ${escHtml((item.invoice_status || '—').toUpperCase())} · Due: ${escHtml(fmtInr(item.invoice_outstanding_amount))}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Cashfree Transaction ID</div>
+          <div class="detail-val mono-ref">${escHtml(item.cf_payment_id || '—')}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Bank / UTR Reference</div>
+          <div class="detail-val mono-ref">${escHtml(item.bank_reference || '—')}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Link ID &amp; Gateway Order</div>
+          <div class="detail-val mono-ref">${escHtml(item.link_id)}</div>
+          <div class="text-muted text-sm mt-1">Order: ${escHtml(item.cashfree_order_id || '—')}</div>
+        </div>
+        <div class="detail-box">
+          <div class="detail-label">Created / Paid Time (IST)</div>
+          <div class="detail-val">${escHtml(fmtIst(item.created_at))}</div>
+          <div class="text-muted text-sm mt-1">Paid: ${escHtml(fmtIst(item.paid_at))}</div>
+        </div>
+      </div>
+
+      <div class="detail-box" style="margin-top:12px">
+        <div class="detail-label">Hosted Cashfree Payment Link</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px">
+          <a href="${escHtml(item.link_url)}" target="_blank" rel="noopener noreferrer" class="mono-ref" style="color:var(--color-primary)">${escHtml(item.link_url)}</a>
+          <button type="button" class="btn btn-ghost btn-sm" id="corp-detail-copy-url">Copy URL</button>
+        </div>
+      </div>
+
+      ${(item.refund_id || item.refund_status) ? `
+        <div class="detail-box" style="margin-top:12px;border-color:color-mix(in srgb, var(--color-warning) 40%, transparent)">
+          <div class="detail-label" style="color:var(--color-warning)">Refund Details</div>
+          <div class="detail-val">${escHtml(fmtInr(item.refund_amount || item.amount))} — Status: ${escHtml(item.refund_status || item.status)}</div>
+          <div class="text-sm text-muted mt-1">Refund ID: <span class="mono-ref">${escHtml(item.refund_id || '—')}</span></div>
+          ${item.refund_reason ? `<div class="text-sm mt-1">Reason: ${escHtml(item.refund_reason)}</div>` : ''}
+        </div>
+      ` : ''}
+    `;
+
+    const actionBtns = [];
+    if (['ACTIVE', 'PARTIALLY_PAID', 'REFUND_PENDING'].includes(item.status)) {
+      actionBtns.push(`<button type="button" class="btn btn-secondary" id="corp-detail-sync-btn">Sync with Cashfree</button>`);
+    }
+    if (item.status === 'PAID') {
+      actionBtns.push(`<button type="button" class="btn btn-danger" id="corp-detail-refund-btn">Initiate Refund</button>`);
+    }
+    actionBtns.push(`<button type="button" class="btn btn-ghost" id="detail-close-btn">Close</button>`);
+    footer.innerHTML = actionBtns.join('');
+
+    document.getElementById('detail-close-btn').addEventListener('click', () => Modal.close('detail-modal'));
+    document.getElementById('corp-detail-copy-url')?.addEventListener('click', () => copyText(item.link_url, 'Payment Link URL'));
+    document.getElementById('corp-detail-sync-btn')?.addEventListener('click', async () => {
+      Modal.close('detail-modal');
+      await syncSingleCorpLink(item.id);
+    });
+    document.getElementById('corp-detail-refund-btn')?.addEventListener('click', () => {
+      Modal.close('detail-modal');
+      openRefundModal(item, 'corporate');
+    });
+    Modal.open('detail-modal');
+  }
+
+  function openRefundModal(item, kind = 'patient') {
+    if (!item) return;
+    activeRefundItem = item;
+    activeRefundKind = kind;
+    const isCorp = kind === 'corporate';
+    const summaryEl = document.getElementById('refund-tx-summary');
+    summaryEl.innerHTML = isCorp ? `
+      <div>
+        <div class="detail-label">Organization</div>
+        <div class="detail-val">${escHtml(item.company_name || 'Corporate')} (${escHtml(item.invoice_number || '—')})</div>
+      </div>
+      <div>
+        <div class="detail-label">Paid Amount</div>
+        <div class="detail-val" style="color:var(--color-success)">${escHtml(fmtInr(item.amount_paid || item.amount))}</div>
+      </div>
+      <div>
+        <div class="detail-label">Cashfree Txn ID</div>
+        <div class="detail-val mono-ref">${escHtml(item.cf_payment_id || '—')}</div>
+      </div>
+      <div>
+        <div class="detail-label">Bank UTR / Order</div>
+        <div class="detail-val mono-ref">${escHtml(item.bank_reference || item.cashfree_order_id || item.link_id)}</div>
+      </div>
+    ` : `
+      <div>
+        <div class="detail-label">Patient</div>
+        <div class="detail-val">${escHtml(item.patient_name || 'Draft Patient')} ${item.patient_code ? `(${escHtml(item.patient_code)})` : ''}</div>
+      </div>
+      <div>
+        <div class="detail-label">Original Paid Amount</div>
+        <div class="detail-val" style="color:var(--color-success)">${escHtml(fmtInr(item.amount))}</div>
+      </div>
+      <div>
+        <div class="detail-label">Cashfree Txn ID</div>
+        <div class="detail-val mono-ref">${escHtml(item.cf_payment_id || '—')}</div>
+      </div>
+      <div>
+        <div class="detail-label">Bank UTR / Order</div>
+        <div class="detail-val mono-ref">${escHtml(item.bank_reference || item.cashfree_order_id)}</div>
+      </div>
+    `;
+    const baseMax = isCorp ? Number(item.amount_paid || item.amount || 0) : Number(item.amount || 0);
+    const maxAmt = baseMax.toFixed(2);
+    const amtInput = document.getElementById('refund-amount-input');
+    amtInput.max = maxAmt;
+    amtInput.value = maxAmt;
+    document.getElementById('refund-max-hint').textContent = `Maximum refundable amount: ${fmtInr(baseMax)}`;
+    document.getElementById('refund-reason-input').value = '';
+    const cancelChk = document.getElementById('refund-cancel-order');
+    const cancelLbl = cancelChk ? cancelChk.closest('label') : null;
+    if (cancelLbl) cancelLbl.style.display = isCorp ? 'none' : 'flex';
+    if (cancelChk) cancelChk.checked = (!isCorp && item.payment_source === 'Patient Registration');
+    setRefundMode('full');
+    Modal.open('refund-modal');
+  }
+
+  async function syncSinglePayment(paymentId, btnEl) {
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const updated = await API.post(`/api/payments/${paymentId}/reconcile`, {});
+      Toast.success(`Synced with Cashfree — status: ${updated.status}`);
+      await table.refresh({ keepPage: true, silent: true });
+    } catch (err) {
+      Toast.error(err.message || 'Failed to sync payment status');
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  async function syncSingleCorpLink(linkRecordId, btnEl) {
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const updated = await API.post(`/api/payments/corporate/links/${linkRecordId}/reconcile`, {});
+      Toast.success(`Synced with Cashfree — Link: ${updated.status} · Invoice: ${(updated.invoice_status || '').toUpperCase()}`);
+      await corpTable.refresh({ keepPage: true, silent: true });
+    } catch (err) {
+      Toast.error(err.message || 'Failed to sync corporate link');
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  async function cancelSingleCorpLink(linkRecordId, btnEl) {
+    const ok = await Modal.confirm('Cancel Cashfree Payment Link', 'Are you sure you want to cancel this active Cashfree corporate payment link?', { danger: true, confirmText: 'Cancel Link' });
+    if (!ok) return;
+    if (btnEl) btnEl.disabled = true;
+    try {
+      await API.post(`/api/payments/corporate/links/${linkRecordId}/cancel`, {});
+      Toast.success('Corporate payment link cancelled');
+      await corpTable.refresh({ keepPage: true, silent: true });
+    } catch (err) {
+      Toast.error(err.message || 'Failed to cancel link');
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+
+  function switchGatewaySection(section) {
+    activeSection = section === 'corporate' ? 'corporate' : 'patient';
+    document.getElementById('patient-gateway-section').style.display = activeSection === 'patient' ? '' : 'none';
+    document.getElementById('corporate-gateway-section').style.display = activeSection === 'corporate' ? '' : 'none';
+    document.querySelectorAll('#gateway-section-tabs .section-tab-btn').forEach(btn => {
+      const isAct = btn.getAttribute('data-section') === activeSection;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+    if (activeSection === 'corporate') {
+      corpTable.load();
+    }
+  }
+
+  // Event delegation inside tables
+  document.getElementById('payments-table-container').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    const action = btn.getAttribute('data-action');
+    if (action === 'copy') {
+      copyText(btn.getAttribute('data-copy'), btn.getAttribute('data-label'));
+      return;
+    }
+    const id = btn.getAttribute('data-id');
+    const item = latestItemsById.get(id);
+    if (action === 'detail') openDetailModal(item);
+    else if (action === 'sync') syncSinglePayment(id, btn);
+    else if (action === 'refund') openRefundModal(item, 'patient');
+  });
+
+  document.getElementById('corporate-table-container').addEventListener('click', (e) => {
+    const copyBtn = e.target.closest('button[data-action="copy"]');
+    if (copyBtn) {
+      copyText(copyBtn.getAttribute('data-copy'), copyBtn.getAttribute('data-label'));
+      return;
+    }
+    const btn = e.target.closest('button[data-corp-action]');
+    if (!btn) return;
+    const act = btn.getAttribute('data-corp-action');
+    const id = btn.getAttribute('data-id');
+    const item = latestCorpItemsById.get(id);
+    if (act === 'detail') openCorpDetailModal(item);
+    else if (act === 'sync') syncSingleCorpLink(id, btn);
+    else if (act === 'cancel') cancelSingleCorpLink(id, btn);
+    else if (act === 'refund') openRefundModal(item, 'corporate');
+  });
+
+  document.getElementById('gateway-section-tabs').addEventListener('click', (e) => {
+    const tabBtn = e.target.closest('.section-tab-btn[data-section]');
+    if (!tabBtn) return;
+    switchGatewaySection(tabBtn.getAttribute('data-section'));
+  });
+
+  // Corporate status pills & filters
+  document.getElementById('corp-status-pills').addEventListener('click', (e) => {
+    const chip = e.target.closest('.status-chip[data-status]');
+    if (!chip) return;
+    document.querySelectorAll('#corp-status-pills .status-chip').forEach(el => el.classList.remove('active'));
+    chip.classList.add('active');
+    currentCorpStatusFilter = chip.getAttribute('data-status') || 'ALL';
+    corpTable.page = 1;
+    corpTable.load();
+  });
+  document.getElementById('corp-search').addEventListener('input', () => {
+    if (corpSearchDebounce) clearTimeout(corpSearchDebounce);
+    corpSearchDebounce = setTimeout(() => {
+      corpTable.page = 1;
+      corpTable.load();
+    }, 280);
+  });
+  document.getElementById('corp-from').addEventListener('change', () => { corpTable.page = 1; corpTable.load(); });
+  document.getElementById('corp-to').addEventListener('change', () => { corpTable.page = 1; corpTable.load(); });
+  document.getElementById('corp-clear-filters').addEventListener('click', () => {
+    document.getElementById('corp-search').value = '';
+    document.getElementById('corp-from').value = '';
+    document.getElementById('corp-to').value = '';
+    currentCorpStatusFilter = 'ALL';
+    document.querySelectorAll('#corp-status-pills .status-chip').forEach(el => {
+      el.classList.toggle('active', el.getAttribute('data-status') === 'ALL');
+    });
+    corpTable.page = 1;
+    corpTable.load();
+  });
+
+  // Status filter chips
+  document.getElementById('status-pills').addEventListener('click', (e) => {
+    const chip = e.target.closest('.status-chip[data-status]');
+    if (!chip) return;
+    document.querySelectorAll('#status-pills .status-chip').forEach(el => el.classList.remove('active'));
+    chip.classList.add('active');
+    currentStatusFilter = chip.getAttribute('data-status') || 'ALL';
+    table.page = 1;
+    table.load();
+  });
+
+  // Search & Date filters
+  document.getElementById('pay-search').addEventListener('input', () => {
+    if (searchDebounce) clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => {
+      table.page = 1;
+      table.load();
+    }, 280);
+  });
+  document.getElementById('pay-from').addEventListener('change', () => { table.page = 1; table.load(); });
+  document.getElementById('pay-to').addEventListener('change', () => { table.page = 1; table.load(); });
+  document.getElementById('pay-clear-filters').addEventListener('click', () => {
+    document.getElementById('pay-search').value = '';
+    document.getElementById('pay-from').value = '';
+    document.getElementById('pay-to').value = '';
+    currentStatusFilter = 'ALL';
+    document.querySelectorAll('#status-pills .status-chip').forEach(el => {
+      el.classList.toggle('active', el.getAttribute('data-status') === 'ALL');
+    });
+    table.page = 1;
+    table.load();
+  });
+
+  // Bulk Sync Pending button (routes to active section)
+  document.getElementById('sync-pending-btn').addEventListener('click', async function() {
+    this.disabled = true;
+    try {
+      if (activeSection === 'corporate') {
+        const res = await API.post('/api/payments/admin/corporate/sync-pending', {});
+        Toast.success(res.message || 'Pending corporate links synced');
+        await corpTable.refresh({ keepPage: true, silent: true });
+      } else {
+        const res = await API.post('/api/payments/admin/sync-pending', {});
+        Toast.success(res.message || 'Pending transactions synced');
+        await table.refresh({ keepPage: true, silent: true });
+      }
+    } catch (err) {
+      Toast.error(err.message || 'Sync failed');
+    } finally {
+      this.disabled = false;
+    }
+  });
+
+  // Export CSV button (routes to active section)
+  document.getElementById('export-csv-btn').addEventListener('click', async function() {
+    this.disabled = true;
+    try {
+      const isCorp = activeSection === 'corporate';
+      const filters = isCorp ? currentCorpFilterParams() : currentFilterParams();
+      const qs = new URLSearchParams();
+      if (filters.status && filters.status !== 'ALL') qs.set('status', filters.status);
+      if (filters.q) qs.set('q', filters.q);
+      if (filters.from_date) qs.set('from_date', filters.from_date);
+      if (filters.to_date) qs.set('to_date', filters.to_date);
+
+      const endpoint = isCorp ? '/api/payments/admin/corporate/export-csv' : '/api/payments/admin/export-csv';
+      const resp = await fetch(`${endpoint}?${qs.toString()}`, {
+        credentials: 'include',
+      });
+      if (!resp.ok) throw new Error('CSV export failed');
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${isCorp ? 'corporate_cashfree_payments' : 'cashfree_payments'}_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      Toast.success(isCorp ? 'Corporate payments CSV exported' : 'Payments CSV exported');
+    } catch (err) {
+      Toast.error(err.message || 'Failed to export CSV');
+    } finally {
+      this.disabled = false;
+    }
+  });
+
+  // Modals controls
+  document.getElementById('detail-close-x').addEventListener('click', () => Modal.close('detail-modal'));
+  document.getElementById('detail-close-btn').addEventListener('click', () => Modal.close('detail-modal'));
+  document.getElementById('refund-close-x').addEventListener('click', () => Modal.close('refund-modal'));
+  document.getElementById('refund-cancel-btn').addEventListener('click', () => Modal.close('refund-modal'));
+  document.getElementById('mode-full-btn').addEventListener('click', () => setRefundMode('full'));
+  document.getElementById('mode-partial-btn').addEventListener('click', () => setRefundMode('partial'));
+
+  document.getElementById('reason-presets').addEventListener('click', (e) => {
+    const btn = e.target.closest('.reason-preset-btn[data-reason]');
+    if (!btn) return;
+    const reason = btn.getAttribute('data-reason') || '';
+    document.getElementById('refund-reason-input').value = reason;
+    const cancelChk = document.getElementById('refund-cancel-order');
+    if (cancelChk) {
+      const low = reason.toLowerCase();
+      if (low.includes('cancel') || low.includes('failed')) {
+        cancelChk.checked = true;
+      } else if (low.includes('duplicate') || low.includes('adjustment')) {
+        cancelChk.checked = false;
+      }
+    }
+  });
+
+  document.getElementById('refund-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!activeRefundItem) return;
+
+    const amtVal = parseFloat(document.getElementById('refund-amount-input').value);
+    const isCorpRefund = activeRefundKind === 'corporate';
+    const maxVal = parseFloat((isCorpRefund ? (activeRefundItem.amount_paid || activeRefundItem.amount) : activeRefundItem.amount) || 0);
+    const reasonVal = document.getElementById('refund-reason-input').value.trim();
+    const cancelOrderVal = isCorpRefund ? false : Boolean(document.getElementById('refund-cancel-order')?.checked);
+
+    if (!Number.isFinite(amtVal) || amtVal <= 0 || amtVal > maxVal) {
+      Toast.error(`Refund amount must be between ₹0.01 and ${fmtInr(maxVal)}`);
+      return;
+    }
+    if (reasonVal.length < 3) {
+      Toast.error('Please enter a refund reason (at least 3 characters)');
+      return;
+    }
+
+    const submitBtn = document.getElementById('refund-submit-btn');
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Processing Refund...';
+    try {
+      const endpoint = isCorpRefund
+        ? `/api/payments/corporate/links/${activeRefundItem.id}/refund`
+        : `/api/payments/${activeRefundItem.id}/refund`;
+      const res = await API.post(endpoint, {
+        refund_amount: Number(amtVal.toFixed(2)),
+        refund_reason: reasonVal,
+        cancel_order: cancelOrderVal,
+      });
+      Modal.close('refund-modal');
+      Toast.success(`Refund ${res.refund_status || res.status} (${res.refund_id || 'Cashfree'})`);
+      activeRefundItem = null;
+      if (isCorpRefund) {
+        await corpTable.refresh({ keepPage: true, silent: true });
+      } else {
+        await table.refresh({ keepPage: true, silent: true });
+      }
+    } catch (err) {
+      Toast.error(err.message || 'Refund request failed');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Confirm Refund';
+    }
+  });
+
+  const urlTab = (new URLSearchParams(window.location.search).get('tab') || '').toLowerCase();
+  await Promise.all([table.load(), corpTable.load()]);
+  if (urlTab === 'corporate') {
+    switchGatewaySection('corporate');
+  }
+})();
+</script>
+</body>
+</html>

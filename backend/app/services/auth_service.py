@@ -241,9 +241,10 @@ def _mark_reset_token_consumed(token_identifier: str, duration_seconds: int = 60
 
 
 
-def _redis_incr_fail(email: str) -> int:
+def _redis_incr_fail(email: str, ip: str = "0.0.0.0") -> int:
+    pair = f"{email}:{ip or '0.0.0.0'}"
     r = get_redis()
-    key = f"fail:{email}"
+    key = f"fail_pair:{pair}"
     if r:
         try:
             count = r.incr(key)
@@ -254,19 +255,38 @@ def _redis_incr_fail(email: str) -> int:
 
     now = time.time()
     with _auth_lock:
-        if email in _fail_counts:
-            exp, count = _fail_counts[email]
+        if pair in _fail_counts:
+            exp, count = _fail_counts[pair]
             if now < exp:
                 new_count = count + 1
-                _fail_counts[email] = (now + 900.0, new_count)
+                _fail_counts[pair] = (now + 900.0, new_count)
                 return new_count
-        _fail_counts[email] = (now + 900.0, 1)
+        _fail_counts[pair] = (now + 900.0, 1)
         return 1
 
 
-def _redis_set_lockout(email: str, duration_seconds: int = 900):
+def _redis_incr_ip_fail(ip: str = "0.0.0.0") -> int:
+    ip_key = f"fail_ip:{ip or '0.0.0.0'}"
     r = get_redis()
-    key = f"lockout:{email}"
+    if r:
+        try:
+            count = r.incr(ip_key)
+            r.expire(ip_key, 900)
+            return int(count)
+        except Exception:
+            pass
+    now = time.time()
+    with _auth_lock:
+        exp, count = _fail_counts.get(ip_key, (now + 900.0, 0))
+        new_count = (count + 1) if now < exp else 1
+        _fail_counts[ip_key] = (now + 900.0, new_count)
+        return new_count
+
+
+def _redis_set_lockout(email: str, ip: str = "0.0.0.0", duration_seconds: int = 900):
+    pair = f"{email}:{ip or '0.0.0.0'}"
+    r = get_redis()
+    key = f"lockout_pair:{pair}"
     if r:
         try:
             r.set(key, "1", ex=duration_seconds)
@@ -275,12 +295,13 @@ def _redis_set_lockout(email: str, duration_seconds: int = 900):
 
     now = time.time()
     with _auth_lock:
-        _lockouts[email] = now + float(duration_seconds)
+        _lockouts[pair] = now + float(duration_seconds)
 
 
-def _redis_check_lockout(email: str) -> bool:
+def _redis_check_lockout(email: str, ip: str = "0.0.0.0") -> bool:
+    pair = f"{email}:{ip or '0.0.0.0'}"
     r = get_redis()
-    key = f"lockout:{email}"
+    key = f"lockout_pair:{pair}"
     if r:
         try:
             val = r.get(key)
@@ -291,85 +312,70 @@ def _redis_check_lockout(email: str) -> bool:
 
     now = time.time()
     with _auth_lock:
-        exp = _lockouts.get(email)
+        exp = _lockouts.get(pair)
         if exp is not None:
             if now < exp:
                 return True
             else:
-                _lockouts.pop(email, None)
+                _lockouts.pop(pair, None)
     return False
 
 
-def _redis_clear_fail(email: str):
+def _redis_clear_fail(email: str, ip: str = "0.0.0.0"):
+    pair = f"{email}:{ip or '0.0.0.0'}"
     r = get_redis()
     if r:
         try:
-            r.delete(f"fail:{email}")
-            r.delete(f"lockout:{email}")
+            r.delete(f"fail_pair:{pair}", f"lockout_pair:{pair}")
         except Exception as e:
             logger.warning(f"Redis clear fail error: {e}")
 
     with _auth_lock:
-        _fail_counts.pop(email, None)
-        _lockouts.pop(email, None)
+        _fail_counts.pop(pair, None)
+        _lockouts.pop(pair, None)
 
 
 def login(db: Session, email: str, password: str, ip: str,
           user_agent: Optional[str] = None) -> dict:
     email = email.lower().strip()
+    if _redis_check_lockout(email, ip):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed login attempts from this connection. Please wait 15 minutes or login via OTP.",
+            headers={"Retry-After": "900"},
+        )
+
     user = user_repo.get_by_email(db, email)
 
     if user is None:
         verify_dummy_password(password)
+        _redis_incr_ip_fail(ip)
         session_repo.record_login(db, email, "unknown_email", ip, user_agent)
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    # 1. Lockout check — Expiry-aware evaluation
-    is_active_lockout = _redis_check_lockout(email)
-
-    if not is_active_lockout and getattr(user, "is_locked", False):
-        # Database flag is set. Check if the 15-minute window has elapsed using LoginHistory
-        from backend.app.models.login_history import LoginHistory, LoginOutcomeEnum
-        last_lock = (
-            db.query(LoginHistory)
-            .filter(LoginHistory.user_id == user.id, LoginHistory.outcome == LoginOutcomeEnum.locked_out)
-            .order_by(LoginHistory.attempted_at.desc())
-            .first()
-        )
-        now_utc = datetime.now(timezone.utc)
-        if last_lock and last_lock.attempted_at:
-            attempted_at = last_lock.attempted_at
-            if attempted_at.tzinfo is None:
-                attempted_at = attempted_at.replace(tzinfo=timezone.utc)
-            lock_age = (now_utc - attempted_at).total_seconds()
-            if lock_age < 900:
-                is_active_lockout = True
-                _redis_set_lockout(email, int(900 - lock_age))
-
-        if not is_active_lockout:
-            # 15-minute temporary lockout has expired! Automatically unlock user.
-            user.is_locked = False
-            _redis_clear_fail(email)
-            db.commit()
-
-    if is_active_lockout or getattr(user, "is_locked", False):
+    # Respect only explicit admin-set account lock (never unauthenticated brute-force DoS)
+    if getattr(user, "is_locked", False):
         session_repo.record_login(db, email, "locked_out", ip, user_agent, user.id)
         db.commit()
-        raise PermissionError("Account temporarily locked due to multiple failed attempts. Please wait 15 minutes or login via OTP to unlock.")
+        raise PermissionError("Account is locked by administrator. Please contact administrator.")
 
     if not user.is_active and not user.must_reset_password:
         raise PermissionError("Account is inactive. Contact the administrator.")
 
     is_valid, needs_rehash = verify_password(password, user.password_hash)
     if not is_valid:
-        count = _redis_incr_fail(email)
-        if count >= 5:
-            user.is_locked = True
-            _redis_set_lockout(email, 900)
+        pair_count = _redis_incr_fail(email, ip)
+        ip_count = _redis_incr_ip_fail(ip)
+        if pair_count >= 5 or ip_count >= 20:
+            _redis_set_lockout(email, ip, 900)
             session_repo.record_login(db, email, "locked_out", ip, user_agent, user.id)
             db.commit()
-            raise PermissionError("Account locked due to 5 failed attempts. Please wait 15 minutes or login via OTP to unlock.")
+            raise HTTPException(
+                status_code=429,
+                detail="Too many failed login attempts from this device/IP. Please wait 15 minutes or login via OTP.",
+                headers={"Retry-After": "900"},
+            )
         session_repo.record_login(db, email, "bad_password", ip, user_agent, user.id)
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -378,10 +384,7 @@ def login(db: Session, email: str, password: str, ip: str,
         user.password_hash = hash_password(password)
         db.commit()
 
-    _redis_clear_fail(email)
-    if getattr(user, "is_locked", False):
-        user.is_locked = False
-        db.commit()
+    _redis_clear_fail(email, ip)
 
     # Duplicate login block: auto-logout older sessions on other devices
     session_repo.revoke_all_user_sessions(db, user.id)
@@ -398,12 +401,13 @@ def login(db: Session, email: str, password: str, ip: str,
             "user": {"id": str(user.id), "name": user.name, "role": user.role},
         }
 
-    refresh_token = create_refresh_token(str(user.id))
+    sid = uuid.uuid4()
+    refresh_token = create_refresh_token(str(user.id), session_id=str(sid))
     token_hash = hash_token(refresh_token)
 
     # Parse user agent for device label
     device_label = _parse_device_label(user_agent or "")
-    session = session_repo.create_session(db, user.id, token_hash, device_label, ip)
+    session = session_repo.create_session(db, user.id, token_hash, device_label, ip, session_id=sid)
     access_token = create_access_token(str(user.id), user.role, session_id=str(session.id))
     db.commit()
 
@@ -481,7 +485,7 @@ def request_otp(db: Session, email: str, purpose: str, ip: str) -> bool:
         return True
 
     otp = generate_otp()
-    otp_hash_val = hash_otp(otp)
+    otp_hash_val = hash_otp(otp, purpose=purpose, email=email)
     expires = datetime.now(timezone.utc) + timedelta(minutes=5)
 
     otp_obj = OtpRequest(
@@ -522,20 +526,92 @@ def request_otp(db: Session, email: str, purpose: str, ip: str) -> bool:
     with _auth_lock:
         _otp_cooldowns[f"{email}:{purpose}"] = now_ts + 60.0
 
-    # Reset OTP failure counter for this email
+    # Reset OTP failure counters
     if r:
         try:
-            r.delete(f"otp_fail:{email}")
+            r.delete(f"otp_fail_pair:{email}:{ip or '0.0.0.0'}")
         except Exception as e:
             logger.warning(f"Failed to reset Redis OTP fail counter: {e}")
     with _auth_lock:
-        _otp_fail_counts.pop(email, None)
+        _otp_fail_counts.pop(f"{email}:{ip or '0.0.0.0'}", None)
 
     return True
 
 
+def _check_otp_throttle(email: str, ip: str) -> None:
+    """Enforce per-IP and per-(email, IP) throttling for OTP attempts without global user DoS lockout."""
+    pair = f"{email}:{ip or '0.0.0.0'}"
+    r = get_redis()
+    if r:
+        try:
+            if r.get(f"otp_throttle_pair:{pair}") or r.get(f"otp_throttle_ip:{ip or '0.0.0.0'}"):
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many incorrect OTP attempts from this connection. Please wait 15 minutes before retrying.",
+                    headers={"Retry-After": "900"},
+                )
+            return
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+    now_ts = time.time()
+    with _auth_lock:
+        exp = _lockouts.get(f"otp:{pair}", 0.0)
+        if now_ts < exp:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many incorrect OTP attempts from this connection. Please wait 15 minutes before retrying.",
+                headers={"Retry-After": "900"},
+            )
+
+
+def _record_otp_failure(email: str, ip: str) -> int:
+    pair = f"{email}:{ip or '0.0.0.0'}"
+    ip_addr = ip or "0.0.0.0"
+    r = get_redis()
+    pair_cnt = 1
+    ip_cnt = 1
+    if r:
+        try:
+            pair_cnt = int(r.incr(f"otp_fail_pair:{pair}"))
+            r.expire(f"otp_fail_pair:{pair}", 300)
+            ip_cnt = int(r.incr(f"otp_fail_ip:{ip_addr}"))
+            r.expire(f"otp_fail_ip:{ip_addr}", 300)
+            if pair_cnt >= 5:
+                r.setex(f"otp_throttle_pair:{pair}", 900, "1")
+            if ip_cnt >= 25:
+                r.setex(f"otp_throttle_ip:{ip_addr}", 900, "1")
+            return pair_cnt
+        except Exception:
+            pass
+    now_ts = time.time()
+    with _auth_lock:
+        exp, cnt = _otp_fail_counts.get(pair, (now_ts + 300.0, 0))
+        pair_cnt = (cnt + 1) if now_ts < exp else 1
+        _otp_fail_counts[pair] = (now_ts + 300.0, pair_cnt)
+        if pair_cnt >= 5:
+            _lockouts[f"otp:{pair}"] = now_ts + 900.0
+    return pair_cnt
+
+
+def _clear_otp_failure(email: str, ip: str) -> None:
+    pair = f"{email}:{ip or '0.0.0.0'}"
+    r = get_redis()
+    if r:
+        try:
+            r.delete(f"otp_fail_pair:{pair}", f"otp_throttle_pair:{pair}")
+        except Exception:
+            pass
+    with _auth_lock:
+        _otp_fail_counts.pop(pair, None)
+        _lockouts.pop(f"otp:{pair}", None)
+
+
 def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
                     ip: Optional[str] = None, user_agent: Optional[str] = None) -> dict:
+    from sqlalchemy import text as _sql_text
+
     valid_purposes = {e.value for e in OtpPurposeEnum}
     purpose_val = getattr(purpose, "value", purpose)
     if purpose_val not in valid_purposes:
@@ -543,11 +619,14 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
 
     if not otp_code or not str(otp_code).strip().isdigit():
         raise ValueError("OTP must contain only numeric characters")
-        
+
     email = email.lower().strip()
+    client_ip = ip or "0.0.0.0"
+    _check_otp_throttle(email, client_ip)
     now = datetime.now(timezone.utc)
 
-    otp_obj = (
+    # Acquire row-level lock on latest active OTP request so concurrent verifications serialize
+    otp_q = (
         db.query(OtpRequest)
         .filter(
             OtpRequest.email == email,
@@ -556,57 +635,58 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
             OtpRequest.expires_at > now,
         )
         .order_by(OtpRequest.created_at.desc())
-        .first()
     )
+    try:
+        otp_obj = otp_q.with_for_update().first()
+    except Exception:
+        otp_obj = otp_q.first()
 
-    if not otp_obj or not verify_otp(otp_code, otp_obj.otp_hash):
-        session_repo.record_login(db, email, "bad_otp", ip or "0.0.0.0", user_agent)
-        
-        # Track OTP failures to prevent brute-forcing
-        r = get_redis()
-        fail_count = 0
-        if r:
-            try:
-                fail_key = f"otp_fail:{email}"
-                fail_count = r.incr(fail_key)
-                r.expire(fail_key, 300)
-            except Exception as e:
-                logger.warning(f"Redis OTP fail count error: {e}")
-                with _auth_lock:
-                    fail_count = _otp_fail_counts.get(email, 0) + 1
-                    _otp_fail_counts[email] = fail_count
-        else:
-            with _auth_lock:
-                fail_count = _otp_fail_counts.get(email, 0) + 1
-                _otp_fail_counts[email] = fail_count
-            
-        if fail_count >= 3:
+    if not otp_obj or not verify_otp(otp_code, otp_obj.otp_hash, purpose=purpose_val, email=email):
+        session_repo.record_login(db, email, "bad_otp", client_ip, user_agent)
+        fail_count = _record_otp_failure(email, client_ip)
+        if fail_count >= 5:
             if otp_obj:
-                otp_obj.used_at = now  # Invalidate the current OTP request
-            _redis_set_lockout(email)  # Lock the user out for 15 minutes
-            user = user_repo.get_by_email(db, email)
-            if user:
-                user.is_locked = True
-                session_repo.record_login(db, email, "locked_out", ip or "0.0.0.0", user_agent, user.id)
+                otp_obj.used_at = now
             db.commit()
-            raise PermissionError("Too many incorrect OTP attempts. Account locked for 15 minutes.")
-            
+            raise HTTPException(
+                status_code=429,
+                detail="Too many incorrect OTP attempts from this connection. Please wait 15 minutes and request a new OTP.",
+                headers={"Retry-After": "900"},
+            )
         db.commit()
         raise ValueError("Invalid or expired OTP")
 
-    otp_obj.used_at = now
+    # Conditional atomic update prevents double consumption even across dialect quirks
+    consumed_row = db.execute(
+        _sql_text(
+            "UPDATE otp_requests SET used_at = :now_ts "
+            "WHERE id = :oid AND used_at IS NULL AND expires_at > :now_ts "
+            "RETURNING id"
+        ),
+        {"now_ts": now, "oid": otp_obj.id},
+    ).fetchone()
+    if not consumed_row:
+        db.rollback()
+        raise ValueError("Invalid or already consumed OTP")
+
+    _clear_otp_failure(email, client_ip)
     user = user_repo.get_by_email(db, email)
     if not user or not user.is_active:
         db.commit()
         raise ValueError("User inactive or not found")
 
+    # Respect only explicit admin-set locks, never unauthenticated OTP brute-force DoS
+    if getattr(user, "is_locked", False):
+        db.commit()
+        raise PermissionError("Account is locked by administrator. Please contact support.")
+
     # Strict OTP Purpose Allowlist (HIGH-01 Remediation)
     VALID_OTP_PURPOSES = {"login", "password_reset", "delete_verify", "password_change"}
-    if purpose not in VALID_OTP_PURPOSES:
+    if purpose_val not in VALID_OTP_PURPOSES:
         db.commit()
-        raise ValueError(f"Invalid or unauthorized OTP purpose: '{purpose}'")
+        raise ValueError(f"Invalid or unauthorized OTP purpose: '{purpose_val}'")
 
-    if purpose == "password_reset":
+    if purpose_val == "password_reset":
         reset_token = create_short_lived_token(str(user.id), "password_reset")
         db.commit()
         return {
@@ -616,23 +696,17 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
             "user": {"id": str(user.id), "name": user.name, "role": user.role},
         }
 
-    if purpose in ("delete_verify", "password_change"):
-        verification_token = create_short_lived_token(str(user.id), purpose)
+    if purpose_val in ("delete_verify", "password_change"):
+        verification_token = create_short_lived_token(str(user.id), purpose_val)
         db.commit()
         return {
             "verified": True,
-            "purpose": purpose,
+            "purpose": purpose_val,
             "verification_token": verification_token,
             "user": {"id": str(user.id), "name": user.name, "role": user.role},
         }
 
-    # Strictly purpose == "login"
-    if getattr(user, "is_locked", False):
-        user.is_locked = False
-        _redis_clear_fail(email)
-        logger.info(f"User {email} unlocked via successful OTP verification")
-
-    # Duplicate login block: auto-logout older sessions on other devices
+    # Strictly purpose == "login": duplicate login revokes prior sessions
     session_repo.revoke_all_user_sessions(db, user.id)
 
     if user.must_reset_password:
@@ -645,10 +719,11 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
             "user": {"id": str(user.id), "name": user.name, "role": user.role},
         }
 
-    refresh_token = create_refresh_token(str(user.id))
+    sid = uuid.uuid4()
+    refresh_token = create_refresh_token(str(user.id), session_id=str(sid))
     token_hash = hash_token(refresh_token)
     device_label = _parse_device_label(user_agent or "")
-    session = session_repo.create_session(db, user.id, token_hash, device_label, ip)
+    session = session_repo.create_session(db, user.id, token_hash, device_label, client_ip, session_id=sid)
     access_token = create_access_token(str(user.id), user.role, session_id=str(session.id))
     db.commit()
     return {
@@ -694,7 +769,7 @@ def reset_password(db: Session, reset_token: str, new_password: str) -> bool:
     # 2. Database update wrapped in atomic transaction with row locking and replay defense
     try:
         if not validate_password_policy(new_password):
-            raise ValueError("Password must be between 6 and 12 characters with at least one letter and one digit")
+            raise ValueError("Passphrase must be 12–128 characters with at least one letter and one digit and not a common password")
 
         uid_obj = uuid.UUID(user_id)
 
@@ -754,7 +829,9 @@ def reset_password(db: Session, reset_token: str, new_password: str) -> bool:
     return True
 
 
-def refresh_access_token(db: Session, refresh_token: str) -> Optional[str]:
+def refresh_access_token(db: Session, refresh_token: str) -> Optional[dict]:
+    """Rotate refresh token atomically with row lock & reuse detection."""
+    import hmac as _hmac
     try:
         payload = decode_token(refresh_token)
         if payload.get("type") != "refresh":
@@ -771,45 +848,76 @@ def refresh_access_token(db: Session, refresh_token: str) -> Optional[str]:
         return None
 
     token_hash = hash_token(refresh_token)
-    session = session_repo.get_session_by_token_hash(db, token_hash)
-    if not session or session.revoked_at:
-        # Check if this exact token was previously revoked for this user (confirmed reuse)
-        from backend.app.models.active_session import ActiveSession
-        revoked_sess = db.query(ActiveSession).filter(
-            ActiveSession.refresh_token_hash == token_hash,
-            ActiveSession.revoked_at.isnot(None),
-            ActiveSession.user_id == uid_obj
-        ).first()
-        if revoked_sess:
-            # Minimal security log: no raw tokens, passwords, or PII
-            logger.warning(
-                f"Security event [revoked_token_reuse]: session_id={revoked_sess.id}, "
-                f"user_id={revoked_sess.user_id}, event=token_reuse_detected"
-            )
-            # Revoke all active sessions for this user to mitigate compromise
-            session_repo.revoke_all_user_sessions(db, revoked_sess.user_id)
-            db.commit()
-        return None
+    sid_claim = payload.get("sid")
+    from backend.app.models.active_session import ActiveSession
 
-    # Verify session user ownership
-    if session.user_id != uid_obj:
+    session = None
+    if sid_claim:
+        try:
+            sid_obj = uuid.UUID(str(sid_claim))
+            session = (
+                db.query(ActiveSession)
+                .filter(ActiveSession.id == sid_obj, ActiveSession.user_id == uid_obj)
+                .with_for_update()
+                .first()
+            )
+        except Exception:
+            session = None
+        if session is not None and (
+            session.revoked_at is not None
+            or not _hmac.compare_digest(session.refresh_token_hash or "", token_hash)
+        ):
+            logger.warning(
+                f"Security event [refresh_token_reuse]: session_id={session.id}, "
+                f"user_id={session.user_id}, event=token_reuse_detected"
+            )
+            session_repo.revoke_all_user_sessions(db, uid_obj)
+            db.commit()
+            return None
+    else:
+        session = (
+            db.query(ActiveSession)
+            .filter(
+                ActiveSession.refresh_token_hash == token_hash,
+                ActiveSession.user_id == uid_obj,
+            )
+            .with_for_update()
+            .first()
+        )
+        if not session or session.revoked_at is not None:
+            if session:
+                logger.warning(
+                    f"Security event [revoked_token_reuse]: session_id={session.id}, "
+                    f"user_id={session.user_id}, event=token_reuse_detected"
+                )
+                session_repo.revoke_all_user_sessions(db, uid_obj)
+                db.commit()
+            return None
+
+    if not session or session.user_id != uid_obj or session.revoked_at is not None:
         return None
 
     user = user_repo.get_by_id(db, uid_obj)
-    if not user or not user.is_active:
+    if not user or not user.is_active or getattr(user, "is_locked", False):
         return None
 
-    session_repo.update_session_activity(db, session.id)
+    # Rotate refresh token on every valid refresh
+    new_refresh_token = create_refresh_token(str(user.id), session_id=str(session.id))
+    session.refresh_token_hash = hash_token(new_refresh_token)
+    session.last_active_at = datetime.now(timezone.utc)
+    new_access_token = create_access_token(str(user.id), user.role, session_id=str(session.id))
     db.commit()
-    return create_access_token(str(user.id), user.role, session_id=str(session.id))
+    return {
+        "access_token": new_access_token,
+        "refresh_token": new_refresh_token,
+        "user_id": str(user.id),
+        "role": user.role,
+    }
 
 
-def generate_temp_password(length: int = 10) -> str:
-    chars = string.ascii_letters + string.digits
-    while True:
-        pwd = "".join(secrets.choice(chars) for _ in range(length))
-        if validate_password_policy(pwd):
-            return pwd
+def generate_temp_password(length: int = 16) -> str:
+    from backend.app.core.security import generate_temp_password as _gen_temp_pw
+    return _gen_temp_pw(max(12, length))
 
 
 def _parse_device_label(user_agent: str) -> str:

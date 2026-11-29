@@ -38,6 +38,7 @@ def submit_report_entry(db: Session, patient_id: uuid.UUID, payload: ReportEntry
     patient = patient_repo.get_by_id(db, patient_id)
     if not patient or getattr(patient, "deleted_at", None) is not None:
         raise ValueError("Patient not found or inactive")
+    report_service.assert_patient_not_cancelled(patient)
 
     if not payload.tests:
         raise ValueError("No test results submitted")

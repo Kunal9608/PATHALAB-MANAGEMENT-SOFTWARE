@@ -71,7 +71,17 @@ const Modal = (() => {
     activeModal = null;
   }
 
-  function confirm(title, message, { confirmText = 'Confirm', cancelText = 'Cancel', danger = false, onConfirm = null } = {}) {
+  function confirm(title, message, { confirmText = 'Confirm', cancelText = 'Cancel', danger = false, onConfirm = null, onCancel = null } = {}) {
+    if (title && typeof title === 'object') {
+      const cfg = title;
+      title = cfg.title || 'Confirm';
+      message = cfg.body || cfg.message || '';
+      confirmText = cfg.confirmText || 'Confirm';
+      cancelText = cfg.cancelText || 'Cancel';
+      danger = Boolean(cfg.danger);
+      onConfirm = cfg.onConfirm || null;
+      onCancel = cfg.onCancel || null;
+    }
     return new Promise((resolve) => {
       // Remove any existing confirm modal
       const existing = document.getElementById('_confirm-modal');
@@ -133,8 +143,14 @@ const Modal = (() => {
       }
 
       okBtn.addEventListener('click', handleOk);
-      cancelBtn.addEventListener('click', () => done(false));
-      cancelX.addEventListener('click', () => done(false));
+      cancelBtn.addEventListener('click', async () => {
+        if (onCancel) { try { await onCancel(); } catch (_) {} }
+        done(false);
+      });
+      cancelX.addEventListener('click', async () => {
+        if (onCancel) { try { await onCancel(); } catch (_) {} }
+        done(false);
+      });
     });
   }
 

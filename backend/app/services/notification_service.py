@@ -368,6 +368,22 @@ class EmailProvider(NotificationProvider):
                 amt_paid = self._escape(self._value(context, "paid_amount"))
                 due_amt = self._escape(self._value(context, "outstanding_amount"))
                 due_date = self._escape(self._value(context, "due_date"))
+                raw_pay_url = str(context.get("payment_link_url") or "").strip()
+                pay_url_safe = self._escape(raw_pay_url) if raw_pay_url.startswith(("https://", "http://")) else ""
+                pay_amt_safe = self._escape(self._value(context, "payment_link_amount") or self._value(context, "outstanding_amount"))
+                pay_link_id = self._escape(self._value(context, "payment_link_id"))
+
+                pay_cta_block = ""
+                if pay_url_safe:
+                    pay_cta_block = f'''<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['blue_light']};border-radius:10px;overflow:hidden;">
+  <tr><td style="padding:16px 18px;">
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:{c['blue_light']};margin-bottom:6px;">ONLINE PAYMENT GATEWAY · CASHFREE</div>
+    <div style="font-size:15px;font-weight:700;color:{c['ink']};margin-bottom:8px;">Pay ₹{pay_amt_safe} Online Now</div>
+    <p style="margin:0 0 14px;font-size:13px;line-height:20px;color:{c['muted']};">Use UPI, NEFT/IMPS, NetBanking, or Corporate Card via Cashfree. Your invoice status updates automatically upon payment.</p>
+    <a href="{pay_url_safe}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 20px;background-color:{c['blue_light']};color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:8px;">Pay ₹{pay_amt_safe} via Cashfree &rarr;</a>
+    <div style="margin-top:10px;font-size:11.5px;color:{c['muted']};word-break:break-all;">Direct Link{f' ({pay_link_id})' if pay_link_id else ''}: <a href="{pay_url_safe}" style="color:{c['blue_light']};">{pay_url_safe}</a></div>
+  </td></tr>
+</table>'''
 
                 content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
 <p style="margin:0 0 10px;color:{c['body']};">Greetings from Akriti Diagnostics Center.</p>
@@ -380,6 +396,7 @@ class EmailProvider(NotificationProvider):
   <tr><td style="padding:12px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Outstanding Balance</td><td align="right" style="padding:12px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:15px;font-weight:700;color:{c['volt']};">₹{due_amt}</td></tr>
   <tr><td style="padding:12px 16px;font-size:13px;color:{c['muted']};">Due Date</td><td align="right" style="padding:12px 16px;font-size:14px;font-weight:700;color:{c['ink']};">{due_date}</td></tr>
 </table>
+{pay_cta_block}
 <p style="margin:0 0 10px;color:{c['body']};">Kindly review the attached invoice PDF and arrange payment as per the agreed terms.</p>
 <p style="margin:0 0 12px;font-size:13px;line-height:21px;color:{c['muted']};">For any clarification or assistance, please contact our accounts department.</p>
 <div style="padding:10px 14px;background-color:{c['surface_input']};border:1px solid {c['border']};border-radius:8px;font-size:12px;line-height:18px;color:{c['muted']};">This is a <strong style="color:{c['ink']};">computer-generated bill</strong>. No physical signature or stamp is required.</div>'''
@@ -394,6 +411,87 @@ class EmailProvider(NotificationProvider):
                 )
 
             text_body = context.get("text_content") or f"Dear {raw_comp},\n\nPlease find attached the invoice for diagnostic services.\nInvoice Number: {raw_inv}\nTotal: ₹{self._value(context, 'grand_total')}\nAmount Paid: ₹{self._value(context, 'paid_amount')}\nOutstanding Amount: ₹{self._value(context, 'outstanding_amount')}\nDue Date: {self._value(context, 'due_date')}\n\nKindly review and arrange payment.\n\nNote: This is a computer-generated bill. No physical signature or stamp is required.\n\nAccounts Department — Akriti Diagnostics Center"
+
+        elif event_type == "corporate_payment_success":
+            raw_inv = self._value(context, "invoice_number")
+            raw_comp = self._value(context, "company_name", "Valued Organization")
+            raw_amt_now = self._value(context, "payment_amount")
+            is_fully_paid = bool(context.get("is_fully_paid"))
+            default_subj = (
+                f"Payment Confirmed · Paid Tax Invoice & Receipt {raw_inv} – Akriti Diagnostics Center"
+                if is_fully_paid
+                else f"Payment Received (₹{raw_amt_now}) · Updated Invoice {raw_inv} – Akriti Diagnostics Center"
+            )
+            subject = self._subject_value(context.get("subject")) or default_subj
+
+            if context.get("html_content"):
+                html_body = str(context["html_content"])
+            else:
+                comp_name = self._escape(raw_comp)
+                camp_name = self._escape(self._value(context, "camp_name", "Corporate Diagnostic Services"))
+                inv_no = self._escape(raw_inv)
+                amt_now = self._escape(raw_amt_now)
+                pay_mode = self._escape(self._value(context, "payment_mode_label", "Online Payment"))
+                pay_date = self._escape(self._value(context, "payment_date_display"))
+                utr_ref = self._escape(self._value(context, "bank_reference"))
+                grand_tot = self._escape(self._value(context, "grand_total"))
+                total_paid = self._escape(self._value(context, "paid_amount"))
+                due_amt = self._escape(self._value(context, "outstanding_amount"))
+                att_name = self._escape(self._value(context, "attachment_name"))
+
+                utr_row = (
+                    f'<tr><td style="padding:11px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Bank / UTR Reference</td>'
+                    f'<td align="right" style="padding:11px 16px;border-bottom:1px solid {c["border"]};font-family:\'Courier New\',Courier,monospace;font-size:13px;font-weight:700;color:{c["ink"]};">{utr_ref}</td></tr>'
+                    if utr_ref else ""
+                )
+                balance_color = c["success"] if is_fully_paid else c["warning"]
+                balance_text = f"₹{due_amt} (Settled in Full)" if is_fully_paid else f"₹{due_amt}"
+                intro_copy = (
+                    f"We confirm with thanks that your payment of <strong style=\"color:{c['ink']};\">₹{amt_now}</strong> has been received and Invoice <strong style=\"color:{c['ink']};\">{inv_no}</strong> is now <strong style=\"color:{c['success']};\">FULLY PAID</strong>."
+                    if is_fully_paid
+                    else f"We confirm with thanks that your payment of <strong style=\"color:{c['ink']};\">₹{amt_now}</strong> against Invoice <strong style=\"color:{c['ink']};\">{inv_no}</strong> has been received and credited."
+                )
+
+                content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
+<p style="margin:0 0 18px;color:{c['body']};">{intro_copy}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['success_bg']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['success_bg']};border:1px solid {c['success_border']};border-radius:10px;overflow:hidden;">
+  <tr><td style="padding:16px 20px;">
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{c['success']};">Payment Confirmed</div>
+    <div style="margin-top:4px;font-family:'Courier New',Courier,monospace;font-size:24px;line-height:30px;font-weight:800;color:{c['ink']};">₹{amt_now}</div>
+    <div style="margin-top:4px;font-size:13px;color:{c['body']};">{pay_mode} · {camp_name}</div>
+  </td></tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['border']};border-radius:10px;overflow:hidden;">
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Invoice Number</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:14px;font-weight:700;color:{c['blue_light']};">{inv_no}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Amount Received</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:14px;font-weight:700;color:{c['success']};">₹{amt_now}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Payment Mode</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13.5px;color:{c['ink']};">{pay_mode}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Payment Date</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13.5px;color:{c['ink']};">{pay_date}</td></tr>
+  {utr_row}
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Invoice Grand Total</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:13.5px;color:{c['ink']};">₹{grand_tot}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Total Paid to Date</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:13.5px;color:{c['ink']};">₹{total_paid}</td></tr>
+  <tr><td style="padding:11px 16px;font-size:13px;color:{c['muted']};">Outstanding Balance</td><td align="right" style="padding:11px 16px;font-family:'Courier New',Courier,monospace;font-size:14px;font-weight:700;color:{balance_color};">{balance_text}</td></tr>
+</table>
+<p style="margin:0 0 12px;color:{c['body']};">{'Your updated Paid Tax Invoice & Payment Receipt PDF' + (f' ({att_name})' if att_name else '') + ' is attached to this email for your financial records.' if att_name else 'Your updated invoice ledger has been synchronized.'}</p>
+<div style="padding:10px 14px;background-color:{c['surface_input']};border:1px solid {c['border']};border-radius:8px;font-size:12px;line-height:18px;color:{c['muted']};">This is a <strong style="color:{c['ink']};">computer-generated payment receipt</strong>. No physical signature or stamp is required.</div>'''
+
+                html_body = self._layout(
+                    preheader=f"Payment of ₹{raw_amt_now} confirmed for Invoice {raw_inv}.",
+                    title="Payment Received & Confirmed" if is_fully_paid else "Partial Payment Received",
+                    subtitle=f"Corporate Billing · {raw_inv}",
+                    badge="PAID IN FULL" if is_fully_paid else "PAYMENT RECEIVED",
+                    badge_tone="success",
+                    content=content,
+                    footer_note="Official automated payment confirmation from Akriti Diagnostics Center.",
+                )
+
+            text_body = context.get("text_content") or (
+                f"Dear {raw_comp},\n\n"
+                f"Payment of ₹{raw_amt_now} has been received for Invoice {raw_inv}.\n"
+                f"Total Paid to Date: ₹{self._value(context, 'paid_amount')}\n"
+                f"Remaining Balance: ₹{self._value(context, 'outstanding_amount')}\n"
+                f"Please find the updated invoice PDF attached.\n\n"
+                f"Accounts Department — Akriti Diagnostics Center"
+            )
 
         else:
             # Do not expose arbitrary context values in generic notification emails.
@@ -551,33 +649,72 @@ class EmailProvider(NotificationProvider):
 
 
 class WhatsAppProvider(NotificationProvider):
+    @staticmethod
+    def _format_payment_mode_label(mode: Any) -> str:
+        raw = str(mode or "").strip().lower()
+        mapping = {
+            "qr": "UPI (Cashfree)",
+            "upi": "UPI",
+            "cash": "Cash",
+            "card": "Card",
+            "credit": "Credit / Due",
+            "due": "Credit / Due",
+        }
+        return mapping.get(raw, raw.upper() if raw else "Paid")
+
+    @staticmethod
+    def _format_sample_status_label(status: Any) -> str:
+        raw = str(status or "").strip().lower()
+        mapping = {
+            "sample_collected": "Sample Collected",
+            "processing": "Under Lab Analysis",
+            "in_progress": "Under Lab Analysis",
+            "sent_to_franchise": "Dispatched to Reference Lab",
+            "partial_release": "Partial Report Available",
+            "report_ready": "Report Ready",
+            "cancelled": "Cancelled",
+        }
+        return mapping.get(raw, raw.replace("_", " ").title() if raw else "Updated")
+
     def _build_whatsapp_message(self, event_type: str, context: Dict[str, Any]) -> str:
         from backend.app.config import settings
+        lab_name = settings.LAB_NAME or "Akriti Diagnostics Center"
         patient_name = context.get("patient_name", "Patient")
         patient_code = context.get("patient_code", "")
         clean_mobile = "".join(filter(str.isdigit, str(context.get("mobile", ""))))
         age = context.get("age", "")
         age_str = f"• Age: *{age} yrs*\n" if age else ""
         reg_date = context.get("registered_date", "")
-        date_str = f"• Date: *{reg_date}*\n" if reg_date else ""
+        date_str = f"• Registered Date: *{reg_date}*\n" if reg_date else ""
+        divider = "──────────────────────"
 
         if event_type == "report_ready":
-            reg_date_str = f"• Registered Date: *{reg_date}*\n" if reg_date else ""
+            due_val = 0.0
+            try:
+                due_val = float(context.get("due_amount") or 0)
+            except (ValueError, TypeError):
+                due_val = 0.0
+            due_note = (
+                f"\n💳 *Pending Balance:* *₹{due_val:,.2f}* _(Kindly clear dues before report collection)_\n"
+                if due_val > 0 else ""
+            )
             return (
-                f"*{settings.LAB_NAME}*\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"🔔 *Diagnostic Report Ready*\n\n"
+                f"🏥 *{lab_name}*\n"
+                f"_Diagnostic Report Ready_\n"
+                f"{divider}\n\n"
                 f"Dear *{patient_name}*,\n"
-                f"Your diagnostic test report is now *READY*.\n\n"
-                f"📋 *Patient Details:*\n"
-                f"• Patient ID: *{patient_code}*\n"
+                f"Your diagnostic test report has been verified and is now *READY*.\n\n"
+                f"📋 *Patient Details*\n"
+                f"• Patient ID: `{patient_code}`\n"
                 f"• Name: *{patient_name}*\n"
                 f"{age_str}"
-                f"{reg_date_str}\n"
-                f"📢 *Important Notice:*\n"
-                f"Your report is ready, please collect your printed report from our lab staff / reception desk.\n\n"
-                f"Thank you for choosing *{settings.LAB_NAME}*!"
+                f"{date_str}"
+                f"{due_note}\n"
+                f"📄 *Report Collection*\n"
+                f"Please collect your printed copy from our lab reception desk or contact our staff for digital PDF delivery.\n\n"
+                f"_Thank you for choosing {lab_name}!_"
             )
+
         elif event_type == "patient_registered":
             mobile_no = context.get("mobile", clean_mobile)
             total_amt = context.get("total_amount")
@@ -585,6 +722,10 @@ class WhatsAppProvider(NotificationProvider):
             final_amt = context.get("final_amount") or context.get("net_amount")
             paid_amt = context.get("amount_paid") or context.get("paid_amount")
             due_amt = context.get("due_amount")
+            payment_mode = context.get("payment_mode")
+            cf_payment_id = context.get("cf_payment_id")
+            cashfree_order_id = context.get("cashfree_order_id")
+            bank_reference = context.get("bank_reference")
 
             billing_lines = ""
             if total_amt is not None:
@@ -595,41 +736,146 @@ class WhatsAppProvider(NotificationProvider):
                     paid_val = float(paid_amt) if paid_amt is not None else 0.0
                     due_val = float(due_amt) if due_amt is not None else max(0.0, net_val - paid_val)
 
-                    billing_lines = f"• Total Bill Amount: *₹{tot_val:,.2f}*\n"
+                    billing_lines = f"\n💰 *Billing Summary*\n• Total Bill: *₹{tot_val:,.2f}*\n"
                     if disc_val > 0:
                         billing_lines += f"• Discount: *₹{disc_val:,.2f}*\n"
-                        billing_lines += f"• Final Payable Amount: *₹{net_val:,.2f}*\n"
+                        billing_lines += f"• Net Payable: *₹{net_val:,.2f}*\n"
                     if paid_val > 0:
-                        billing_lines += f"• Amount Paid: *₹{paid_val:,.2f}*\n"
+                        mode_label = self._format_payment_mode_label(payment_mode) if payment_mode else ""
+                        mode_suffix = f" _({mode_label})_" if mode_label else ""
+                        billing_lines += f"• Amount Paid: *₹{paid_val:,.2f}*{mode_suffix}\n"
                     if due_val > 0:
                         billing_lines += f"• Balance Due: *₹{due_val:,.2f}*\n"
                     else:
-                        billing_lines += f"• Balance Due: *₹0.00 (Fully Paid)*\n"
+                        billing_lines += "• Balance Due: *₹0.00 (Paid in Full)*\n"
                 except (ValueError, TypeError):
                     pass
 
+            upi_lines = ""
+            if bank_reference:
+                upi_lines = (
+                    "\n💳 *UPI Payment Reference*\n"
+                    f"• Bank / UTR Ref: `{bank_reference}`\n"
+                )
+
             return (
-                f"*{settings.LAB_NAME}*\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"✅ *Registration Successful!*\n\n"
+                f"🏥 *{lab_name}*\n"
+                f"_Registration & Billing Receipt_\n"
+                f"{divider}\n\n"
                 f"Hello *{patient_name}*,\n"
-                f"You have been successfully registered with our lab.\n\n"
-                f"📋 *Registration Details:*\n"
-                f"• Patient ID: *{patient_code}*\n"
+                f"Your lab registration is confirmed.\n\n"
+                f"📋 *Patient Details*\n"
+                f"• Patient ID: `{patient_code}`\n"
                 f"• Name: *{patient_name}*\n"
                 f"• Mobile: *{mobile_no}*\n"
                 f"{age_str}"
                 f"{date_str}"
-                f"{billing_lines}\n"
-                f"We will notify you on WhatsApp as soon as your diagnostic report is ready.\n\n"
-                f"Thank you for choosing *{settings.LAB_NAME}*!"
+                f"{billing_lines}"
+                f"{upi_lines}\n"
+                f"📲 We will notify you here on WhatsApp as soon as your diagnostic report is ready.\n\n"
+                f"_Thank you for trusting {lab_name}!_"
             )
-        elif event_type == "status_update":
-            status = context.get("status", "").replace("_", " ").upper()
+
+        elif event_type == "payment_receipt":
+            paid_now = context.get("paid_now") or context.get("amount_paid") or 0
+            total_paid = context.get("total_paid")
+            due_amt = context.get("due_amount", 0)
+            cf_payment_id = context.get("cf_payment_id")
+            cashfree_order_id = context.get("cashfree_order_id")
+            bank_reference = context.get("bank_reference")
+            paid_at_str = context.get("paid_at_str")
+
+            try:
+                paid_now_f = float(paid_now or 0)
+                due_f = float(due_amt or 0)
+            except (ValueError, TypeError):
+                paid_now_f = 0.0
+                due_f = 0.0
+
+            pay_lines = [f"• Paid Now: *₹{paid_now_f:,.2f}* _(UPI)_"]
+            if total_paid is not None:
+                try:
+                    pay_lines.append(f"• Total Paid: *₹{float(total_paid):,.2f}*")
+                except (ValueError, TypeError):
+                    pass
+            pay_lines.append(
+                f"• Remaining Due: *₹{due_f:,.2f}*" if due_f > 0 else "• Remaining Due: *₹0.00 (Paid in Full)*"
+            )
+
+            tx_rows = []
+            if bank_reference:
+                tx_rows.append(f"• Bank / UTR Ref: `{bank_reference}`")
+            if paid_at_str:
+                tx_rows.append(f"• Payment Time: *{paid_at_str}*")
+            tx_block = ("\n💳 *Payment Reference*\n" + "\n".join(tx_rows) + "\n") if tx_rows else ""
+
             return (
-                f"*{settings.LAB_NAME}*\n\n"
+                f"🏥 *{lab_name}*\n"
+                f"_UPI Payment Confirmation_\n"
+                f"{divider}\n\n"
+                f"Hello *{patient_name}*,\n"
+                f"We have received your online UPI payment. Here is your official receipt:\n\n"
+                f"📋 *Patient Details*\n"
+                f"• Patient ID: `{patient_code}`\n"
+                f"• Name: *{patient_name}*\n\n"
+                f"💰 *Payment Summary*\n"
+                + "\n".join(pay_lines) + "\n"
+                + f"{tx_block}\n"
+                f"_Thank you for choosing {lab_name}!_"
+            )
+
+        elif event_type == "refund_update":
+            try:
+                refund_amt_f = float(context.get("refund_amount") or 0)
+            except (ValueError, TypeError):
+                refund_amt_f = 0.0
+            refund_status = str(context.get("refund_status") or "PENDING").upper()
+            is_done = refund_status in ("SUCCESS", "REFUNDED")
+            headline = "completed & credited" if is_done else "initiated"
+            status_label = "Completed (Credited)" if is_done else "Initiated (Processing)"
+            bank_reference = context.get("bank_reference")
+            reason = context.get("refund_reason")
+
+            ref_rows = [
+                f"• Refund Amount: *₹{refund_amt_f:,.2f}*",
+                f"• Status: *{status_label}*",
+            ]
+            if bank_reference:
+                ref_rows.append(f"• Bank / UTR Ref: `{bank_reference}`")
+            if reason:
+                ref_rows.append(f"• Note: _{reason}_")
+
+            timeline_note = (
+                "The refund has been processed to your original UPI source."
+                if is_done
+                else "UPI refunds usually reflect in your bank account within 3–5 business days."
+            )
+            return (
+                f"🏥 *{lab_name}*\n"
+                f"_Payment Refund Update_\n"
+                f"{divider}\n\n"
+                f"Hello *{patient_name}*,\n"
+                f"Your UPI refund has been *{headline}*.\n\n"
+                f"📋 *Patient Details*\n"
+                f"• Patient ID: `{patient_code}`\n"
+                f"• Name: *{patient_name}*\n\n"
+                f"↩️ *Refund Details*\n"
+                + "\n".join(ref_rows) + "\n\n"
+                f"ℹ️ _{timeline_note}_\n\n"
+                f"_Thank you for your patience — {lab_name}._"
+            )
+
+        elif event_type == "status_update":
+            status_label = self._format_sample_status_label(context.get("status", ""))
+            return (
+                f"🏥 *{lab_name}*\n"
+                f"_Sample Tracking Update_\n"
+                f"{divider}\n\n"
                 f"Dear *{patient_name}*,\n"
-                f"The status of your sample (Patient ID: *{patient_code}*) is now: *{status}*."
+                f"Here is an update on your lab sample:\n\n"
+                f"• Patient ID: `{patient_code}`\n"
+                f"• Current Stage: *{status_label}*\n\n"
+                f"_We will update you again once your report is ready._"
             )
         return ""
 
@@ -675,7 +921,7 @@ class WhatsAppProvider(NotificationProvider):
                     file_name=attachment_name
                 )
 
-            # 2. Patient Registration Event — SEND NAME, NUMBER, AGE, PATIENT ID, BILL AMOUNT
+            # 2. Patient Registration Event — SEND NAME, NUMBER, AGE, PATIENT ID, BILL & UPI TXN DETAILS
             elif event_type == "patient_registered":
                 text = self._build_whatsapp_message(event_type, context)
                 return whatsapp_service.send_text(
@@ -684,15 +930,30 @@ class WhatsAppProvider(NotificationProvider):
                     idempotency_key=f"registered:{patient_code}:{clean_mobile}"
                 )
 
+            # 2b. Cashfree UPI Payment Receipt (due collection / verified payment receipt)
+            elif event_type == "payment_receipt":
+                text = self._build_whatsapp_message(event_type, context)
+                txn_key = context.get("cf_payment_id") or context.get("cashfree_order_id") or "receipt"
+                return whatsapp_service.send_text(
+                    clean_mobile,
+                    text,
+                    idempotency_key=f"pay_rcpt:{patient_code}:{txn_key}:{clean_mobile}"
+                )
+
+            # 2c. Cashfree Refund Status Update
+            elif event_type == "refund_update":
+                text = self._build_whatsapp_message(event_type, context)
+                ref_key = f"{context.get('refund_id') or context.get('cashfree_order_id')}:{context.get('refund_status') or 'PENDING'}"
+                return whatsapp_service.send_text(
+                    clean_mobile,
+                    text,
+                    idempotency_key=f"refund:{patient_code}:{ref_key}:{clean_mobile}"
+                )
+
             # 3. Status Update Event
             elif event_type == "status_update":
                 status = context.get("status", "").replace("_", " ").upper()
                 text = self._build_whatsapp_message(event_type, context)
-                return whatsapp_service.send_text(
-                    clean_mobile,
-                    text,
-                    idempotency_key=f"status:{patient_code}:{status}:{clean_mobile}"
-                )
                 return whatsapp_service.send_text(
                     clean_mobile,
                     text,
@@ -730,6 +991,8 @@ PROVIDER_REGISTRY: Dict[str, list] = {
     "password_change": [EmailProvider()],
     "delete_verify": [EmailProvider()],
     "patient_registered": [WhatsAppProvider()],
+    "payment_receipt": [WhatsAppProvider()],
+    "refund_update": [WhatsAppProvider()],
     "status_update": [WhatsAppProvider()],
 }
 

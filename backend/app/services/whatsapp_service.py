@@ -219,13 +219,16 @@ class WhatsAppServiceClient:
     def send_otp(self, mobile: str, otp_code: str, name: Optional[str] = None) -> bool:
         """Deliver a 6-digit OTP to patient's mobile number via WhatsApp."""
         clean_mobile = "".join(filter(str.isdigit, str(mobile)))
-        greeting = f"Hello {name}," if name else "Hello,"
+        lab_name = settings.LAB_NAME or "Akriti Diagnostics Center"
+        greeting = f"Hello *{name}*," if name else "Hello,"
         message = (
-            f"*{settings.LAB_NAME}*\n\n"
+            f"🏥 *{lab_name}*\n"
+            f"_Security Verification Code_\n"
+            f"──────────────────────\n\n"
             f"{greeting}\n"
-            f"Your verification One-Time Password (OTP) is: *{otp_code}*\n\n"
-            f"This OTP is valid for 5 minutes. Please do not share this code with anyone.\n\n"
-            f"_Akriti Diagnostics Center_"
+            f"Your One-Time Password (OTP) is: `{otp_code}`\n\n"
+            f"⏳ Valid for *5 minutes*. Never share this code with anyone.\n\n"
+            f"_{lab_name}_"
         )
         return self.send_text(clean_mobile, message, idempotency_key=f"otp:{clean_mobile}:{otp_code}")
 
@@ -243,12 +246,17 @@ class WhatsAppServiceClient:
             logger.warning("No valid mobile number for WhatsApp report delivery")
             return False
 
+        lab_name = settings.LAB_NAME or "Akriti Diagnostics Center"
         caption = (
-            f"*{settings.LAB_NAME} — Diagnostic Report*\n\n"
+            f"🏥 *{lab_name}*\n"
+            f"_Official Digital Pathology Report_\n"
+            f"──────────────────────\n\n"
             f"Dear *{patient_name}*,\n"
-            f"Your diagnostic lab report for Patient ID *{patient_code}* is now ready.\n\n"
-            f"The official signed PDF report is attached below.\n"
-            f"Thank you for choosing Akriti Diagnostics Center."
+            f"Please find your verified diagnostic lab report attached.\n\n"
+            f"• Patient ID: `{patient_code}`\n"
+            f"• Patient Name: *{patient_name}*\n\n"
+            f"🩺 _Kindly consult your physician for clinical interpretation._\n"
+            f"_Thank you for choosing {lab_name}!_"
         )
 
         fname = file_name or f"Report_{patient_code}.pdf"

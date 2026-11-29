@@ -1033,11 +1033,16 @@ async def build_copilot_context_async(
     # 7. GENERAL ACCESSIBLE PATIENT SUMMARY (If asking "how many patients", "show patients", "total patients")
     patient_overview_triggers = ["how many patients", "total patients", "patient count", "show patients", "list patients", "all patients", "kitne patient", "kitne mareez", "kitna patient", "today patient", "aaj kitne patient"]
     if any(k in msg_lower for k in patient_overview_triggers) and not target_candidate:
+        from sqlalchemy import text as sql_text
         query = db.query(Patient).filter(Patient.deleted_at.is_(None))
-        if getattr(current_user, 'role', None) == RoleEnum.staff and getattr(current_user, 'view_scope', None) != ViewScopeEnum.all:
+        has_all = getattr(current_user, 'role', None) != RoleEnum.staff or getattr(current_user, 'view_scope', None) == ViewScopeEnum.all
+        if not has_all:
             query = query.filter(Patient.collected_by == current_user.id)
-        count = query.count()
-        recent = query.order_by(Patient.created_at.desc()).limit(5).all()
+            count = query.count()
+        else:
+            est = db.execute(sql_text("SELECT COALESCE(reltuples::bigint, 0) FROM pg_class WHERE relname = 'patients'")).scalar() or 0
+            count = int(est) if est > 100000 else query.count()
+        recent = query.order_by(Patient.created_at.desc(), Patient.id.desc()).limit(5).all()
         r_list = [f"{p.patient_code} - {p.name} (Status: {p.status.value if hasattr(p.status, 'value') else str(p.status)})" for p in recent]
         system_prompt += f"\n\nCRITICAL LIVE DATA:\n[Patients Overview]: Total accessible patients: {count}. Recent entries: " + " | ".join(r_list)
         return system_prompt, None, None

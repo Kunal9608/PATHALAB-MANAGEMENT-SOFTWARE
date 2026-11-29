@@ -8,7 +8,12 @@ from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Optional
 
+from backend.app.core.log_filter import SensitiveDataRedactingFilter
+
 logger = logging.getLogger("app")
+logging.getLogger().addFilter(SensitiveDataRedactingFilter())
+for _h in logging.getLogger().handlers:
+    _h.addFilter(SensitiveDataRedactingFilter())
 
 from fastapi import FastAPI, Depends, Request
 from fastapi.responses import JSONResponse
@@ -35,7 +40,7 @@ from backend.app.routers import (
     finance_router, security_router, copilot_router,
     whatsapp_router, offline_patient_router,
     vault_router, corporate_billing_router,
-    markify_attendance,
+    markify_attendance, payment_router,
 )
 from backend.app.core.db import init_db, get_db
 from sqlalchemy.orm import Session
@@ -87,7 +92,23 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"  [WARN] Stale syncing recovery on startup: {e}")
 
+    # Start durable transactional audit outbox & background job workers
+    try:
+        from backend.app.services.audit_service import start_audit_worker, stop_audit_worker
+        from backend.app.services.background_jobs import start_jobs_worker, stop_jobs_worker
+        start_audit_worker()
+        start_jobs_worker()
+    except Exception as e:
+        logger.warning(f"Failed starting durable workers: {e}")
+
     yield
+
+    try:
+        stop_audit_worker()
+        stop_jobs_worker()
+    except Exception:
+        pass
+
     # Graceful shutdown: close all pooled database connections to prevent connection leaks
     try:
         from backend.app.core.db import engine
@@ -126,6 +147,8 @@ ALLOWED_HEADERS = [
     "Authorization",
     "Content-Type",
     "Idempotency-Key",
+    "X-CSRF-Token",
+    "X-Temp-Ref-ID",
     "Accept",
     "Origin",
     "X-Requested-With",
@@ -140,34 +163,54 @@ app.add_middleware(
 )
 
 
+def _render_html_with_nonce(file_path: Path, nonce: str, status_code: int = 200):
+    import re as _re
+    from fastapi.responses import HTMLResponse
+    html_text = file_path.read_text(encoding="utf-8")
+    rendered = _re.sub(
+        r"<script(?=\s|>)(?![^>]*\bnonce=)",
+        f'<script nonce="{nonce}"',
+        html_text,
+        flags=_re.IGNORECASE,
+    )
+    return HTMLResponse(
+        content=rendered,
+        status_code=status_code,
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 # ── Clean URLs Middleware ────────────────────────────────────────────────────
 @app.middleware("http")
 async def clean_urls_middleware(request: Request, call_next):
+    import secrets as _secrets
+    nonce = getattr(request.state, "csp_nonce", None) or _secrets.token_urlsafe(16)
+    request.state.csp_nonce = nonce
+
     path = request.url.path
-    
+
     # If path starts with API prefix or health or static paths with dots, bypass
     if path.startswith("/api/") or path == "/health" or path.startswith("/docs") or path.startswith("/redoc"):
         return await call_next(request)
-        
+
     # Check if request is for root /
     if path == "/":
         file_path = FRONTEND_DIR / "index.html"
         if file_path.is_file():
-            from fastapi.responses import FileResponse
-            return FileResponse(str(file_path), media_type="text/html")
+            return _render_html_with_nonce(file_path, nonce, status_code=200)
 
     # Explicit handling for error pages without redirect loops
     if path in ("/404", "/404.html"):
         file_path = FRONTEND_DIR / "404.html"
         if file_path.is_file():
-            from fastapi.responses import FileResponse
-            return FileResponse(str(file_path), media_type="text/html", status_code=404 if path != "/404.html" else 200)
+            return _render_html_with_nonce(
+                file_path, nonce, status_code=404 if path != "/404.html" else 200
+            )
 
     if path in ("/offline", "/offline.html"):
         file_path = FRONTEND_DIR / "offline.html"
         if file_path.is_file():
-            from fastapi.responses import FileResponse
-            return FileResponse(str(file_path), media_type="text/html")
+            return _render_html_with_nonce(file_path, nonce, status_code=200)
 
     # Check if request is for a clean HTML path (e.g. /admin/dashboard)
     last_segment = path.split("/")[-1]
@@ -175,9 +218,8 @@ async def clean_urls_middleware(request: Request, call_next):
         rel_path = path.lstrip("/")
         file_path = FRONTEND_DIR / f"{rel_path}.html"
         if file_path.is_file():
-            from fastapi.responses import FileResponse
-            return FileResponse(str(file_path), media_type="text/html")
-            
+            return _render_html_with_nonce(file_path, nonce, status_code=200)
+
     # If path ends in .html directly, redirect to clean URL
     if path.endswith(".html"):
         clean_path = path[:-5]
@@ -185,25 +227,28 @@ async def clean_urls_middleware(request: Request, call_next):
             clean_path = clean_path[:-5] or "/"
         from fastapi.responses import RedirectResponse
         return RedirectResponse(url=clean_path, status_code=301)
-        
+
     return await call_next(request)
 
 
 # ── Web Security Headers Middleware ──────────────────────────────────────────
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
+    import secrets as _secrets
+    if not getattr(request.state, "csp_nonce", None):
+        request.state.csp_nonce = _secrets.token_urlsafe(16)
     response = await call_next(request)
-    
-    # 1. Content Security Policy (CSP) - Hardened (SEC-10: removed 'unsafe-eval')
-    # Allows self, Google Fonts, flatpickr, ChartJS, cloudflare QRcode.js, and Google reCAPTCHA
+    nonce = request.state.csp_nonce
+
+    # 1. Content Security Policy (CSP) - Strict per-request nonce (zero 'unsafe-inline' in script-src)
     csp_directives = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://www.google.com; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
+        f"script-src 'self' 'nonce-{nonce}' https://sdk.cashfree.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://www.google.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://sdk.cashfree.com; "
         "font-src 'self' https://fonts.gstatic.com; "
-        "img-src 'self' data: blob: https://api.qrserver.com; "
-        "connect-src 'self' https://www.google.com https://www.gstatic.com https://www.google.com/recaptcha/; "
-        "frame-src 'self' https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/ https://www.google.com/; "
+        "img-src 'self' data: blob: https://api.qrserver.com https://sandbox.cashfree.com https://api.cashfree.com https://payments.cashfree.com https://cashfree.com; "
+        "connect-src 'self' https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://www.google.com https://www.gstatic.com https://www.google.com/recaptcha/; "
+        "frame-src 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/ https://www.google.com/; "
         "frame-ancestors 'none';"
     )
     if "Content-Security-Policy" not in response.headers:
@@ -272,6 +317,8 @@ app.include_router(offline_patient_router.router, prefix=API_PREFIX)
 app.include_router(vault_router.router, prefix=API_PREFIX)
 app.include_router(corporate_billing_router.router, prefix=API_PREFIX)
 app.include_router(markify_attendance.router)
+app.include_router(payment_router.router)
+app.include_router(payment_router.router)
 
 
 
@@ -300,7 +347,12 @@ def health(check_db: bool = False):
 import logging
 from sqlalchemy.exc import OperationalError, InterfaceError
 
+from backend.app.core.log_filter import SensitiveDataRedactingFilter
+
 logger = logging.getLogger("app")
+logging.getLogger().addFilter(SensitiveDataRedactingFilter())
+for _h in logging.getLogger().handlers:
+    _h.addFilter(SensitiveDataRedactingFilter())
 
 @app.exception_handler(OperationalError)
 async def db_operational_exception_handler(request: Request, exc: OperationalError):

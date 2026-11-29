@@ -14,46 +14,336 @@
   <link rel="stylesheet" href="/assets/css/layout.css">
   <script src="/assets/js/theme.js"></script>
   <style>
-    .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-    .settings-section { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 24px; }
-    .settings-section-title { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); margin-bottom: 20px; }
-    .provider-row { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--color-border); }
-    .provider-row:last-child { border-bottom: none; }
-    .toggle { width: 40px; height: 22px; border-radius: var(--radius-pill); background: var(--color-border); position: relative; cursor: pointer; transition: background var(--transition-base); border: none; }
-    .toggle.on { background: var(--color-success); }
-    .toggle::after { content:''; position:absolute; left:3px; top:3px; width:16px; height:16px; border-radius:50%; background:#fff; transition: transform var(--transition-base); }
-    .toggle.on::after { transform: translateX(18px); }
-    @media(max-width:900px){ .settings-grid { grid-template-columns: 1fr; } }
+    /* ── Clean Page Header ───────────────────────────────────────────────── */
+    .settings-page-top {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 18px;
+      flex-wrap: wrap;
+      padding-bottom: 20px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .settings-page-top h2 {
+      font-family: var(--font-display);
+      font-size: var(--text-2xl);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--color-ink);
+      margin: 0 0 4px;
+      text-wrap: balance;
+    }
+    .settings-page-top p {
+      font-size: var(--text-sm);
+      color: var(--color-ink-muted);
+      margin: 0;
+      text-wrap: pretty;
+    }
+    .settings-status-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .status-meta-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      color: var(--color-ink-muted);
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--color-ink-faint);
+      flex-shrink: 0;
+    }
+    .status-dot--ok { background: var(--color-success); }
+    .status-dot--warn { background: var(--color-warning); }
+    .status-dot--err { background: var(--color-error); }
 
-    /* WhatsApp Integration Theme-Adaptive Card Styles */
-    .wa-account-card {
-      border-radius: var(--radius-lg);
-      padding: 16px 18px;
+    /* ── 2-Column Balanced Grid & Card Anatomy (Concentric Radius) ───────── */
+    .settings-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+    .settings-col {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      min-width: 0;
+    }
+    .settings-section {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-xl);
+      padding: 24px;
+      box-shadow: var(--shadow-xs);
+      transition-property: border-color, box-shadow;
+      transition-duration: 180ms;
+      transition-timing-function: var(--ease);
+    }
+    .settings-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      padding-bottom: 16px;
       margin-bottom: 18px;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .settings-card-title-group {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      min-width: 0;
+    }
+    .settings-card-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: var(--color-primary-tint);
+      color: var(--color-primary);
+      border: 1px solid rgba(21, 88, 201, 0.18);
+    }
+    [data-theme="dark"] .settings-card-icon {
+      background: rgba(96, 165, 250, 0.12);
+      border-color: rgba(96, 165, 250, 0.24);
+    }
+    .settings-card-icon--success {
+      background: var(--color-success-tint);
+      color: var(--color-success);
+      border-color: rgba(16, 185, 129, 0.24);
+    }
+    .settings-card-icon--danger {
+      background: var(--color-error-tint);
+      color: var(--color-error);
+      border-color: rgba(239, 68, 68, 0.28);
+    }
+    .settings-section-title {
+      font-family: var(--font-display);
+      font-size: var(--text-lg);
+      font-weight: 700;
+      color: var(--color-ink);
+      margin: 0;
+      line-height: 1.3;
+      letter-spacing: -0.015em;
+      text-wrap: balance;
+    }
+    .settings-section-desc {
+      font-size: 12.5px;
+      color: var(--color-ink-muted);
+      margin: 3px 0 0;
+      line-height: 1.45;
+      text-wrap: pretty;
+    }
+
+    /* ── Lab Form & Cashfree Info Strip ──────────────────────────────────── */
+    .form-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .form-field-hint {
+      font-size: 11.5px;
+      color: var(--color-ink-faint);
+      margin-top: 5px;
+    }
+    .gateway-readonly-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      margin-bottom: 18px;
+    }
+    [data-theme="dark"] .gateway-readonly-strip {
+      background: var(--surface-input);
+    }
+    .settings-card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-top: 16px;
+      border-top: 1px solid var(--color-border);
+    }
+
+    /* ── Setting Rows & Accessible Toggle Hit Area ───────────────────────── */
+    .provider-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 13px 0;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .provider-row:first-of-type { padding-top: 0; }
+    .provider-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .provider-title {
+      font-size: var(--text-sm);
+      font-weight: 600;
+      color: var(--color-ink);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .provider-sub {
+      font-size: 12px;
+      color: var(--color-ink-muted);
+      margin-top: 2px;
+      text-wrap: pretty;
+    }
+
+    /* Harmonize with components.css .toggle while expanding hit target to >=40px */
+    .toggle {
       position: relative;
+      flex-shrink: 0;
+      transition-property: background-color, transform;
+      transition-duration: 180ms;
+      transition-timing-function: var(--ease);
+    }
+    .toggle::before {
+      content: '';
+      position: absolute;
+      inset: -10px -4px;
+    }
+    .toggle:active { transform: scale(0.95); }
+    [data-theme="dark"] .toggle.on { background: var(--color-success); }
+
+    /* Password eye toggle with >=36x36px button */
+    .password-input-wrap { position: relative; }
+    .password-input-wrap .form-input { padding-right: 44px; }
+    .password-toggle-btn {
+      position: absolute;
+      right: 4px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+      color: var(--color-ink-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition-property: color, background-color, transform;
+      transition-duration: 150ms;
+      transition-timing-function: var(--ease);
+    }
+    .password-toggle-btn:hover { background: var(--surface-elevated); color: var(--color-ink); }
+    .password-toggle-btn:active { transform: translateY(-50%) scale(0.94); }
+
+    /* ── Danger Zone Card ────────────────────────────────────────────────── */
+    .settings-section--danger {
+      border-color: rgba(220, 38, 38, 0.36);
+      background: linear-gradient(180deg, rgba(220, 38, 38, 0.04) 0%, var(--color-surface) 92px);
+    }
+    [data-theme="dark"] .settings-section--danger {
+      border-color: rgba(239, 68, 68, 0.38);
+      background: linear-gradient(180deg, rgba(239, 68, 68, 0.08) 0%, var(--color-surface) 96px);
+    }
+    .danger-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--color-ink-muted);
+    }
+    .danger-step-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      background: var(--color-bg);
+      border: 1px solid var(--color-border);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    [data-theme="dark"] .danger-step-tag { background: var(--surface-input); }
+    .danger-step-tag.is-done {
+      border-color: rgba(16, 185, 129, 0.45);
+      color: var(--color-success);
+    }
+    .danger-notice-box {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--color-error-tint);
+      border: 1px solid rgba(239, 68, 68, 0.24);
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--color-ink);
+      margin-bottom: 16px;
+      text-wrap: pretty;
+    }
+    .otp-code-input {
+      font-family: var(--font-mono);
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.24em;
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+    }
+
+    /* ── WhatsApp Integration Card ───────────────────────────────────────── */
+    .wa-account-card {
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
       background: rgba(16, 185, 129, 0.08);
       border: 1px solid rgba(16, 185, 129, 0.28);
-      transition: all var(--transition-fast);
+      transition-property: border-color, background-color, box-shadow;
+      transition-duration: 160ms;
+      transition-timing-function: var(--ease);
     }
     [data-theme="dark"] .wa-account-card {
-      background: rgba(16, 185, 129, 0.08);
-      border: 1px solid rgba(16, 185, 129, 0.32);
-      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+      border-color: rgba(16, 185, 129, 0.32);
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.03);
     }
     [data-theme="light"] .wa-account-card {
       background: rgba(5, 150, 105, 0.05);
-      border: 1px solid rgba(5, 150, 105, 0.22);
+      border-color: rgba(5, 150, 105, 0.24);
     }
     .wa-account-card-inner {
       display: flex;
       align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
-      gap: 14px;
+      gap: 12px;
     }
     .wa-account-icon {
-      width: 44px;
-      height: 44px;
+      width: 40px;
+      height: 40px;
       border-radius: 50%;
       background: rgba(16, 185, 129, 0.16);
       color: #10B981;
@@ -61,7 +351,6 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 20px;
       flex-shrink: 0;
     }
     [data-theme="light"] .wa-account-icon {
@@ -73,20 +362,21 @@
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 12px;
+      padding: 5px 12px;
       border-radius: var(--radius-pill);
       background: rgba(16, 185, 129, 0.12);
       border: 1px solid rgba(16, 185, 129, 0.3);
-      color: var(--color-success, #10B981);
+      color: var(--color-success);
       font-size: 12px;
-      font-weight: 500;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
     .wa-live-dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      background: #10B981;
+      background: var(--color-success);
       box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
       animation: waDotPulse 2s infinite;
       flex-shrink: 0;
@@ -98,43 +388,114 @@
     }
     .wa-alert-offline {
       display: none;
-      background: rgba(245, 158, 11, 0.12);
-      border: 1px solid rgba(245, 158, 11, 0.32);
+      background: var(--color-warning-tint);
+      border: 1px solid rgba(245, 158, 11, 0.34);
       border-radius: var(--radius-md);
-      padding: 12px 16px;
-      margin-bottom: 16px;
-      color: var(--color-warning, #F59E0B);
-      font-size: 13px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      color: var(--color-warning);
+      font-size: 12.5px;
       line-height: 1.5;
+      text-wrap: pretty;
     }
     .wa-alert-offline code {
-      background: rgba(0, 0, 0, 0.25);
+      background: rgba(0, 0, 0, 0.18);
       padding: 2px 6px;
       border-radius: 4px;
-      color: var(--color-ink, #F1F5F9);
+      color: var(--color-ink);
       font-family: var(--font-mono);
-      font-size: 12px;
+      font-size: 11.5px;
     }
     [data-theme="light"] .wa-alert-offline code {
       background: rgba(0, 0, 0, 0.06);
-      color: #B45309;
+      color: #92400E;
     }
     .wa-qr-box-style {
       display: none;
-      margin-top: 20px;
-      border: 1px dashed rgba(96, 165, 250, 0.4);
+      margin-top: 18px;
+      border: 1px dashed rgba(96, 165, 250, 0.45);
       background: var(--surface-input);
-      border-radius: var(--radius-lg);
-      padding: 24px;
+      border-radius: 10px;
+      padding: 22px;
       text-align: center;
     }
     .wa-qr-img-wrap {
       display: inline-block;
       background: #ffffff;
       padding: 12px;
-      border-radius: 12px;
-      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2);
+      border-radius: 10px;
+      box-shadow: var(--shadow-md);
       margin-bottom: 14px;
+    }
+    .wa-qr-img-wrap img {
+      outline: 1px solid rgba(0, 0, 0, 0.1);
+      outline-offset: -1px;
+      border-radius: 4px;
+    }
+
+    /* ── Active Sessions ─────────────────────────────────────────────────── */
+    .session-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--color-border);
+    }
+    .session-row:first-child { padding-top: 0; }
+    .session-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .session-device-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--color-border);
+      color: var(--color-ink-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .session-meta {
+      font-size: 12px;
+      color: var(--color-ink-muted);
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .sessions-count-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 26px;
+      height: 24px;
+      padding: 0 9px;
+      border-radius: var(--radius-pill);
+      background: var(--color-primary-tint);
+      color: var(--color-primary);
+      font-size: 12px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    [data-theme="dark"] .sessions-count-pill {
+      background: rgba(96, 165, 250, 0.16);
+      color: #93C5FD;
+    }
+
+    /* ── Responsive & Motion ─────────────────────────────────────────────── */
+    @media (max-width: 960px) {
+      .settings-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 600px) {
+      .form-grid-2 { grid-template-columns: 1fr; }
+      .settings-section { padding: 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .toggle, .toggle::after, .password-toggle-btn, .wa-live-dot {
+        transition: none !important;
+        animation: none !important;
+      }
     }
   </style>
 </head>
@@ -155,146 +516,232 @@
     <div class="offline-banner" role="status"></div>
 
     <main class="page-content">
-      <div class="page-header">
+      <!-- Clean Header + Live Status Strip -->
+      <div class="settings-page-top">
         <div>
-          <h2 class="page-title">System Settings</h2>
-          <p class="page-subtitle">Lab configuration, notifications, sessions, and login history</p>
+          <h2>System Settings</h2>
+          <p>Lab configuration, notifications, WhatsApp connection, active sessions, and login history</p>
+        </div>
+        <div class="settings-status-strip">
+          <span class="status-meta-chip">
+            <span class="status-dot" id="hero-wa-dot"></span>
+            <span id="hero-wa-text">WhatsApp: Checking…</span>
+          </span>
+          <span class="status-meta-chip">
+            <span class="status-dot status-dot--ok"></span>
+            <span id="hero-sessions-text">Sessions: —</span>
+          </span>
         </div>
       </div>
 
       <div class="settings-grid">
-        <div style="display:flex;flex-direction:column;gap:24px">
-          <!-- Lab Settings -->
-          <div class="settings-section">
-            <div class="settings-section-title">Lab Configuration</div>
+        <!-- Left Column -->
+        <div class="settings-col">
+          <!-- Lab Configuration -->
+          <section class="settings-section">
+            <div class="settings-card-head">
+              <div class="settings-card-title-group">
+                <div class="settings-card-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                </div>
+                <div>
+                  <h3 class="settings-section-title">Lab Configuration</h3>
+                  <p class="settings-section-desc">Shown on patient invoices, PDF reports, and receipts</p>
+                </div>
+              </div>
+            </div>
+
             <form id="lab-settings-form" novalidate>
               <div class="form-field mb-4">
                 <label class="form-label" for="lab-name">Lab Name <span class="required">*</span></label>
-                <input class="form-input" type="text" id="lab-name" placeholder="Akriti Diagnostics Center">
+                <input class="form-input" type="text" id="lab-name" placeholder="Akriti Diagnostics Center" required>
+                <div class="form-field-hint" id="lab-name-error" style="color:var(--color-error);display:none">Lab name cannot be empty.</div>
               </div>
+
+              <div class="form-grid-2 mb-4">
+                <div class="form-field">
+                  <label class="form-label" for="lab-phone">Phone</label>
+                  <input class="form-input tabular" type="text" id="lab-phone" placeholder="Contact number">
+                </div>
+                <div class="form-field">
+                  <label class="form-label" for="lab-gstin">GSTIN</label>
+                  <input class="form-input font-mono" type="text" id="lab-gstin" placeholder="Optional" maxlength="15">
+                </div>
+              </div>
+
               <div class="form-field mb-4">
                 <label class="form-label" for="lab-address">Address</label>
-                <input class="form-input" type="text" id="lab-address" placeholder="Full address">
+                <input class="form-input" type="text" id="lab-address" placeholder="Full laboratory address">
               </div>
+
               <div class="form-field mb-4">
-                <label class="form-label" for="lab-phone">Phone</label>
-                <input class="form-input" type="text" id="lab-phone" placeholder="Contact number">
-              </div>
-              <div class="form-field mb-4">
-                <label class="form-label" for="lab-upi">UPI VPA (for QR Payments)</label>
-                <input class="form-input" type="text" id="lab-upi" placeholder="yourname@upi">
-              </div>
-              <div class="form-field mb-4">
-                <label class="form-label" for="lab-gstin">GSTIN</label>
-                <input class="form-input" type="text" id="lab-gstin" placeholder="Optional" maxlength="15">
-              </div>
-              <div class="form-field mb-6">
                 <label class="form-label" for="lab-footer">Report Footer Text</label>
                 <input class="form-input" type="text" id="lab-footer" placeholder="e.g. Thank you for choosing Akriti Diagnostics">
               </div>
-              <button type="button" class="btn btn-primary" id="save-lab-btn">Save Lab Settings</button>
+
+              <div class="gateway-readonly-strip">
+                <div>
+                  <div class="fw-600 text-sm" style="color:var(--color-ink)">Online Payments</div>
+                  <div class="text-xs text-muted">Dynamic UPI QR is powered automatically by Cashfree Gateway</div>
+                </div>
+                <span class="badge badge-success">Cashfree Active</span>
+              </div>
+
+              <div class="settings-card-footer">
+                <span class="text-xs text-faint">Applies to newly generated reports &amp; bills</span>
+                <button type="button" class="btn btn-primary" id="save-lab-btn">Save Lab Settings</button>
+              </div>
             </form>
-          </div>
+          </section>
 
           <!-- Danger Zone -->
-          <div class="settings-section" style="border: 1px solid var(--color-error)">
-            <div class="settings-section-title" style="color: var(--color-error)">Danger Zone</div>
-            <p class="text-sm text-muted mb-4">Permanently hard-deletes patient records, test bookings, and report PDF files. Enter your account password and the OTP sent to your registered email to confirm.</p>
-            
+          <section class="settings-section settings-section--danger">
+            <div class="settings-card-head">
+              <div class="settings-card-title-group">
+                <div class="settings-card-icon settings-card-icon--danger" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                </div>
+                <div>
+                  <h3 class="settings-section-title" style="color:var(--color-error)">Danger Zone</h3>
+                  <p class="settings-section-desc">2-step verified wipe with automatic 15-day backup</p>
+                </div>
+              </div>
+              <div class="danger-stepper">
+                <span class="danger-step-tag" id="step-badge-1">1. Password</span>
+                <span>&rarr;</span>
+                <span class="danger-step-tag" id="step-badge-2">2. OTP</span>
+              </div>
+            </div>
+
+            <div class="danger-notice-box">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--color-error)" stroke-width="2" stroke-linecap="round" style="flex-shrink:0;margin-top:2px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <div>Permanently hard-deletes patient records, test bookings, and report PDF files after generating and downloading a 15-day PDF backup to your device.</div>
+            </div>
+
             <div class="form-field mb-4">
-              <label class="form-label" for="safety-password">Account Password</label>
-              <div style="position: relative;">
-                <input class="form-input" type="password" id="safety-password" placeholder="Enter your password" style="padding-right: 40px;">
-                <button type="button" class="password-toggle-btn" data-target="safety-password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 0; cursor: pointer; color: var(--color-ink-muted); display: flex; align-items: center;" aria-label="Show password">
+              <label class="form-label" for="safety-password">Account Password <span class="required">*</span></label>
+              <div class="password-input-wrap">
+                <input class="form-input" type="password" id="safety-password" placeholder="Enter your password" autocomplete="current-password">
+                <button type="button" class="password-toggle-btn" data-target="safety-password" aria-label="Show password">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                 </button>
               </div>
             </div>
 
-            <button type="button" class="btn" id="request-delete-otp-btn" style="background:var(--color-ink-muted);border-color:var(--color-ink-muted);color:#fff;width:100%;margin-bottom:16px">
+            <button type="button" class="btn btn-secondary" id="request-delete-otp-btn" style="width:100%">
               Request Verification OTP
             </button>
 
-            <div id="otp-section" style="display:none">
+            <div id="otp-section" style="display:none;margin-top:16px;padding-top:16px;border-top:1px dashed rgba(239,68,68,0.34)">
               <div class="form-field mb-4">
-                <label class="form-label" for="delete-otp">Email Verification OTP</label>
-                <input class="form-input" type="text" id="delete-otp" placeholder="Enter 6-digit OTP code" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+                <label class="form-label" for="delete-otp">Email Verification OTP <span class="required">*</span></label>
+                <input class="form-input otp-code-input" type="text" id="delete-otp" placeholder="••••••" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
               </div>
               <button type="button" class="btn btn-danger" id="delete-everything-btn" style="background:var(--color-error);border-color:var(--color-error);color:#fff;width:100%">
-                Confirm Wipe & Download Backup
+                Confirm Wipe &amp; Download Backup
               </button>
             </div>
-          </div>
+          </section>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:24px">
+        <!-- Right Column -->
+        <div class="settings-col">
           <!-- Preferences & Session -->
-          <div class="settings-section">
-            <div class="settings-section-title">Preferences & Session</div>
+          <section class="settings-section">
+            <div class="settings-card-head">
+              <div class="settings-card-title-group">
+                <div class="settings-card-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+                </div>
+                <div>
+                  <h3 class="settings-section-title">Preferences &amp; Session</h3>
+                  <p class="settings-section-desc">Theme mode and active login session</p>
+                </div>
+              </div>
+            </div>
+
             <div class="provider-row">
               <div>
-                <div class="fw-600 text-sm">Dark Mode</div>
-                <div class="text-xs text-muted">Toggle application theme</div>
+                <div class="provider-title">Dark Mode</div>
+                <div class="provider-sub">Toggle application theme</div>
               </div>
               <button class="toggle" data-theme-toggle aria-label="Toggle theme"></button>
             </div>
             <div class="provider-row">
               <div>
-                <div class="fw-600 text-sm">Sign Out</div>
-                <div class="text-xs text-muted">End your current session</div>
+                <div class="provider-title">Sign Out</div>
+                <div class="provider-sub">End your current session</div>
               </div>
               <button class="btn btn-sm btn-ghost" id="logout-btn" style="color:var(--color-error)">Sign Out</button>
             </div>
-          </div>
+          </section>
 
           <!-- Notification Providers -->
-          <div class="settings-section">
-            <div class="settings-section-title">Notification Providers</div>
+          <section class="settings-section">
+            <div class="settings-card-head">
+              <div class="settings-card-title-group">
+                <div class="settings-card-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                </div>
+                <div>
+                  <h3 class="settings-section-title">Notification Providers</h3>
+                  <p class="settings-section-desc">Automated channels for OTPs &amp; patient reports</p>
+                </div>
+              </div>
+            </div>
+
             <div class="provider-row">
               <div>
-                <div class="fw-600 text-sm">Email (Gmail SMTP)</div>
-                <div class="text-xs text-muted">OTP, password reset, report ready</div>
+                <div class="provider-title">Email (Gmail SMTP)</div>
+                <div class="provider-sub">OTP, password reset, report ready</div>
               </div>
               <button class="toggle" id="toggle-email" aria-label="Toggle Email notifications"></button>
             </div>
             <div class="provider-row">
               <div>
-                <div class="fw-600 text-sm">WhatsApp (Multi-Device)</div>
-                <div class="text-xs text-muted" id="wa-provider-subtitle">Patient OTPs & automated PDF reports</div>
+                <div class="provider-title">WhatsApp (Multi-Device)</div>
+                <div class="provider-sub" id="wa-provider-subtitle">Patient OTPs &amp; automated PDF reports</div>
               </div>
-              <span id="wa-provider-badge" class="badge" style="font-size:11px;font-weight:600;padding:3px 8px;border-radius:12px;background:rgba(148, 163, 184, 0.12);color:var(--color-ink-muted);border:1px solid var(--color-border)">Checking...</span>
+              <span id="wa-provider-badge" class="badge" style="font-size:11px;font-weight:600;padding:4px 10px;border-radius:999px;background:rgba(148, 163, 184, 0.12);color:var(--color-ink-muted);border:1px solid var(--color-border)">Checking...</span>
             </div>
             <div class="provider-row">
               <div>
-                <div class="fw-600 text-sm">SMS</div>
-                <div class="text-xs text-muted">Coming soon — not yet configured</div>
+                <div class="provider-title">
+                  SMS
+                  <span class="badge badge-neutral" style="font-size:10px;padding:2px 7px">Soon</span>
+                </div>
+                <div class="provider-sub">Coming soon — not yet configured</div>
               </div>
               <button class="toggle" id="toggle-sms" aria-label="Toggle SMS notifications"></button>
             </div>
-          </div>
+          </section>
 
           <!-- WhatsApp Multi-Device Connection -->
-          <div class="settings-section" id="whatsapp-settings-card">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
-              <div>
-                <div class="settings-section-title" style="margin:0">WhatsApp Integration</div>
-                <div class="text-xs text-muted" style="margin-top:4px">Scan QR code once to connect lab WhatsApp for automated OTPs &amp; PDF reports</div>
+          <section class="settings-section" id="whatsapp-settings-card">
+            <div class="settings-card-head">
+              <div class="settings-card-title-group">
+                <div class="settings-card-icon settings-card-icon--success" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+                </div>
+                <div>
+                  <h3 class="settings-section-title">WhatsApp Integration</h3>
+                  <p class="settings-section-desc">Scan QR once for automated OTPs &amp; PDF reports</p>
+                </div>
               </div>
               <span id="wa-card-badge" class="badge" style="background:rgba(148, 163, 184, 0.12);color:var(--color-ink-muted);border:1px solid var(--color-border);font-weight:600;padding:4px 10px;border-radius:var(--radius-pill);font-size:12px">Checking...</span>
             </div>
 
-            <!-- Connected Account Banner -->
             <div id="wa-connected-banner" class="wa-account-card" style="display:none">
               <div class="wa-account-card-inner">
-                <div style="display:flex;align-items:center;gap:14px">
+                <div style="display:flex;align-items:center;gap:12px;min-width:0">
                   <div class="wa-account-icon" aria-hidden="true">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
                       <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.63C8.75 21.42 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2M12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 15 3.8 13.47 3.8 11.91C3.81 7.37 7.5 3.67 12.05 3.67M9.53 7.32C9.35 7.32 9.06 7.39 8.81 7.66C8.56 7.93 7.85 8.59 7.85 9.94C7.85 11.29 8.83 12.59 8.97 12.78C9.11 12.97 10.9 15.72 13.64 16.9C15.92 17.88 16.38 17.68 16.88 17.64C17.38 17.59 18.49 16.98 18.72 16.33C18.95 15.68 18.95 15.12 18.88 15C18.81 14.88 18.63 14.81 18.35 14.68C18.07 14.54 16.7 13.86 16.45 13.77C16.2 13.68 16.01 13.63 15.83 13.91C15.65 14.18 15.12 14.81 14.96 15C14.8 15.18 14.64 15.2 14.36 15.07C14.08 14.93 13.19 14.64 12.13 13.7C11.3 12.96 10.75 12.05 10.61 11.82C10.47 11.59 10.6 11.47 10.74 11.33C10.86 11.21 11.01 11.01 11.15 10.85C11.29 10.69 11.34 10.57 11.43 10.39C11.52 10.21 11.48 10.05 11.41 9.91C11.34 9.77 10.79 8.41 10.56 7.86C10.33 7.33 10.11 7.4 9.95 7.39L9.53 7.32Z"/>
                     </svg>
                   </div>
-                  <div>
-                    <div class="fw-600 text-sm" style="color:var(--color-ink);letter-spacing:-0.01em;margin-bottom:3px;font-size:14px" id="wa-connected-name">Akriti Diagnostics WhatsApp</div>
-                    <div class="text-xs" style="color:var(--color-ink-muted);font-family:var(--font-mono);font-weight:500;letter-spacing:0.02em" id="wa-connected-phone">+91 XXXXXXXXXX</div>
+                  <div style="min-width:0">
+                    <div class="fw-600 text-sm" style="color:var(--color-ink);margin-bottom:2px" id="wa-connected-name">Akriti Diagnostics WhatsApp</div>
+                    <div class="text-xs font-mono tabular" style="color:var(--color-ink-muted);font-weight:500" id="wa-connected-phone">+91 XXXXXXXXXX</div>
                   </div>
                 </div>
                 <div class="wa-status-pill">
@@ -304,24 +751,21 @@
               </div>
             </div>
 
-            <!-- Offline Service Warning -->
             <div id="wa-offline-alert" class="wa-alert-offline">
-              ⚠️ WhatsApp background microservice is offline on port 8005. Please run <code>node WHATSAPP/service/src/server.js</code> in terminal (without dot).
+              WhatsApp background microservice is offline on port 8005. Please verify container <code>akriti_whatsapp_service</code> or run <code>node WHATSAPP/service/src/server.js</code>.
             </div>
 
-            <!-- Action Buttons -->
             <div id="wa-actions" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
               <button type="button" class="btn btn-primary" id="wa-connect-btn">Connect WhatsApp to Send OTP</button>
               <button type="button" class="btn btn-secondary" id="wa-test-msg-btn" style="display:none">Send Test Message</button>
               <button type="button" class="btn btn-danger" id="wa-disconnect-btn" style="display:none">Disconnect WhatsApp</button>
             </div>
 
-            <!-- QR Code Scan Area -->
             <div id="wa-qr-box" class="wa-qr-box-style">
               <div class="fw-600 text-sm" style="color:var(--color-primary);margin-bottom:4px">Scan QR Code with WhatsApp</div>
               <div class="text-xs text-muted" style="margin-bottom:16px">Open WhatsApp on your phone &rarr; Settings / Linked Devices &rarr; Link a Device</div>
               <div class="wa-qr-img-wrap">
-                <img id="wa-qr-image" src="" alt="WhatsApp QR Code" style="width:240px;height:240px;display:block">
+                <img id="wa-qr-image" src="" alt="WhatsApp QR Code" style="width:220px;height:220px;display:block">
               </div>
               <div class="text-xs text-muted" id="wa-qr-status">
                 <span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>
@@ -331,35 +775,52 @@
                 <button type="button" class="btn btn-sm btn-ghost" id="wa-cancel-qr-btn">Cancel</button>
               </div>
             </div>
-          </div>
+          </section>
 
           <!-- Active Sessions -->
-          <div class="settings-section">
-            <div class="settings-section-title">Active Sessions</div>
+          <section class="settings-section">
+            <div class="settings-card-head">
+              <div class="settings-card-title-group">
+                <div class="settings-card-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                </div>
+                <div>
+                  <h3 class="settings-section-title">Active Sessions</h3>
+                  <p class="settings-section-desc">Currently authenticated admin &amp; staff devices</p>
+                </div>
+              </div>
+              <span class="sessions-count-pill" id="sessions-count-pill">0</span>
+            </div>
+
             <div id="sessions-list">
               <div class="skel-table-row"><span class="skel skel-text skel-w-full"></span></div>
               <div class="skel-table-row"><span class="skel skel-text skel-w-full"></span></div>
             </div>
-          </div>
-
+          </section>
         </div>
       </div>
 
       <!-- Login History -->
-      <div class="settings-section" style="margin-top:24px">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
-          <div class="settings-section-title" style="margin:0">Login History (All Staff)</div>
-          <div style="display:flex;gap:8px">
-            <select class="form-select" id="lh-outcome" style="height:34px;font-size:13px;min-width:130px">
-              <option value="">All Outcomes</option>
-              <option value="success">Success</option>
-              <option value="bad_password">Bad Password</option>
-              <option value="locked_out">Locked Out</option>
-            </select>
+      <section class="settings-section" style="margin-top:24px">
+        <div class="settings-card-head">
+          <div class="settings-card-title-group">
+            <div class="settings-card-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </div>
+            <div>
+              <h3 class="settings-section-title">Login History (All Staff)</h3>
+              <p class="settings-section-desc">Recent sign-in events, IP addresses, and security outcomes</p>
+            </div>
           </div>
+          <select class="form-select" id="lh-outcome" style="width:auto;height:36px;font-size:13px;min-width:155px;flex-shrink:0" aria-label="Filter login outcomes">
+            <option value="">All Outcomes</option>
+            <option value="success">Success</option>
+            <option value="bad_password">Bad Password</option>
+            <option value="locked_out">Locked Out</option>
+          </select>
         </div>
         <div id="login-history-container"></div>
-      </div>
+      </section>
     </main>
   </div>
 </div>
@@ -376,23 +837,24 @@
   await Shell.init({ role: 'admin', pageTitle: 'Settings' });
 
   // ── Lab Settings ──────────────────────────────────────────────────────────
+  const labNameInput = document.getElementById('lab-name');
+  const labNameErr = document.getElementById('lab-name-error');
+  labNameInput?.addEventListener('blur', () => {
+    const empty = !labNameInput.value.trim();
+    if (labNameErr) labNameErr.style.display = empty ? 'block' : 'none';
+  });
+
   try {
     const lab = await API.get('/api/v1/settings/lab');
     document.getElementById('lab-name').value    = lab.lab_name    || '';
     document.getElementById('lab-address').value = lab.lab_address || '';
     document.getElementById('lab-phone').value   = lab.lab_phone   || '';
-    document.getElementById('lab-upi').value     = lab.lab_upi_vpa || '';
     document.getElementById('lab-gstin').value   = lab.lab_gstin   || '';
     document.getElementById('lab-footer').value  = lab.report_footer || '';
-    
-    // Set email switch state
+
     const toggleEmailBtn = document.getElementById('toggle-email');
     if (toggleEmailBtn) {
-      if (lab.email_notifications_enabled) {
-        toggleEmailBtn.classList.add('on');
-      } else {
-        toggleEmailBtn.classList.remove('on');
-      }
+      toggleEmailBtn.classList.toggle('on', !!lab.email_notifications_enabled);
     }
   } catch {}
 
@@ -424,23 +886,30 @@
     } else {
       btn.classList.add('on');
       Toast.show('Coming Soon', 'info');
-      setTimeout(() => {
-        btn.classList.remove('on');
-      }, 800);
+      setTimeout(() => btn.classList.remove('on'), 800);
     }
   });
 
   document.getElementById('save-lab-btn')?.addEventListener('click', async () => {
+    const labNameVal = document.getElementById('lab-name')?.value?.trim() || '';
+    if (!labNameVal) {
+      if (labNameErr) labNameErr.style.display = 'block';
+      labNameInput?.focus();
+      Toast.show('Lab name is required', 'warning');
+      return;
+    }
+    if (labNameErr) labNameErr.style.display = 'none';
+
     const btn = document.getElementById('save-lab-btn');
     if (!btn) return;
-    btn.setAttribute('aria-busy','true'); btn.innerHTML = `<span class="btn-loading-spinner"></span> Saving...`;
+    btn.setAttribute('aria-busy', 'true');
+    btn.innerHTML = `<span class="btn-loading-spinner"></span> Saving...`;
     try {
       await API.patch('/api/v1/settings/lab', {
-        lab_name:    document.getElementById('lab-name')?.value?.trim() || '',
-        lab_address: document.getElementById('lab-address')?.value?.trim() || '',
-        lab_phone:   document.getElementById('lab-phone')?.value?.trim() || '',
-        lab_upi_vpa: document.getElementById('lab-upi')?.value?.trim() || '',
-        lab_gstin:   document.getElementById('lab-gstin')?.value?.trim() || '',
+        lab_name:      labNameVal,
+        lab_address:   document.getElementById('lab-address')?.value?.trim() || '',
+        lab_phone:     document.getElementById('lab-phone')?.value?.trim() || '',
+        lab_gstin:     document.getElementById('lab-gstin')?.value?.trim() || '',
         report_footer: document.getElementById('lab-footer')?.value?.trim() || '',
       });
       Toast.show('Lab settings saved', 'success');
@@ -450,25 +919,35 @@
 
   // ── Active Sessions ───────────────────────────────────────────────────────
   async function loadSessions() {
+    const listEl = document.getElementById('sessions-list');
+    const countPill = document.getElementById('sessions-count-pill');
+    const heroSessText = document.getElementById('hero-sessions-text');
     try {
       const sessions = await API.get('/api/v1/sessions/all');
+      const totalCount = Array.isArray(sessions) ? sessions.length : 0;
+      if (countPill) countPill.textContent = String(totalCount);
+      if (heroSessText) heroSessText.textContent = `Sessions: ${totalCount} active`;
+
       if (!sessions || !sessions.length) {
-        document.getElementById('sessions-list').innerHTML = `<p class="text-muted text-sm">No active sessions.</p>`;
+        if (listEl) listEl.innerHTML = `<p class="text-muted text-sm">No active sessions.</p>`;
         return;
       }
-      
-      // Sort sessions by date descending (most recent first)
+
       sessions.sort((a, b) => new Date(b.issued_at) - new Date(a.issued_at));
-      
       const limited = sessions.slice(0, 7);
-      
+
       let html = limited.map(s => `
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--color-border)">
-          <div>
-            <div class="fw-600 text-sm">${escapeHtml(s.user_name || 'User')}</div>
-            <div class="text-xs text-muted">${escapeHtml(s.device_label || 'Unknown device')} · ${escapeHtml(s.ip_address || '—')} · ${formatDateTime(s.issued_at)}</div>
+        <div class="session-row">
+          <div style="display:flex;align-items:center;gap:12px;min-width:0">
+            <div class="session-device-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            </div>
+            <div style="min-width:0">
+              <div class="fw-600 text-sm">${escapeHtml(s.user_name || 'User')}</div>
+              <div class="session-meta">${escapeHtml(s.device_label || 'Unknown device')} · ${escapeHtml(s.ip_address || '—')} · ${formatDateTime(s.issued_at)}</div>
+            </div>
           </div>
-          <button class="btn btn-sm btn-danger" onclick="revokeSession('${s.id}')">Revoke</button>
+          <button type="button" class="btn btn-sm btn-danger" style="flex-shrink:0" data-revoke-session="${escapeHtml(s.id)}">Revoke</button>
         </div>
       `).join('');
 
@@ -481,11 +960,20 @@
           </div>
         `;
       }
-      
-      document.getElementById('sessions-list').innerHTML = html;
-    } catch { document.getElementById('sessions-list').innerHTML = `<p class="text-muted text-sm">Could not load sessions.</p>`; }
+
+      if (listEl) listEl.innerHTML = html;
+    } catch {
+      if (countPill) countPill.textContent = '—';
+      if (heroSessText) heroSessText.textContent = 'Sessions: Unavailable';
+      if (listEl) listEl.innerHTML = `<p class="text-muted text-sm">Could not load sessions.</p>`;
+    }
   }
   loadSessions();
+
+  document.getElementById('sessions-list')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-revoke-session]');
+    if (btn) window.revokeSession(btn.getAttribute('data-revoke-session'));
+  });
 
   window.revokeSession = async function(id) {
     const ok = await Modal.confirm('Revoke Session', 'This will immediately sign out that device. Continue?', { confirmText: 'Revoke', danger: true });
@@ -501,11 +989,11 @@
   const lhTable = new DataTable({
     containerId: 'login-history-container',
     columns: [
-      { key: 'user_name',        label: 'User',     width: '140px', render: v => escapeHtml(v || '—') },
+      { key: 'user_name',        label: 'User',     width: '140px', render: v => `<span class="fw-600">${escapeHtml(v || '—')}</span>` },
       { key: 'email_attempted',  label: 'Email',    width: '200px', render: v => escapeHtml(v || '—') },
       { key: 'outcome',          label: 'Outcome',  width: '120px', render: v => statusBadge(v) },
-      { key: 'ip_address',       label: 'IP',       width: '130px', render: v => escapeHtml(v || '—') },
-      { key: 'attempted_at',     label: 'Time',     width: '160px', render: v => formatDateTime(v) },
+      { key: 'ip_address',       label: 'IP',       width: '130px', render: v => `<span class="font-mono tabular text-xs">${escapeHtml(v || '—')}</span>` },
+      { key: 'attempted_at',     label: 'Time',     width: '160px', render: v => `<span class="tabular text-xs">${formatDateTime(v)}</span>` },
     ],
     fetchFn: async (params, options = {}) => {
       const qs = new URLSearchParams({ page: params.page, page_size: params.page_size, ...(params.outcome && { outcome: params.outcome }) });
@@ -518,10 +1006,12 @@
 
   document.getElementById('lh-outcome')?.addEventListener('change', e => { lhTable.setFilter('outcome', e.target.value); lhTable.load(); });
 
-  // ── Danger Zone: Delete Everything ──────────────────────────────────────────
+  // ── Danger Zone: Delete Everything ────────────────────────────────────────
   const requestOtpBtn = document.getElementById('request-delete-otp-btn');
   const otpSection = document.getElementById('otp-section');
   const deleteBtn = document.getElementById('delete-everything-btn');
+  const stepBadge1 = document.getElementById('step-badge-1');
+  const stepBadge2 = document.getElementById('step-badge-2');
 
   requestOtpBtn?.addEventListener('click', async () => {
     const password = document.getElementById('safety-password')?.value?.trim();
@@ -537,6 +1027,8 @@
       requestOtpBtn.style.display = 'none';
       const sp = document.getElementById('safety-password');
       if (sp) sp.disabled = true;
+      stepBadge1?.classList.add('is-done');
+      document.getElementById('delete-otp')?.focus();
     } catch (err) {
       Toast.show(err.message || 'Failed to send OTP', 'error');
     } finally {
@@ -553,8 +1045,8 @@
     if (!otp) { Toast.show('OTP verification code is required', 'warning'); return; }
 
     const ok = await Modal.confirm(
-      'CRITICAL: Patient Data Hard Delete', 
-      'Warning: This will permanently wipe all patient records, tests, and PDF files. An automatic backup of the past 15 days of patient records will be generated and downloaded to your device. This action cannot be undone.', 
+      'CRITICAL: Patient Data Hard Delete',
+      'Warning: This will permanently wipe all patient records, tests, and PDF files. An automatic backup of the past 15 days of patient records will be generated and downloaded to your device. This action cannot be undone.',
       { confirmText: 'Proceed and Wipe Data', cancelText: 'Cancel', danger: true }
     );
     if (!ok) return;
@@ -563,23 +1055,52 @@
     deleteBtn.innerHTML = `<span class="btn-loading-spinner"></span> Wiping & Downloading Backup...`;
 
     try {
-      const res = await fetch('/api/v1/settings/delete-everything', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password, otp }),
-      });
+      const readCsrfCookie = () => {
+        if (window.API && typeof window.API.getCsrfToken === 'function') {
+          const t = window.API.getCsrfToken();
+          if (t) return t;
+        }
+        const m = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+        return m ? decodeURIComponent(m[1]) : '';
+      };
+
+      const doDeleteFetch = async () => {
+        const csrfToken = readCsrfCookie();
+        return fetch('/api/v1/settings/delete-everything', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+          },
+          body: JSON.stringify({ password, otp }),
+        });
+      };
+
+      let res = await doDeleteFetch();
+      if (res.status === 401) {
+        const refreshCsrf = readCsrfCookie();
+        const refreshRes = await fetch('/api/v1/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+          headers: refreshCsrf ? { 'X-CSRF-Token': refreshCsrf } : {},
+        });
+        if (refreshRes.ok) {
+          res = await doDeleteFetch();
+        }
+      }
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.detail || 'Data wipe failed');
+        throw new Error(errJson.detail || errJson.message || 'Data wipe failed');
       }
 
-      // Download the PDF backup automatically
+      stepBadge2?.classList.add('is-done');
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `patient_records_backup_${new Date().toISOString().substring(0,10)}.pdf`;
+      a.download = `patient_records_backup_${new Date().toISOString().substring(0, 10)}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -591,6 +1112,8 @@
       document.getElementById('delete-otp').value = '';
       otpSection.style.display = 'none';
       requestOtpBtn.style.display = 'block';
+      stepBadge1?.classList.remove('is-done');
+      stepBadge2?.classList.remove('is-done');
       setTimeout(() => window.location.reload(), 1500);
     } catch (err) {
       Toast.show(err.message || 'Failed to complete delete', 'error');
@@ -606,6 +1129,8 @@
   function updateWABadges(status, isOnline = true) {
     const provBadge = document.getElementById('wa-provider-badge');
     const cardBadge = document.getElementById('wa-card-badge');
+    const heroWaText = document.getElementById('hero-wa-text');
+    const heroWaDot = document.getElementById('hero-wa-dot');
     if (!provBadge || !cardBadge) return;
 
     const setBadge = (el, text, bg, color, border) => {
@@ -618,18 +1143,26 @@
     if (!isOnline) {
       setBadge(provBadge, 'Offline', 'rgba(239, 68, 68, 0.15)', 'var(--color-error, #EF4444)', '1px solid rgba(239, 68, 68, 0.35)');
       setBadge(cardBadge, 'Service Offline', 'rgba(239, 68, 68, 0.15)', 'var(--color-error, #EF4444)', '1px solid rgba(239, 68, 68, 0.35)');
+      if (heroWaText) heroWaText.textContent = 'WhatsApp: Offline';
+      if (heroWaDot) heroWaDot.className = 'status-dot status-dot--err';
       return;
     }
 
     if (status === 'connected') {
       setBadge(provBadge, 'Connected', 'rgba(16, 185, 129, 0.15)', 'var(--color-success, #10B981)', '1px solid rgba(16, 185, 129, 0.35)');
       setBadge(cardBadge, 'Connected', 'rgba(16, 185, 129, 0.15)', 'var(--color-success, #10B981)', '1px solid rgba(16, 185, 129, 0.35)');
+      if (heroWaText) heroWaText.textContent = 'WhatsApp: Connected';
+      if (heroWaDot) heroWaDot.className = 'status-dot status-dot--ok';
     } else if (status === 'connecting') {
       setBadge(provBadge, 'Scan QR', 'rgba(245, 158, 11, 0.15)', 'var(--color-warning, #F59E0B)', '1px solid rgba(245, 158, 11, 0.35)');
       setBadge(cardBadge, 'Scan QR', 'rgba(245, 158, 11, 0.15)', 'var(--color-warning, #F59E0B)', '1px solid rgba(245, 158, 11, 0.35)');
+      if (heroWaText) heroWaText.textContent = 'WhatsApp: Scan QR';
+      if (heroWaDot) heroWaDot.className = 'status-dot status-dot--warn';
     } else {
       setBadge(provBadge, 'Disconnected', 'rgba(148, 163, 184, 0.12)', 'var(--color-ink-muted, #94A3B8)', '1px solid var(--color-border)');
       setBadge(cardBadge, 'Disconnected', 'rgba(148, 163, 184, 0.12)', 'var(--color-ink-muted, #94A3B8)', '1px solid var(--color-border)');
+      if (heroWaText) heroWaText.textContent = 'WhatsApp: Disconnected';
+      if (heroWaDot) heroWaDot.className = 'status-dot';
     }
   }
 
@@ -716,9 +1249,13 @@
     stopWAPolling();
     const statusEl = document.getElementById('wa-qr-status');
     let pollAttempts = 0;
-    const MAX_ATTEMPTS = 48; // ~2 minutes maximum
+    const MAX_ATTEMPTS = 48;
 
     async function checkQR() {
+      if (!document.getElementById('whatsapp-settings-card')) {
+        stopWAPolling();
+        return;
+      }
       pollAttempts++;
       if (pollAttempts > MAX_ATTEMPTS) {
         stopWAPolling();
@@ -744,9 +1281,7 @@
             statusEl.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span> Waiting for phone scan... QR refreshes automatically.`;
           }
         }
-      } catch (err) {
-        // service polling check
-      }
+      } catch (err) {}
     }
 
     await checkQR();
@@ -868,7 +1403,6 @@
     });
   }
 
-  // Initial WhatsApp status load
   loadWhatsAppStatus();
 })();
 </script>
@@ -878,7 +1412,7 @@
   <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="wa-test-title">
     <div class="modal-header">
       <h2 class="modal-title" id="wa-test-title">Send WhatsApp Test Message</h2>
-      <button class="modal-close" onclick="Modal.close('wa-test-modal')" aria-label="Close">
+      <button type="button" class="modal-close" data-modal-close="wa-test-modal" aria-label="Close">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
@@ -886,7 +1420,7 @@
       <p class="text-xs text-muted mb-4">Send a direct test message to verify delivery without impacting any real patients or diagnostic reports.</p>
       <div class="form-field mb-4">
         <label class="form-label" for="wa-test-phone">Recipient Mobile Number <span class="required">*</span></label>
-        <input class="form-input" type="text" id="wa-test-phone" placeholder="e.g. 9876543210" maxlength="15">
+        <input class="form-input tabular" type="text" id="wa-test-phone" placeholder="e.g. 9876543210" maxlength="15">
       </div>
       <div class="form-field mb-4">
         <label class="form-label" for="wa-test-text">Message Content</label>
@@ -894,8 +1428,8 @@
       </div>
     </div>
     <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="Modal.close('wa-test-modal')">Cancel</button>
-      <button class="btn btn-primary" id="wa-send-test-submit-btn">Send Test</button>
+      <button type="button" class="btn btn-ghost" data-modal-close="wa-test-modal">Cancel</button>
+      <button type="button" class="btn btn-primary" id="wa-send-test-submit-btn">Send Test</button>
     </div>
   </div>
 </div>

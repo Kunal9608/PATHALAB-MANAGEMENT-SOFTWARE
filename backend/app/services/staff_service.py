@@ -15,23 +15,39 @@ from sqlalchemy import or_
 
 
 def generate_staff_code(db: Session, year: int) -> str:
+    """Concurrency-safe O(1) atomic counter upsert on yearly_staff_counters."""
     from sqlalchemy import text
-    seq_name = f"staff_seq_{year}"
-    db.execute(text(f"CREATE SEQUENCE IF NOT EXISTS {seq_name} START 1"))
-    result = db.execute(text(f"SELECT nextval('{seq_name}')"))
-    seq_val = result.scalar()
     year_short = str(year)[-2:]
+    try:
+        seq_val = db.execute(
+            text(
+                "INSERT INTO yearly_staff_counters (year, last_seq, updated_at) "
+                "VALUES (:yr, 1, now()) "
+                "ON CONFLICT (year) DO UPDATE "
+                "SET last_seq = yearly_staff_counters.last_seq + 1, updated_at = now() "
+                "RETURNING last_seq"
+            ),
+            {"yr": int(year)},
+        ).scalar()
+    except Exception:
+        from backend.app.models.reliability import YearlyStaffCounter
+        row = db.query(YearlyStaffCounter).filter(YearlyStaffCounter.year == int(year)).first()
+        if row is None:
+            row = YearlyStaffCounter(year=int(year), last_seq=1)
+            db.add(row)
+            db.flush()
+            seq_val = 1
+        else:
+            row.last_seq = (row.last_seq or 0) + 1
+            db.flush()
+            seq_val = row.last_seq
     padded = str(seq_val).zfill(3)
     return f"STAFF{year_short}{padded}"
 
 
 def _gen_temp_password() -> str:
-    chars = string.ascii_letters + string.digits
-    import re
-    while True:
-        pwd = "".join(secrets.choice(chars) for _ in range(10))
-        if re.match(r"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{6,}$", pwd):
-            return pwd
+    from backend.app.core.security import generate_temp_password
+    return generate_temp_password(16)
 
 
 def create_staff(db: Session, payload, actor_user_id: uuid.UUID, background_tasks) -> dict:

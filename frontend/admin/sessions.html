@@ -72,7 +72,7 @@
       { key: 'ip_address',   label: 'IP Address',   width: '140px', render: v => `<span class="tabular">${escapeHtml(v || '—')}</span>` },
       { key: 'issued_at',    label: 'Login Time',   width: '180px', render: v => formatDateTime(v) },
       { key: null,           label: 'Action',       width: '100px', render: (_, row) => `
-        <button class="btn btn-sm btn-danger" onclick="revokeSession('${row.id}')" style="background:var(--color-error);border-color:var(--color-error);color:#fff">Revoke</button>
+        <button type="button" class="btn btn-sm btn-danger" data-revoke-session="${escapeHtml(row.id)}" style="background:var(--color-error);border-color:var(--color-error);color:#fff">Revoke</button>
       ` }
     ],
     fetchFn: async (params, options = {}) => {
@@ -110,6 +110,11 @@
       Toast.show('Failed to revoke session', 'error');
     }
   };
+
+  document.getElementById('sessions-table-container')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-revoke-session]');
+    if (btn) window.revokeSession(btn.getAttribute('data-revoke-session'));
+  });
 })();
 </script>
 </body>

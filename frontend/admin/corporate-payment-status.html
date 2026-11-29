@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+
+  <title>Corporate Payment Status — Akriti Diagnostics Center</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧪</text></svg>">
+
+  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/components.css">
+  <link rel="stylesheet" href="/assets/css/skeleton.css">
+  <link rel="stylesheet" href="/assets/css/layout.css">
+  <script src="/assets/js/theme.js"></script>
+  <style>
+    .status-wrap { max-width: 620px; margin: 24px auto; }
+    .status-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-xl, 16px);
+      padding: 26px;
+      box-shadow: var(--shadow-md);
+    }
+    .status-icon {
+      width: 50px;
+      height: 50px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 12px;
+      font-size: 22px;
+      font-weight: 700;
+    }
+    .status-icon.paid { background: var(--color-success-bg); color: var(--color-success); }
+    .status-icon.pending { background: var(--color-info-bg); color: var(--color-info); }
+    .status-icon.failed { background: var(--color-error-bg); color: var(--color-error); }
+    .kv-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin: 18px 0;
+    }
+    @media (max-width: 520px) { .kv-grid { grid-template-columns: 1fr; } }
+    .kv-box {
+      background: var(--color-surface-raised);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+    }
+    .kv-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--color-ink-muted);
+      margin-bottom: 3px;
+    }
+    .kv-val {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--color-ink);
+      word-break: break-word;
+      font-variant-numeric: tabular-nums;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <div class="sidebar-overlay" id="sidebar-overlay"></div>
+  <nav class="sidebar" id="sidebar"></nav>
+
+  <div class="main-area">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="hamburger" id="hamburger-btn" aria-label="Open menu">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <h1 class="page-heading" id="topbar-title">Corporate Payment Status</h1>
+      </div>
+    </header>
+    <div class="offline-banner" role="status"></div>
+
+    <main class="page-content">
+      <div class="status-wrap">
+        <section class="status-card" id="status-card">
+          <div style="text-align:center;color:var(--color-ink-muted)">Verifying corporate payment status with Cashfree Payment Gateway...</div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+<script src="/assets/js/toast.js"></script>
+<script src="/assets/js/modal.js"></script>
+<script src="/assets/js/cache-manager.js"></script>
+<script src="/assets/js/api-client.js"></script>
+<script src="/assets/js/shell.js"></script>
+<script>
+(async function() {
+  await Shell.init({ role: 'admin', pageTitle: 'Corporate Payment Status' });
+
+  function esc(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function fmtInr(n) {
+    return '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const linkId = (params.get('link_id') || '').trim();
+  const card = document.getElementById('status-card');
+  if (!linkId) {
+    card.innerHTML = `<h2 style="margin:0 0 8px">Invalid Payment Link</h2><p class="text-muted">No Cashfree corporate payment link ID found in URL.</p><div style="margin-top:14px"><a href="/admin/payments?tab=corporate" class="btn btn-primary btn-sm">Back to Track Payments</a></div>`;
+    return;
+  }
+
+  async function loadStatus() {
+    try {
+      const data = await API.get(`/api/payments/corporate/status?link_id=${encodeURIComponent(linkId)}`);
+      const isPaid = data.status === 'PAID';
+      const isActive = data.status === 'ACTIVE' || data.status === 'PARTIALLY_PAID';
+      const iconCls = isPaid ? 'paid' : (isActive ? 'pending' : 'failed');
+      const iconChar = isPaid ? '✓' : (isActive ? '⏳' : '!');
+      const title = isPaid
+        ? 'Corporate Payment Confirmed'
+        : (isActive ? 'Payment Verification Pending' : `Payment Link ${data.status}`);
+      const subtitle = isPaid
+        ? 'Verified with Cashfree. The Corporate Billing invoice ledger has been updated automatically.'
+        : (isActive ? 'Still awaiting payment completion on Cashfree.' : 'This Cashfree payment link is no longer active.');
+
+      card.innerHTML = `
+        <div class="status-icon ${iconCls}">${iconChar}</div>
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--color-primary);margin-bottom:4px">Cashfree Gateway · Corporate Billing</div>
+        <h2 style="margin:0 0 6px;font-size:21px;font-weight:700">${esc(title)}</h2>
+        <p class="text-muted" style="margin:0;font-size:13.5px;line-height:1.5">${esc(subtitle)}</p>
+
+        <div class="kv-grid">
+          <div class="kv-box">
+            <div class="kv-label">Organization</div>
+            <div class="kv-val">${esc(data.company_name || '—')}</div>
+          </div>
+          <div class="kv-box">
+            <div class="kv-label">Invoice Number</div>
+            <div class="kv-val mono">${esc(data.invoice_number || '—')}</div>
+          </div>
+          <div class="kv-box">
+            <div class="kv-label">${isPaid ? 'Amount Paid' : 'Payable Amount'}</div>
+            <div class="kv-val">${esc(fmtInr(isPaid ? (data.amount_paid || data.amount) : data.amount))}</div>
+          </div>
+          <div class="kv-box">
+            <div class="kv-label">Invoice Status</div>
+            <div class="kv-val" style="text-transform:uppercase">${esc((data.invoice_status || '—').replace(/_/g, ' '))}</div>
+          </div>
+          ${data.cf_payment_id ? `
+          <div class="kv-box">
+            <div class="kv-label">Cashfree Txn ID</div>
+            <div class="kv-val mono">${esc(data.cf_payment_id)}</div>
+          </div>` : ''}
+          ${data.bank_reference ? `
+          <div class="kv-box">
+            <div class="kv-label">Bank / UTR Reference</div>
+            <div class="kv-val mono">${esc(data.bank_reference)}</div>
+          </div>` : ''}
+          <div class="kv-box">
+            <div class="kv-label">Payment Link Ref</div>
+            <div class="kv-val mono">${esc(data.link_id)}</div>
+          </div>
+          <div class="kv-box">
+            <div class="kv-label">Remaining Invoice Balance</div>
+            <div class="kv-val">${data.invoice_outstanding_amount != null ? esc(fmtInr(data.invoice_outstanding_amount)) : '—'}</div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:8px">
+          <a href="/admin/payments?tab=corporate" class="btn btn-primary btn-sm">Track Corporate Payments</a>
+          <a href="/admin/corporate-billing" class="btn btn-secondary btn-sm">Open Corporate Billing</a>
+          <button type="button" class="btn btn-ghost btn-sm" id="refresh-status-btn">Refresh</button>
+        </div>
+      `;
+      document.getElementById('refresh-status-btn')?.addEventListener('click', loadStatus);
+    } catch (err) {
+      card.innerHTML = `<h2 style="margin:0 0 8px">Unable to Verify Payment</h2><p class="text-muted">${esc(err.message)}</p><div style="margin-top:14px"><a href="/admin/payments?tab=corporate" class="btn btn-primary btn-sm">Back to Track Payments</a></div>`;
+    }
+  }
+
+  await loadStatus();
+})();
+</script>
+</body>
+</html>

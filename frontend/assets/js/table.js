@@ -37,8 +37,38 @@ class DataTable {
     this.items = [];
     this.filters = {};
     this.loading = false;
+    this._pendingLoad = null;
+    this._activeLoadPromise = null;
+    this._watchedPrefixes = new Set();
+    this._mutationTimer = null;
+    this._lastLoadTimestamp = 0;
 
     this._buildShell();
+    this._bindMutationAutoRefresh();
+  }
+
+  _bindMutationAutoRefresh() {
+    if (typeof window === 'undefined' || this._mutationBound) return;
+    this._mutationBound = true;
+    window.addEventListener('akriti:data-mutated', (e) => {
+      if (this.unmounted || !this.container || !document.contains(this.container)) return;
+      const prefixes = (e && e.detail && Array.isArray(e.detail.prefixes)) ? e.detail.prefixes : [];
+      if (!prefixes.length || this._watchedPrefixes.size === 0) return;
+
+      const matches = Array.from(this._watchedPrefixes).some(wp =>
+        prefixes.some(mp => wp === mp || wp.startsWith(mp + '/') || mp.startsWith(wp + '/'))
+      );
+      if (!matches) return;
+
+      if (this._mutationTimer) clearTimeout(this._mutationTimer);
+      this._mutationTimer = setTimeout(() => {
+        this._mutationTimer = null;
+        if (this.unmounted || !this.container || !document.contains(this.container)) return;
+        // Skip if a manual load/refresh already started after the mutation
+        if (Date.now() - this._lastLoadTimestamp < 120) return;
+        this.refresh({ keepPage: true, silent: true });
+      }, 30);
+    });
   }
 
   _buildShell() {
@@ -76,7 +106,17 @@ class DataTable {
 
   async load(extraFilters = {}, options = {}) {
     if (this.unmounted || !this.container || !document.contains(this.container)) return;
-    if (this.loading) return;
+    if (this._mutationTimer) {
+      clearTimeout(this._mutationTimer);
+      this._mutationTimer = null;
+    }
+    this._lastLoadTimestamp = Date.now();
+
+    if (this.loading) {
+      this._pendingLoad = { extraFilters, options };
+      return this._activeLoadPromise;
+    }
+
     this.loading = true;
     if (!options.silent && this.tbody) {
       this.tbody.innerHTML = this._skeletonRows(6);
@@ -89,26 +129,53 @@ class DataTable {
       ...extraFilters,
     };
 
-    try {
-      const result = await this.fetchFn(params, options);
-      if (!this.container || !document.contains(this.container)) return;
-      this.items = result.items || [];
-      this.total = result.total || 0;
-      this._renderRows(this.items);
-      this._renderPagination();
-    } catch (err) {
-      if (!this.container || !document.contains(this.container)) return;
-      if (this.tbody) {
-        this.tbody.innerHTML = `
-          <tr><td colspan="${this.columns.length}" class="table-empty">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            Failed to load data.
-          </td></tr>
-        `;
-      }
-    } finally {
-      this.loading = false;
+    let unobserve = null;
+    if (typeof window !== 'undefined' && window.API && typeof window.API.registerFetchObserver === 'function') {
+      unobserve = window.API.registerFetchObserver((fetchedPath, _m, isReadOnly) => {
+        if (isReadOnly && fetchedPath) {
+          this._watchedPrefixes.add(fetchedPath);
+        }
+      });
     }
+
+    const run = async () => {
+      try {
+        const result = await this.fetchFn(params, options);
+        if (!this.container || !document.contains(this.container)) return;
+        this.items = result.items || [];
+        this.total = result.total || 0;
+        const maxPages = Math.max(1, Math.ceil(this.total / this.pageSize));
+        if (this.page > 1 && this.items.length === 0 && this.total > 0) {
+          this.page = maxPages;
+          this._pendingLoad = { extraFilters, options: { ...options, silent: true } };
+          return;
+        }
+        this._renderRows(this.items);
+        this._renderPagination();
+      } catch (err) {
+        if (!this.container || !document.contains(this.container)) return;
+        if (this.tbody) {
+          this.tbody.innerHTML = `
+            <tr><td colspan="${this.columns.length}" class="table-empty">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              Failed to load data.
+            </td></tr>
+          `;
+        }
+      } finally {
+        if (unobserve) unobserve();
+        this.loading = false;
+        this._activeLoadPromise = null;
+        if (this._pendingLoad) {
+          const next = this._pendingLoad;
+          this._pendingLoad = null;
+          this.load(next.extraFilters, next.options);
+        }
+      }
+    };
+
+    this._activeLoadPromise = run();
+    return this._activeLoadPromise;
   }
 
   _renderRows(items) {
@@ -187,10 +254,12 @@ class DataTable {
     this.page = 1;
   }
 
-  refresh() {
+  refresh(options = {}) {
     if (this.unmounted) return;
-    this.page = 1;
-    this.load();
+    if (options.keepPage === false) {
+      this.page = 1;
+    }
+    return this.load({}, { silent: options.silent === true });
   }
 }
 
@@ -206,6 +275,8 @@ function statusBadge(status) {
     'under_process':    ['badge-warning', 'Processing'],
     'partial_release':  ['badge-warning', 'Partial Release'],
     'report_ready':     ['badge-success', 'Report Ready'],
+    'cancelled':        ['badge-danger-solid', 'Cancelled'],
+    'refunded':         ['badge-warning', 'Refunded'],
     'paid':             ['badge-success', 'Paid'],
     'partial':          ['badge-warning', 'Partial'],
     'due':              ['badge-error',   'Due'],

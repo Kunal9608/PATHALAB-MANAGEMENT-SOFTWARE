@@ -119,6 +119,52 @@ def enqueue_offline_patient(
     return cached_record
 
 
+def mark_as_failed(
+    db: Session,
+    record: CachedPatientRegistration,
+    current_user: User,
+    failure_reason: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Preserve an enqueued registration directly in FAILED state for user recovery
+    (e.g. online payment succeeded, but user navigated away or network dropped before save).
+    """
+    if record.owner_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Failed cached record not found")
+
+    if record.status == "SUCCESS" and record.permanent_patient_id:
+        patient = db.query(Patient).filter(Patient.id == record.permanent_patient_id).first()
+        if patient:
+            return {
+                "status": "SUCCESS",
+                "patient_id": str(patient.id),
+                "patient_code": patient.patient_code,
+                "temp_ref_id": record.temp_ref_id,
+                "message": "Patient already synchronized.",
+            }
+
+    reason_text = (failure_reason or "Online payment succeeded, but patient registration was not completed.").strip()[:500]
+    record.status = "FAILED"
+    record.failure_reason = reason_text
+    record.last_attempt_at = datetime.now(timezone.utc)
+    db.commit()
+
+    audit_service.log(
+        db, "offline_patient.paid_unsaved_captured",
+        actor_user_id=current_user.id,
+        entity_type="offline_registration",
+        entity_id=record.id,
+        after={"temp_ref_id": record.temp_ref_id, "reason": reason_text},
+    )
+
+    return {
+        "status": "FAILED",
+        "id": str(record.id),
+        "temp_ref_id": record.temp_ref_id,
+        "failure_reason": record.failure_reason,
+    }
+
+
 def process_single_registration(
     db: Session,
     record: CachedPatientRegistration,
@@ -159,6 +205,10 @@ def process_single_registration(
             raw_data["test_ids"] = [uuid.UUID(str(tid)) for tid in raw_data["test_ids"]]
         if "doctor_id" in raw_data and raw_data["doctor_id"]:
             raw_data["doctor_id"] = uuid.UUID(str(raw_data["doctor_id"]))
+        if "payment_attempt_id" in raw_data and not raw_data["payment_attempt_id"]:
+            raw_data["payment_attempt_id"] = None
+        if raw_data.get("payment_mode") == "upi":
+            raw_data["payment_mode"] = "qr"
 
         # Check for idempotent recovery: did this exact cached record already commit in PostgreSQL earlier?
         if record.permanent_patient_id:
@@ -284,9 +334,11 @@ def retry_failed_registration(
         p_data = dict(record.patient_data or {})
         if payload.get("force_duplicate"):
             p_data["force_duplicate"] = True
+        if payload.get("duplicate_override_reason"):
+            p_data["duplicate_override_reason"] = str(payload["duplicate_override_reason"]).strip()
         if "patient_data" in payload and isinstance(payload["patient_data"], dict):
             p_data.update(payload["patient_data"])
-        for k in ("name", "mobile", "age", "gender", "doctor_id", "test_ids", "sample_date", "total_amount", "discount_amount", "amount_paid", "payment_mode"):
+        for k in ("name", "mobile", "age", "gender", "doctor_id", "test_ids", "sample_date", "total_amount", "discount_amount", "amount_paid", "payment_mode", "payment_attempt_id", "registration_draft_id"):
             if k in payload:
                 p_data[k] = payload[k]
         record.patient_data = p_data

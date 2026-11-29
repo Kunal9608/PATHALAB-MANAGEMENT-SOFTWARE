@@ -27,6 +27,8 @@ def create_offline_patient(
     If synchronization fails, preserves the record in FAILED state for owner recovery.
     """
     temp_ref_id = payload.get("temp_ref_id") or x_temp_ref_id
+    save_as_failed = bool(payload.pop("save_as_failed", False))
+    failure_reason = payload.pop("failure_reason", None)
     cached_record = offline_patient_service.enqueue_offline_patient(
         db,
         patient_data=payload,
@@ -34,6 +36,11 @@ def create_offline_patient(
         idempotency_key=idempotency_key,
         temp_ref_id=temp_ref_id,
     )
+
+    if save_as_failed:
+        return offline_patient_service.mark_as_failed(
+            db, cached_record, current_user, failure_reason=failure_reason
+        )
 
     # Process synchronization
     result = offline_patient_service.process_single_registration(db, cached_record, current_user)

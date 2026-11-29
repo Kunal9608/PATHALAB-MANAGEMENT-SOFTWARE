@@ -17,6 +17,17 @@ REPORTS_DIR = Path("uploads/reports")
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
+def assert_patient_not_cancelled(patient: Patient, action: str = "enter results or release reports") -> None:
+    """Block any result entry, report upload, download, or release when a patient order is cancelled."""
+    status_val = patient.status.value if hasattr(patient.status, "value") else str(patient.status or "")
+    if status_val == "cancelled":
+        reason = getattr(patient, "refund_reason", None)
+        reason_note = f" ({reason})" if reason else ""
+        raise ValueError(
+            f"Cannot {action}: patient order is cancelled & refunded{reason_note}."
+        )
+
+
 def generate_safe_filename(original_filename: str, prefix: str) -> str:
     import re
     import os
@@ -30,16 +41,26 @@ def upload_report(db: Session, patient_id: uuid.UUID, file_bytes: bytes,
                   filename: str, uploader_id: uuid.UUID, background_tasks,
                   reason: Optional[str] = None, force: bool = False, source: str = "manual",
                   partial_release: bool = False) -> dict:
-    """FR-7.1 — Upload report PDF, compute hash, update patient status."""
-    # Acquire row-level lock on patient to serialize concurrent report uploads and avoid race in version allocation
-    patient = db.query(Patient).filter(Patient.id == patient_id).with_for_update().first()
-    if not patient:
-        raise ValueError("Patient not found")
+    """
+    FR-7.1 — Upload report PDF with storage/quarantine I/O executed OUTSIDE row lock.
+    Acquires short patient row lock only for version allocation & transactional state updates.
+    """
+    from backend.app.core.upload_security import (
+        stage_file_in_quarantine,
+        promote_quarantined_file,
+        cleanup_quarantined_file,
+    )
+    from backend.app.core.storage import delete_file_object
+    from backend.app.services import background_jobs
 
-    # Compute verification hash (SHA-256 of file content)
+    # 1. Unlocked pre-checks + SHA-256 verification before external storage I/O
+    patient_preview = db.query(Patient).filter(Patient.id == patient_id, Patient.deleted_at.is_(None)).first()
+    if not patient_preview:
+        raise ValueError("Patient not found")
+    assert_patient_not_cancelled(patient_preview, "upload report")
+
     verification_hash = hashlib.sha256(file_bytes).hexdigest()
 
-    # Check for identical duplicate file content
     if not force:
         existing = db.query(Report).options(joinedload(Report.uploader)).filter(
             Report.patient_id == patient_id,
@@ -49,27 +70,16 @@ def upload_report(db: Session, patient_id: uuid.UUID, file_bytes: bytes,
             uploader_name = existing.uploader.name if existing.uploader else "Unknown"
             raise ValueError(f"DUPLICATE_REPORT:An identical report was already uploaded as Version {existing.version} by {uploader_name}.")
 
-    # 1. Private Quarantine Staging before approval
-    from backend.app.core.upload_security import (
-        stage_file_in_quarantine,
-        promote_quarantined_file,
-        cleanup_quarantined_file,
-    )
-    from backend.app.core.storage import delete_file_object
+    # Release any implicit read transaction before quarantine & S3 object promotion
+    db.rollback()
 
+    # 2. Private Quarantine Staging + Canonical Promotion OUTSIDE any database lock!
     upload_id = uuid.uuid4().hex
     quarantine_path = stage_file_in_quarantine(file_bytes, upload_id=upload_id, context="reports")
+    safe_filename = generate_safe_filename(filename, f"{patient_preview.patient_code}_{upload_id[:6]}")
     db_file_path = None
 
     try:
-        # Mark previous reports as not latest (within transaction; rolls back if failure occurs)
-        db.query(Report).filter(Report.patient_id == patient_id).update({"is_latest": False})
-
-        # Get version number
-        version = db.query(Report).filter(Report.patient_id == patient_id).count() + 1
-        safe_filename = generate_safe_filename(filename, f"{patient.patient_code}_v{version}")
-
-        # 2. Promote from quarantine to canonical private storage with exact-digest verification
         db_file_path = promote_quarantined_file(
             quarantine_path=quarantine_path,
             target_folder="reports",
@@ -77,6 +87,42 @@ def upload_report(db: Session, patient_id: uuid.UUID, file_bytes: bytes,
             expected_sha256=verification_hash,
             content_type="application/pdf"
         )
+    except Exception:
+        cleanup_quarantined_file(quarantine_path)
+        raise
+
+    # 3. Short transactional lock ONLY for database version numbering, insert & durable notification job
+    try:
+        patient_q = db.query(Patient).filter(Patient.id == patient_id, Patient.deleted_at.is_(None))
+        try:
+            patient = patient_q.with_for_update().first()
+        except Exception:
+            patient = patient_q.first()
+        if not patient:
+            raise ValueError("Patient not found")
+        assert_patient_not_cancelled(patient, "upload report")
+
+        if not force:
+            existing_locked = db.query(Report).options(joinedload(Report.uploader)).filter(
+                Report.patient_id == patient_id,
+                Report.verification_hash == verification_hash
+            ).first()
+            if existing_locked:
+                uploader_name = existing_locked.uploader.name if existing_locked.uploader else "Unknown"
+                raise ValueError(
+                    f"DUPLICATE_REPORT:An identical report was already uploaded as Version {existing_locked.version} by {uploader_name}."
+                )
+
+        db.query(Report).filter(Report.patient_id == patient_id).update({"is_latest": False})
+        max_ver = (
+            db.query(Report.version)
+            .filter(Report.patient_id == patient_id)
+            .order_by(Report.version.desc())
+            .limit(1)
+            .scalar()
+            or 0
+        )
+        version = int(max_ver) + 1
 
         report = Report(
             patient_id=patient_id,
@@ -92,11 +138,9 @@ def upload_report(db: Session, patient_id: uuid.UUID, file_bytes: bytes,
         db.add(report)
         db.flush()
 
-        # Update patient status
         target_status = PatientStatusEnum.partial_release if partial_release else PatientStatusEnum.report_ready
         patient_repo.update_patient(db, patient_id, status=target_status)
 
-        # Log report upload in patient status history
         from backend.app.models.patient_status_history import PatientStatusHistory
         history = PatientStatusHistory(
             patient_id=patient_id,
@@ -109,43 +153,47 @@ def upload_report(db: Session, patient_id: uuid.UUID, file_bytes: bytes,
         audit_service.log(db, "report.upload", actor_user_id=uploader_id,
                           entity_type="report", entity_id=report.id,
                           after={"patient_code": patient.patient_code, "version": version})
+
+        from backend.app.config import settings
+        recipient = settings.MAIL_FROM or settings.MAIL_USERNAME or "lab@akriti.com"
+        attachment_name = f"report_{patient.patient_code}.pdf"
+        reg_date_str = (
+            patient.sample_date.strftime("%d %b %Y") if patient.sample_date
+            else (patient.created_at.strftime("%d %b %Y") if getattr(patient, "created_at", None) else "")
+        )
+        background_jobs.enqueue_job(
+            db,
+            "notify_report_ready",
+            {
+                "recipient": recipient,
+                "patient_name": patient.name,
+                "patient_code": patient.patient_code,
+                "age": patient.age,
+                "registered_date": reg_date_str,
+                "file_path": db_file_path,
+                "attachment_name": attachment_name,
+                "mobile": patient.mobile,
+                "report_id": str(report.id),
+            },
+            idempotency_key=f"notify_report_ready:{report.id}",
+        )
+
         db.commit()
     except Exception as exc:
         db.rollback()
-        # Compensating cleanup: purge temporary quarantine object and newly promoted file on failure
         cleanup_quarantined_file(quarantine_path)
         if db_file_path:
             delete_file_object(db_file_path)
         raise exc
+
     try:
         from backend.app.core import copilot_cache
         copilot_cache.invalidate_patient_sync(str(patient.patient_code))
     except Exception:
         pass
 
-    # Notify using BackgroundTasks (fire-and-forget)
-    from backend.app.config import settings
-    recipient = settings.MAIL_FROM or settings.MAIL_USERNAME or "lab@akriti.com"
-    attachment_name = f"report_{patient.patient_code}.pdf"
-    reg_date_str = (
-        patient.sample_date.strftime("%d %b %Y") if patient.sample_date
-        else (patient.created_at.strftime("%d %b %Y") if getattr(patient, "created_at", None) else "")
-    )
-    background_tasks.add_task(
-        notification_service.notify,
-        "report_ready",
-        recipient,
-        {
-            "patient_name": patient.name,
-            "patient_code": patient.patient_code,
-            "age": patient.age,
-            "registered_date": reg_date_str,
-            "attachment_bytes": file_bytes,
-            "attachment_name": attachment_name,
-            "mobile": patient.mobile,
-            "report_id": str(report.id),
-        }
-    )
+    if background_tasks is not None:
+        background_tasks.add_task(background_jobs.process_pending_jobs, 5)
 
     return {
         "id": str(report.id),
@@ -220,6 +268,7 @@ def generate_and_save_structured_report(db: Session, patient_id: uuid.UUID, uplo
     patient = patient_repo.get_by_id(db, patient_id)
     if not patient:
         raise ValueError("Patient not found")
+    assert_patient_not_cancelled(patient, "generate structured report")
 
     if not test_notes_map:
         test_notes_map = {}
@@ -300,6 +349,7 @@ def generate_patient_report_pdf_bytes(db: Session, patient_id: uuid.UUID, letter
     patient = patient_repo.get_by_id(db, patient_id)
     if not patient:
         raise ValueError("Patient not found")
+    assert_patient_not_cancelled(patient, "generate structured report")
 
     all_results = db.query(PatientTestResult).options(
         joinedload(PatientTestResult.parameter)

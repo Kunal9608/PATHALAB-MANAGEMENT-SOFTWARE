@@ -44,6 +44,26 @@ def get_by_code(db: Session, patient_code: str) -> Optional[Patient]:
     return db.query(Patient).filter(Patient.patient_code == patient_code).first()
 
 
+def _encode_patient_cursor(created_at: datetime, patient_id: uuid.UUID) -> str:
+    import base64
+    ts_str = created_at.isoformat() if created_at else ""
+    raw = f"{ts_str}|{patient_id}".encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii")
+
+
+def _decode_patient_cursor(cursor: str) -> Optional[Tuple[datetime, uuid.UUID]]:
+    import base64
+    try:
+        raw = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("utf-8")
+        ts_str, pid_str = raw.split("|", 1)
+        dt = datetime.fromisoformat(ts_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt, uuid.UUID(pid_str)
+    except Exception:
+        return None
+
+
 def list_patients(
     db: Session,
     q: Optional[str] = None,
@@ -54,7 +74,16 @@ def list_patients(
     collected_by: Optional[uuid.UUID] = None,  # for view_scope enforcement
     page: int = 1,
     page_size: int = 20,
-) -> Tuple[List[Patient], int]:
+    cursor: Optional[str] = None,
+    include_exact_total: bool = False,
+) -> Tuple[List[Patient], int, Optional[str], bool, bool]:
+    """
+    50M-scale keyset cursor + bounded offset patient listing.
+    Returns (items, total, next_cursor, has_more, total_is_estimated).
+    """
+    from sqlalchemy import tuple_, text
+    from fastapi import HTTPException
+
     query = (
         db.query(Patient)
         .options(
@@ -66,51 +95,109 @@ def list_patients(
         .filter(Patient.deleted_at.is_(None))
     )
 
-    # 2. Base query for count (NO joinedload to prevent expensive joins)
     count_query = db.query(func.count(Patient.id)).filter(Patient.deleted_at.is_(None))
+    has_filters = False
 
     if q:
-        # Use prefix search if exact code/phone/name or wildcard
-        search = f"{q}%" if not q.startswith("%") else q
-        flt = or_(
-            Patient.name.ilike(search),
-            Patient.mobile.ilike(search),
-            Patient.patient_code.ilike(search),
-        )
+        has_filters = True
+        raw_q = q.strip()
+        upper_q = raw_q.upper()
+        lower_q = raw_q.lower()
+        if raw_q.startswith("%"):
+            # Explicit substring scan falls back to GIN trigram indexes
+            flt = or_(
+                Patient.name.ilike(raw_q),
+                Patient.mobile.ilike(raw_q),
+                Patient.patient_code.ilike(raw_q),
+            )
+        elif upper_q.startswith("PAT") or upper_q.startswith("TMP"):
+            # SARGable prefix scan on patient_code B-tree text_pattern_ops index
+            flt = Patient.patient_code.like(f"{upper_q}%")
+        elif raw_q.isdigit():
+            # SARGable prefix scan on mobile B-tree text_pattern_ops index
+            flt = Patient.mobile.like(f"{raw_q}%")
+        else:
+            # SARGable functional lower(name) prefix scan on text_pattern_ops B-tree index
+            flt = func.lower(Patient.name).like(f"{lower_q}%")
         query = query.filter(flt)
         count_query = count_query.filter(flt)
 
     if doctor_id:
+        has_filters = True
         query = query.filter(Patient.doctor_id == doctor_id)
         count_query = count_query.filter(Patient.doctor_id == doctor_id)
 
     if date_from:
+        has_filters = True
         start_dt = datetime.combine(date_from, datetime.min.time())
         query = query.filter(Patient.created_at >= start_dt)
         count_query = count_query.filter(Patient.created_at >= start_dt)
 
     if date_to:
+        has_filters = True
         end_dt = datetime.combine(date_to, datetime.max.time())
         query = query.filter(Patient.created_at <= end_dt)
         count_query = count_query.filter(Patient.created_at <= end_dt)
 
     if status:
+        has_filters = True
         query = query.filter(Patient.status == status)
         count_query = count_query.filter(Patient.status == status)
 
     if collected_by:  # view_scope = own enforcement — server-side
+        has_filters = True
         query = query.filter(Patient.collected_by == collected_by)
         count_query = count_query.filter(Patient.collected_by == collected_by)
 
-    # Accurate total count directly using indexed Patient.id count query without artificial truncation
-    total = count_query.scalar() or 0
-    items = (
-        query.order_by(desc(Patient.created_at))
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-        .all()
-    )
-    return items, total
+    total_is_estimated = False
+    if not has_filters and not include_exact_total:
+        try:
+            est = db.execute(
+                text("SELECT COALESCE(reltuples::bigint, 0) FROM pg_class WHERE relname = 'patients'")
+            ).scalar()
+            if est is not None and int(est) > 50000:
+                total = int(est)
+                total_is_estimated = True
+            else:
+                total = int(count_query.scalar() or 0)
+        except Exception:
+            total = int(count_query.scalar() or 0)
+    else:
+        if include_exact_total:
+            total = int(count_query.scalar() or 0)
+        else:
+            id_sub = count_query.with_entities(Patient.id).limit(1001).subquery()
+            total = int(db.query(func.count()).select_from(id_sub).scalar() or 0)
+            if total > 1000:
+                total = 1000
+                total_is_estimated = True
+
+    ordered = query.order_by(desc(Patient.created_at), desc(Patient.id))
+
+    if cursor:
+        decoded = _decode_patient_cursor(cursor)
+        if not decoded:
+            raise HTTPException(status_code=400, detail="Invalid pagination cursor")
+        c_ts, c_id = decoded
+        ordered = ordered.filter(tuple_(Patient.created_at, Patient.id) < (c_ts, c_id))
+        rows = ordered.limit(page_size + 1).all()
+    else:
+        if (page - 1) * page_size > 10000:
+            raise HTTPException(
+                status_code=400,
+                detail="Deep offset pagination beyond 10,000 rows is disabled at scale; pass keyset 'cursor' instead.",
+            )
+        rows = ordered.offset((page - 1) * page_size).limit(page_size + 1).all()
+
+    has_more = len(rows) > page_size
+    items = rows[:page_size]
+    next_cursor = None
+    if has_more and items:
+        last_item = items[-1]
+        if last_item.created_at is not None:
+            next_cursor = _encode_patient_cursor(last_item.created_at, last_item.id)
+
+    return items, total, next_cursor, has_more, total_is_estimated
 
 
 def search_by_mobile(db: Session, mobile: str, collected_by: Optional[uuid.UUID] = None) -> List[Patient]:
@@ -153,73 +240,75 @@ def delete_patient_tests(db: Session, patient_id: uuid.UUID):
 
 def get_today_stats(db: Session):
     today = date.today()
-    start_of_day = datetime.combine(today, datetime.min.time()).replace(tzinfo=timezone.utc)
-    end_of_day = datetime.combine(today, datetime.max.time()).replace(tzinfo=timezone.utc)
-
-    # Count & sum computed inside SQL in one fast query matching sample_date or created_at UTC
+    # SARGable equality on sample_date utilizes covering Index-Only Scan idx_patients_sample_date_cover
     stats = db.query(
         func.count(Patient.id),
-        func.sum(Patient.amount_paid)
+        func.sum(Patient.amount_paid),
     ).filter(
-        or_(
-            Patient.sample_date == today,
-            and_(Patient.created_at >= start_of_day, Patient.created_at <= end_of_day)
-        ),
-        Patient.deleted_at.is_(None)
+        Patient.sample_date == today,
+        Patient.deleted_at.is_(None),
+        Patient.status != PatientStatusEnum.cancelled,
     ).first()
 
-    # pyrefly: ignore [unsupported-operation]
+    from sqlalchemy import text
     count = stats[0] or 0
-    # pyrefly: ignore [unsupported-operation]
     revenue = float(stats[1] or 0)
 
-    pending = db.query(Patient).filter(
-        Patient.status.in_([PatientStatusEnum.sample_collected, PatientStatusEnum.under_process]),
-        Patient.deleted_at.is_(None)
-    ).count()
+    try:
+        agg_row = db.execute(
+            text(
+                "SELECT COALESCE(SUM(pending_count), 0), COALESCE(SUM(outstanding_due), 0.00) "
+                "FROM patient_global_summary"
+            )
+        ).first()
+        pending = int(agg_row[0] or 0) if agg_row else 0
+        due = float(agg_row[1] or 0.0) if agg_row else 0.0
+    except Exception:
+        pending = db.query(func.count(Patient.id)).filter(
+            Patient.status.in_([PatientStatusEnum.sample_collected, PatientStatusEnum.under_process]),
+            Patient.deleted_at.is_(None),
+        ).scalar() or 0
+        due = db.query(func.sum(Patient.total_amount - Patient.discount_amount - Patient.amount_paid)).filter(
+            Patient.deleted_at.is_(None),
+            Patient.status != PatientStatusEnum.cancelled,
+            Patient.amount_paid < (Patient.total_amount - Patient.discount_amount),
+        ).scalar() or 0
 
-    due = db.query(func.sum(Patient.total_amount - Patient.discount_amount - Patient.amount_paid)).filter(
-        Patient.deleted_at.is_(None),
-        Patient.amount_paid < (Patient.total_amount - Patient.discount_amount)
-    ).scalar() or 0
-
-    return {"revenue": revenue, "count": count, "pending": pending, "due": float(due)}
+    return {"revenue": revenue, "count": int(count), "pending": int(pending), "due": float(due)}
 
 
 def generate_patient_code(db: Session, year: int) -> str:
     """
-    Generate sequential Patient ID based strictly on committed patients.
-    Guarantees no gaps: failed or uncommitted registrations never consume a code.
-    Protected by PostgreSQL transaction advisory lock to prevent race conditions.
+    O(1) concurrency-safe sequential Patient ID via atomic yearly_patient_counters upsert.
+    Eliminates 50M full-table/prefix MAX() scans; rolls back atomically on transaction abort.
     """
     from sqlalchemy import text
     year_short = str(year)[-2:]
-    lock_id = (year * 10007) % 2147483647
 
     try:
-        # Acquire transaction-scoped advisory lock (released automatically on commit or rollback)
-        db.execute(text(f"SELECT pg_advisory_xact_lock({lock_id})"))
-        
-        # Query highest committed sequence number for this year in active patients
-        res = db.execute(text(f"""
-            SELECT COALESCE(MAX(CAST(NULLIF(SUBSTRING(patient_code FROM 6), '') AS INTEGER)), 0)
-            FROM patients
-            WHERE patient_code LIKE 'PAT{year_short}%'
-        """)).scalar()
-        seq_val = (res or 0) + 1
-    except Exception:
-        # Fallback for SQLite / unit tests
-        from backend.app.models.patient import Patient
-        max_code = db.query(func.max(Patient.patient_code)).filter(
-            Patient.patient_code.like(f"PAT{year_short}%")
+        seq_val = db.execute(
+            text(
+                "INSERT INTO yearly_patient_counters (year, last_seq, updated_at) "
+                "VALUES (:yr, 1, now()) "
+                "ON CONFLICT (year) DO UPDATE "
+                "SET last_seq = yearly_patient_counters.last_seq + 1, updated_at = now() "
+                "RETURNING last_seq"
+            ),
+            {"yr": int(year)},
         ).scalar()
-        if max_code and len(max_code) >= 6:
-            try:
-                seq_val = int(max_code[5:]) + 1
-            except ValueError:
-                seq_val = 1
-        else:
+    except Exception:
+        # Dialect fallback for SQLite unit tests
+        from backend.app.models.reliability import YearlyPatientCounter
+        row = db.query(YearlyPatientCounter).filter(YearlyPatientCounter.year == int(year)).first()
+        if row is None:
+            row = YearlyPatientCounter(year=int(year), last_seq=1)
+            db.add(row)
+            db.flush()
             seq_val = 1
+        else:
+            row.last_seq = (row.last_seq or 0) + 1
+            db.flush()
+            seq_val = row.last_seq
 
     padded = str(seq_val).zfill(4)
     return f"PAT{year_short}{padded}"

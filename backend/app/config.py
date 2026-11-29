@@ -5,7 +5,11 @@ Loads all configuration from environment variables / .env file.
 from pydantic_settings import BaseSettings
 from pydantic import field_validator, model_validator
 from typing import List, Set, ClassVar, Optional
+from pathlib import Path
 import os
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+ROOT_ENV_FILE = str(ROOT_DIR / ".env")
 
 
 class Settings(BaseSettings):
@@ -230,8 +234,18 @@ class Settings(BaseSettings):
     LLM_TOP_P: float = 0.95
     LLM_MAX_TOKENS: int = 600
 
-    COPILOT_LIMIT_ADMIN: int = 10
-    COPILOT_LIMIT_STAFF: int = 5
+    # Global Distributed AI Admission Controller (Mandatory 100 req / rolling 60s)
+    AI_GLOBAL_LIMIT_PER_WINDOW: int = 100
+    AI_GLOBAL_WINDOW_SECONDS: int = 60
+    AI_MAX_QUEUE_SIZE: int = 500
+    AI_MAX_QUEUE_WAIT_SECONDS: int = 90
+    AI_MAX_INFLIGHT: int = 20
+    AI_PROVIDER_MAX_INFLIGHT: int = 12
+    AI_PER_USER_LIMIT_ADMIN: int = 100
+    AI_PER_USER_LIMIT_STAFF: int = 60
+
+    COPILOT_LIMIT_ADMIN: int = 100
+    COPILOT_LIMIT_STAFF: int = 60
 
     GROQ_API_KEY: str = ""
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
@@ -310,7 +324,10 @@ class Settings(BaseSettings):
     ENABLE_CLAMAV: bool = False
     CLAMAV_HOST: str = "localhost"
     CLAMAV_PORT: int = 3310
-    CLAMAV_REQUIRED_IN_PROD: bool = False
+    CLAMAV_REQUIRED_IN_PROD: bool = True
+
+    # Trusted Reverse Proxies (CIDR list allowed to supply X-Forwarded-For)
+    TRUSTED_PROXY_CIDRS: str = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 
     # Environment
     ENVIRONMENT: str = "development"
@@ -357,6 +374,57 @@ class Settings(BaseSettings):
     WHATSAPP_MESSAGE_TIMEOUT_SECONDS: int = 15
     WHATSAPP_MAX_RETRIES: int = 3
 
+    # Cashfree Payment Gateway (Merchant-Hosted UPI QR)
+    CASHFREE_ENV: str = "sandbox"  # sandbox | production
+    CASHFREE_CLIENT_ID: str = ""
+    CASHFREE_CLIENT_SECRET: str = ""
+    CASHFREE_API_VERSION: str = "2025-01-01"
+    CASHFREE_ORDER_EXPIRY_MINUTES: int = 30
+    CASHFREE_WEBHOOK_URL: str = ""
+    APP_PUBLIC_BASE_URL: str = "http://localhost:8000"
+
+    @field_validator("CASHFREE_ENV", mode="after")
+    @classmethod
+    def normalize_cashfree_env(cls, v: str) -> str:
+        cleaned = (v or "sandbox").strip().lower()
+        if cleaned in ("prod", "live", "production"):
+            return "production"
+        if cleaned in ("sandbox", "test", "uat"):
+            return "sandbox"
+        raise ValueError("CASHFREE_ENV must be either 'sandbox' or 'production'")
+
+    @model_validator(mode="after")
+    def validate_cashfree_mode_consistency(self):
+        cid = (self.CASHFREE_CLIENT_ID or "").strip()
+        csec = (self.CASHFREE_CLIENT_SECRET or "").strip()
+        # Prevent accidental mixing of obvious Cashfree test markers in production mode
+        if cid and csec and self.CASHFREE_ENV == "production":
+            if cid.upper().startswith("TEST") or "SANDBOX" in cid.upper():
+                raise ValueError(
+                    "Sandbox Cashfree Client ID cannot be used when CASHFREE_ENV=production."
+                )
+        return self
+
+    @property
+    def cashfree_base_url(self) -> str:
+        return "https://api.cashfree.com/pg" if self.CASHFREE_ENV == "production" else "https://sandbox.cashfree.com/pg"
+
+    @property
+    def cashfree_configured(self) -> bool:
+        cid = (self.CASHFREE_CLIENT_ID or "").strip()
+        csec = (self.CASHFREE_CLIENT_SECRET or "").strip()
+        placeholders = {"", "your_test_app_id", "your_test_secret_key", "your_cashfree_client_id", "your_cashfree_client_secret"}
+        return cid.lower() not in placeholders and csec.lower() not in placeholders
+
+    def require_cashfree_config(self) -> None:
+        if not self.cashfree_configured:
+            raise ValueError(
+                "Cashfree Payment Gateway credentials are not configured. "
+                "Set CASHFREE_CLIENT_ID and CASHFREE_CLIENT_SECRET in the root .env file."
+            )
+        if not (self.CASHFREE_API_VERSION or "").strip():
+            raise ValueError("CASHFREE_API_VERSION must be configured (e.g. 2025-01-01).")
+
     # CORS
     ALLOWED_ORIGINS: str = (
         "http://localhost:8000,"
@@ -383,7 +451,7 @@ class Settings(BaseSettings):
         return self.is_production
 
     class Config:
-        env_file = ".env"
+        env_file = ROOT_ENV_FILE
         env_file_encoding = "utf-8"
         extra = "ignore"
 

@@ -10,25 +10,60 @@ from backend.app.services import audit_service
 from backend.app.schemas.patient import PatientCreate, PatientUpdate
 from backend.app.models.patient import PatientStatusEnum
 
-def _check_duplicates(db: Session, mobile: str, sample_date: date, test_ids: List[uuid.UUID], exclude_patient_id: Optional[uuid.UUID] = None, force_duplicate: bool = False):
+def _check_duplicates(
+    db: Session,
+    mobile: str,
+    sample_date: date,
+    test_ids: List[uuid.UUID],
+    exclude_patient_id: Optional[uuid.UUID] = None,
+    force_duplicate: bool = False,
+    actor_user_id: Optional[uuid.UUID] = None,
+    duplicate_override_reason: Optional[str] = None,
+):
+    import hashlib
+    from sqlalchemy import text
     from backend.app.models.patient import Patient
     from backend.app.models.patient_test import PatientTest
     from backend.app.models.test import Test
+    from backend.app.models.user import User, RoleEnum
     from fastapi import HTTPException
-    
+
+    if force_duplicate:
+        caller = db.query(User).filter(User.id == actor_user_id).first() if actor_user_id else None
+        caller_role = getattr(getattr(caller, "role", None), "value", getattr(caller, "role", None))
+        if caller_role != RoleEnum.admin.value and caller_role != RoleEnum.admin:
+            raise HTTPException(
+                status_code=403,
+                detail="Only administrators can override duplicate patient warnings",
+            )
+        clean_reason = (duplicate_override_reason or "").strip()
+        if len(clean_reason) < 5:
+            raise HTTPException(
+                status_code=400,
+                detail="duplicate_override_reason (min 5 characters) is required when force_duplicate=true",
+            )
+
+    # Scoped per-mobile transaction advisory lock serializes concurrent registrations for same phone only
+    try:
+        norm_mobile = str(mobile or "").strip()
+        mobile_lock_id = int(hashlib.sha256(norm_mobile.encode("utf-8")).hexdigest()[:12], 16) % 2147483647
+        db.execute(text("SELECT pg_advisory_xact_lock(:lk)"), {"lk": mobile_lock_id})
+    except Exception:
+        pass
+
     # 1. Real-time duplicate detection: same mobile within 24 hours
-    if not force_duplicate:
-        time_threshold = datetime.now(timezone.utc) - timedelta(hours=24)
-        recent_query = db.query(Patient).filter(
-            Patient.mobile == mobile,
-            Patient.created_at >= time_threshold,
-            Patient.deleted_at.is_(None)
-        )
-        if exclude_patient_id:
-            recent_query = recent_query.filter(Patient.id != exclude_patient_id)
-            
-        recent_patient = recent_query.order_by(Patient.created_at.desc()).first()
-        if recent_patient:
+    time_threshold = datetime.now(timezone.utc) - timedelta(hours=24)
+    recent_query = db.query(Patient).filter(
+        Patient.mobile == mobile,
+        Patient.created_at >= time_threshold,
+        Patient.deleted_at.is_(None)
+    )
+    if exclude_patient_id:
+        recent_query = recent_query.filter(Patient.id != exclude_patient_id)
+
+    recent_patient = recent_query.order_by(Patient.created_at.desc()).first()
+    if recent_patient:
+        if not force_duplicate:
             existing_info = {
                 "id": str(recent_patient.id),
                 "name": recent_patient.name,
@@ -43,8 +78,21 @@ def _check_duplicates(db: Session, mobile: str, sample_date: date, test_ids: Lis
                     "existing_patient": existing_info
                 }
             )
+        audit_service.log(
+            db,
+            "patient.duplicate_override",
+            actor_user_id=actor_user_id,
+            entity_type="patient",
+            entity_id=recent_patient.id,
+            after={
+                "mobile": mobile,
+                "reason": (duplicate_override_reason or "").strip(),
+                "sample_date": str(sample_date),
+                "conflicting_patient_id": str(recent_patient.id),
+            },
+        )
 
-    # 2. Existing check: same day, same tests
+    # 2. Same day, same tests check
     query = db.query(Patient).filter(
         Patient.mobile == mobile,
         Patient.sample_date == sample_date,
@@ -64,7 +112,20 @@ def _check_duplicates(db: Session, mobile: str, sample_date: date, test_ids: Lis
             dup_test_ids = [d.test_id for d in duplicates]
             dup_tests = db.query(Test).filter(Test.id.in_(dup_test_ids)).all()
             dup_names = ", ".join([str(t.name) for t in dup_tests])
-            raise ValueError(f"Patient with mobile {mobile} has already booked test(s) ({dup_names}) on this day")
+            if not force_duplicate:
+                raise ValueError(f"Patient with mobile {mobile} has already booked test(s) ({dup_names}) on this day")
+            audit_service.log(
+                db,
+                "patient.duplicate_override",
+                actor_user_id=actor_user_id,
+                entity_type="patient",
+                after={
+                    "mobile": mobile,
+                    "reason": (duplicate_override_reason or "").strip(),
+                    "sample_date": str(sample_date),
+                    "overlapping_tests": dup_names,
+                },
+            )
 
 
 def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UUID,
@@ -79,13 +140,21 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
 
     # Check same-day same-test duplicates for the patient (by contact number)
     sample_date = payload.sample_date or date.today()
-    _check_duplicates(db, payload.mobile, sample_date, payload.test_ids, force_duplicate=payload.force_duplicate)
+    _check_duplicates(
+        db,
+        payload.mobile,
+        sample_date,
+        payload.test_ids,
+        force_duplicate=payload.force_duplicate,
+        actor_user_id=current_user_id,
+        duplicate_override_reason=getattr(payload, "duplicate_override_reason", None),
+    )
 
-    from decimal import Decimal
+    from decimal import Decimal, ROUND_HALF_UP
 
-    total_amount = Decimal(sum(price_map.values()))
-    amount_paid = Decimal(str(payload.amount_paid or 0))
-    discount_amount = Decimal(str(payload.discount_amount or 0))
+    total_amount = sum((Decimal(str(v)) for v in price_map.values()), Decimal("0.00")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    amount_paid = Decimal(str(payload.amount_paid or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    discount_amount = Decimal(str(payload.discount_amount or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     if discount_amount < 0:
         raise ValueError("Discount amount cannot be negative")
@@ -111,6 +180,102 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
             commission_pct = Decimal(str(doc.commission_pct))
             commission_amount = round(effective_total * (commission_pct / Decimal(100)), 2)
 
+    # Enforce gateway / late-payment / Cash-conflict safety BEFORE acquiring sequential counter lock
+    verified_payment_attempt = None
+    reg_draft_id = getattr(payload, "registration_draft_id", None)
+    req_payment_attempt_id = getattr(payload, "payment_attempt_id", None)
+    if reg_draft_id is not None or req_payment_attempt_id is not None or (
+        amount_paid > 0 and payload.payment_mode == "qr"
+    ):
+        from backend.app.config import settings as _cfg
+        from backend.app.models.user import User as _User
+        from backend.app.models.payment import PaymentAttempt as _PaymentAttempt, resolve_clinic_id as _resolve_clinic_id
+        from backend.app.services import payment_service as _pay_svc
+        from fastapi import HTTPException as _HTTPExc
+
+        caller_user = db.query(_User).filter(_User.id == current_user_id).first()
+        clinic_id = _resolve_clinic_id(caller_user)
+
+        if reg_draft_id:
+            _pay_svc._acquire_draft_lock(db, clinic_id, reg_draft_id)
+
+        if amount_paid > 0 and payload.payment_mode == "cash" and reg_draft_id:
+            draft_attempts = (
+                db.query(_PaymentAttempt)
+                .filter(
+                    _PaymentAttempt.clinic_id == clinic_id,
+                    _PaymentAttempt.registration_draft_id == reg_draft_id,
+                )
+                .order_by(_PaymentAttempt.created_at.desc())
+                .with_for_update()
+                .all()
+            )
+            reconciled_any = False
+            for att in draft_attempts:
+                if att.status in ("CREATED", "PENDING") and _cfg.cashfree_configured:
+                    _pay_svc._reconcile_locked_attempt(db, att, actor_user_id=current_user_id)
+                    reconciled_any = True
+            success_att = next((a for a in draft_attempts if a.status == "SUCCESS" and not a.overpayment_flag), None)
+            if success_att is not None:
+                if reconciled_any:
+                    db.commit()
+                raise _HTTPExc(
+                    status_code=409,
+                    detail={
+                        "code": "UPI_ALREADY_PAID",
+                        "message": "A Cashfree UPI payment has already succeeded for this registration. Finalize with the verified UPI payment instead of Cash.",
+                        "payment_attempt_id": str(success_att.id),
+                    },
+                )
+            active_att = next((a for a in draft_attempts if a.status in ("CREATED", "PENDING")), None)
+            if active_att is not None:
+                if reconciled_any:
+                    db.commit()
+                raise _HTTPExc(
+                    status_code=409,
+                    detail={
+                        "code": "ACTIVE_UPI_PENDING",
+                        "message": "An active Cashfree UPI QR order is still pending. Verify payment status or cancel the pending UPI QR before saving as Cash.",
+                        "payment_attempt_id": str(active_att.id),
+                    },
+                )
+
+        if req_payment_attempt_id is not None:
+            verified_payment_attempt = (
+                db.query(_PaymentAttempt)
+                .filter(_PaymentAttempt.id == req_payment_attempt_id)
+                .with_for_update()
+                .first()
+            )
+            if not verified_payment_attempt:
+                raise _HTTPExc(status_code=404, detail="Referenced Cashfree payment attempt was not found")
+            if verified_payment_attempt.clinic_id != clinic_id:
+                raise _HTTPExc(status_code=403, detail="Cross-clinic payment attempt rejected")
+            if verified_payment_attempt.status in ("CREATED", "PENDING") and _cfg.cashfree_configured:
+                _pay_svc._reconcile_locked_attempt(db, verified_payment_attempt, actor_user_id=current_user_id)
+            if verified_payment_attempt.status != "SUCCESS":
+                raise _HTTPExc(
+                    status_code=402,
+                    detail=f"Cashfree UPI payment is not verified as SUCCESS (current status: {verified_payment_attempt.status}).",
+                )
+            if payload.payment_mode != "qr":
+                raise _HTTPExc(status_code=400, detail="payment_mode must be 'qr' when finalizing a Cashfree UPI payment")
+            if Decimal(str(verified_payment_attempt.amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) != amount_paid:
+                raise _HTTPExc(
+                    status_code=400,
+                    detail="Paid amount does not match the verified Cashfree payment amount.",
+                )
+            if verified_payment_attempt.patient_id is not None:
+                raise _HTTPExc(
+                    status_code=409,
+                    detail="This Cashfree payment has already been linked to a registered patient.",
+                )
+        elif amount_paid > 0 and payload.payment_mode == "qr" and (reg_draft_id is not None or _cfg.cashfree_configured):
+            raise _HTTPExc(
+                status_code=400,
+                detail="Verified Cashfree UPI payment is required before registering with QR / UPI mode.",
+            )
+
     # Generate sequential Patient ID ONLY after all validations pass, right before DB insertion
     year = date.today().year
     patient_code = patient_repo.generate_patient_code(db, year)
@@ -131,9 +296,14 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
         discount_amount=float(discount_amount),
         amount_paid=float(amount_paid),
         payment_mode=payload.payment_mode if amount_paid > 0 else None,
+        payment_attempt_id=verified_payment_attempt.id if verified_payment_attempt is not None else None,
         referred_doctor_commission_pct=float(commission_pct),
         referred_doctor_commission_amount=float(commission_amount),
     )
+    if verified_payment_attempt is not None:
+        verified_payment_attempt.patient_id = patient.id
+        verified_payment_attempt.invoice_ref = patient_code
+        db.flush()
 
     # Insert patient_tests with price snapshot
     for test_id in payload.test_ids:
@@ -165,6 +335,7 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
     due_amt = float(patient.amount_due) if hasattr(patient, "amount_due") else max(0.0, net_payable - paid_amt)
     reg_date_str = patient.sample_date.strftime("%d %b %Y") if patient.sample_date else date.today().strftime("%d %b %Y")
 
+    pm_val = getattr(patient.payment_mode, "value", patient.payment_mode) or getattr(payload, "payment_mode", None) or ""
     if background_tasks:
         background_tasks.add_task(
             notification_service.notify,
@@ -184,16 +355,22 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
                 "paid_amount": paid_amt,
                 "due_amount": due_amt,
                 "registered_date": reg_date_str,
+                "payment_mode": str(pm_val),
+                "cf_payment_id": getattr(verified_payment_attempt, "cf_payment_id", None) if verified_payment_attempt is not None else None,
+                "cashfree_order_id": getattr(verified_payment_attempt, "cashfree_order_id", None) if verified_payment_attempt is not None else None,
+                "bank_reference": getattr(verified_payment_attempt, "bank_reference", None) if verified_payment_attempt is not None else None,
             }
         )
 
+    db.flush()
+    response_payload = _patient_to_dict(db, patient)
     db.commit()
     try:
         from backend.app.core import copilot_cache
         copilot_cache.invalidate_patient_sync(patient_code)
     except Exception:
         pass
-    return _patient_to_dict(db, patient)
+    return response_payload
 
 
 def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
@@ -211,12 +388,20 @@ def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
     new_test_ids = payload.test_ids if payload.test_ids is not None else [t.test_id for t in (patient.patient_tests or [])]
 
     if payload.mobile is not None or payload.sample_date is not None or payload.test_ids is not None:
-        # pyrefly: ignore [bad-argument-type]
-        _check_duplicates(db, new_mobile, new_sample_date, new_test_ids, exclude_patient_id=patient.id, force_duplicate=payload.force_duplicate)
+        _check_duplicates(
+            db,
+            new_mobile,
+            new_sample_date,
+            new_test_ids,
+            exclude_patient_id=patient.id,
+            force_duplicate=payload.force_duplicate,
+            actor_user_id=current_user_id,
+            duplicate_override_reason=getattr(payload, "duplicate_override_reason", None),
+        )
 
-    # Remove force_duplicate from update_data so it doesn't try to save it to DB
-    if "force_duplicate" in update_data:
-        update_data.pop("force_duplicate")
+    # Remove non-column override fields from update_data so it doesn't try to save them to DB
+    update_data.pop("force_duplicate", None)
+    update_data.pop("duplicate_override_reason", None)
 
     from backend.app.models.user import User, RoleEnum
     from fastapi import HTTPException
@@ -302,6 +487,9 @@ def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
 
     new_status = update_data.get("status")
     if new_status and new_status != patient.status:
+        curr_status = patient.status.value if hasattr(patient.status, "value") else str(patient.status or "")
+        if curr_status == "cancelled":
+            raise ValueError("Order is cancelled and refunded. Patient status cannot be modified.")
         if patient.status == PatientStatusEnum.report_ready or str(patient.status) == "report_ready":
             raise ValueError("Status cannot be modified once the report is released (report_ready).")
         extra_info = {}
@@ -366,7 +554,7 @@ def get_patient(db: Session, patient_id: uuid.UUID) -> dict:
 
 
 def list_patients(db: Session, current_user, **kwargs) -> dict:
-    """FR-6.1 — view_scope enforcement happens here in the service."""
+    """FR-6.1 — view_scope enforcement + 50M-scale keyset cursor pagination."""
     from backend.app.models.user import RoleEnum, ViewScopeEnum
 
     # Server-side scope enforcement — cannot be bypassed
@@ -375,18 +563,21 @@ def list_patients(db: Session, current_user, **kwargs) -> dict:
 
     page = kwargs.pop("page", 1)
     page_size = min(kwargs.pop("page_size", 20), 100)
-    if kwargs.get("q"):
-        page_size = 3
 
-    items, total = patient_repo.list_patients(db, page=page, page_size=page_size, **kwargs)
-    total_pages = (total + page_size - 1) // page_size
+    items, total, next_cursor, has_more, total_is_estimated = patient_repo.list_patients(
+        db, page=page, page_size=page_size, **kwargs
+    )
+    total_pages = max(1, (total + page_size - 1) // page_size)
 
     return {
         "items": [_patient_to_dict(db, p) for p in items],
         "total": total,
+        "total_is_estimated": total_is_estimated,
         "page": page,
         "page_size": page_size,
         "total_pages": total_pages,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
     }
 
 
@@ -523,7 +714,12 @@ def _patient_to_dict(db: Session, patient, include_history: bool = False) -> dic
         "amount_paid": float(patient.amount_paid or 0),
         "amount_due": float(patient.amount_due or 0),
         "payment_mode": patient.payment_mode,
+        "payment_attempt_id": str(patient.payment_attempt_id) if getattr(patient, "payment_attempt_id", None) else None,
         "payment_status": patient.payment_status,
+        "refunded_amount": float(getattr(patient, "refunded_amount", None) or 0.0),
+        "refund_status": getattr(patient, "refund_status", None),
+        "refund_reason": getattr(patient, "refund_reason", None),
+        "refunded_at": patient.refunded_at.isoformat() if getattr(patient, "refunded_at", None) else None,
         "referred_doctor_commission_pct": float(patient.referred_doctor_commission_pct or 0.0),
         "referred_doctor_commission_amount": float(patient.referred_doctor_commission_amount or 0.0),
         "status": patient.status.value if hasattr(patient.status, 'value') else str(patient.status),

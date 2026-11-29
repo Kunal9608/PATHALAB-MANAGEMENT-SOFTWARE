@@ -169,13 +169,16 @@ Thumbs.db
 *.swo
 *~
 
-# Project uploads and generated documents
+# Project uploads, encrypted vault blobs, and generated documents
 # Patient uploads, signatures, PDFs, and report temp files should not be version controlled
 uploads/
 **/uploads/
+storage/
+**/storage/
 *.pdf
 *.xlsx
 *.csv
+*.enc
 temp/
 node_modules/
 
@@ -200,6 +203,7 @@ WHATSAPP/service/session/
 
 # Scratch test directory
 scratch/
+docs/
 
 # Agent configuration & IDE skills
 .agents/
@@ -215,3 +219,11 @@ brain/
 MARKIFY-FACE-RECOGNITION/
 dump.rdb
 *.zip
+
+# Test artifacts, Playwright, linters & local certs
+playwright-report/
+test-results/
+.playwright/
+.ruff_cache/
+*.pem
+*.key

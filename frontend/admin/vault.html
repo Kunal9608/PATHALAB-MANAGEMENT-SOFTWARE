@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <title>Important Documents — Akriti Diagnostics Center</title>
+  <title>Important Documents Vault — Akriti Diagnostics Center</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔐</text></svg>">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
@@ -14,227 +14,344 @@
   <script src="/assets/js/theme.js"></script>
 
   <style>
-    /* ── Locked State Card ────────────────────────────────────── */
+    /* ── Locked Security Gate ─────────────────────────────────────────────── */
+    .vault-lock-stage {
+      min-height: calc(100vh - 140px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 12px;
+    }
     .locked-state-card {
-      max-width: 460px;
-      margin: 48px auto;
-      padding: 40px 36px;
-      background: var(--surface, #0B0E17);
-      border: 1px solid var(--border, #1C2438);
-      border-radius: var(--radius-xl, 18px);
-      box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04);
+      width: 100%;
+      max-width: 470px;
+      padding: 36px 32px;
+      background:
+        radial-gradient(circle at 50% -18%, rgba(21, 88, 201, 0.16), transparent 60%),
+        var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      box-shadow: 0 24px 56px -14px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.03);
       text-align: center;
       position: relative;
-      transition: border-color var(--transition-base), box-shadow var(--transition-base);
+      overflow: hidden;
     }
-    [data-theme="light"] .locked-state-card {
-      background: var(--surface, #ECEEF2);
-      border-color: #C0C0C0;
-      box-shadow: 0 16px 36px rgba(42, 42, 42, 0.10);
+    :root:not([data-theme="dark"]) .locked-state-card {
+      background:
+        radial-gradient(circle at 50% -18%, rgba(21, 88, 201, 0.08), transparent 60%),
+        #FFFFFF;
+      border-color: #CBD5E1;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.08);
     }
     .locked-badge-pill {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
       padding: 5px 14px;
       border-radius: 999px;
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
-      background: rgba(21, 88, 201, 0.16);
-      border: 1px solid rgba(21, 88, 201, 0.4);
-      color: #93C5FD;
-      margin-bottom: 22px;
-    }
-    [data-theme="light"] .locked-badge-pill {
-      background: rgba(21, 88, 201, 0.09);
-      border-color: rgba(21, 88, 201, 0.25);
-      color: #1558C9;
+      letter-spacing: 0.07em;
+      background: rgba(21, 88, 201, 0.15);
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      color: var(--color-primary);
+      margin-bottom: 20px;
     }
     .locked-icon-wrapper {
-      width: 72px;
-      height: 72px;
-      border-radius: 50%;
-      background: radial-gradient(circle, rgba(21, 88, 201, 0.25) 0%, rgba(21, 88, 201, 0.06) 70%);
-      border: 1.5px solid rgba(212, 255, 36, 0.42);
-      color: #93C5FD;
+      width: 74px;
+      height: 74px;
+      border-radius: 22px;
+      background: linear-gradient(145deg, rgba(21, 88, 201, 0.22), rgba(21, 88, 201, 0.05));
+      border: 1.5px solid rgba(212, 255, 36, 0.45);
+      color: var(--color-primary);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      margin-bottom: 20px;
-      box-shadow: 0 0 28px rgba(21, 88, 201, 0.24);
+      margin-bottom: 18px;
+      box-shadow: 0 10px 30px rgba(21, 88, 201, 0.22);
     }
-    [data-theme="light"] .locked-icon-wrapper {
-      background: radial-gradient(circle, rgba(21, 88, 201, 0.12) 0%, rgba(21, 88, 201, 0.02) 70%);
-      border-color: rgba(21, 88, 201, 0.28);
-      color: #1558C9;
-      box-shadow: 0 0 20px rgba(21, 88, 201, 0.08);
+    :root:not([data-theme="dark"]) .locked-icon-wrapper {
+      border-color: rgba(21, 88, 201, 0.35);
+      box-shadow: 0 8px 22px rgba(21, 88, 201, 0.12);
     }
     .locked-title {
       font-family: var(--font-display, sans-serif);
       font-size: 22px;
-      font-weight: 700;
-      color: var(--ink, #F4F6FB);
+      font-weight: 800;
+      color: var(--color-ink);
       margin: 0 0 8px 0;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.015em;
     }
     .locked-desc {
       font-size: 13.5px;
-      color: var(--ink-muted, #A3AEBE);
-      line-height: 1.6;
-      margin: 0 0 28px 0;
+      color: var(--color-ink-muted);
+      line-height: 1.55;
+      margin: 0 0 20px 0;
+    }
+    .crypto-pillars {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+    .crypto-pillar {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--color-border);
+      color: var(--color-ink-muted);
     }
     .input-wrap-relative {
       position: relative;
       width: 100%;
     }
     .vault-password-input {
-      background: var(--surface-input, #06080E) !important;
-      color: var(--ink, #F4F6FB) !important;
-      border: 1.5px solid var(--border, #1C2438) !important;
-      border-radius: var(--radius-md, 8px) !important;
+      background: var(--surface-input) !important;
+      color: var(--color-ink) !important;
+      border: 1.5px solid var(--color-border) !important;
+      border-radius: var(--radius-md, 10px) !important;
       height: 46px !important;
-      font-size: 15px !important;
-      padding: 0 44px 0 16px !important;
+      font-size: 14.5px !important;
+      padding: 0 44px 0 14px !important;
       width: 100% !important;
       box-sizing: border-box !important;
       transition: border-color var(--transition-fast), box-shadow var(--transition-fast) !important;
       outline: none !important;
     }
-    .vault-password-input::placeholder {
-      color: var(--ink-faint, #6E7A91) !important;
-    }
     .vault-password-input:focus {
-      border-color: var(--accent-volt, #D4FF24) !important;
-      box-shadow: 0 0 0 3px rgba(212, 255, 36, 0.18) !important;
-    }
-    [data-theme="light"] .vault-password-input {
-      background: #FFFFFF !important;
-      color: #2A2A2A !important;
-      border-color: #C0C0C0 !important;
-    }
-    [data-theme="light"] .vault-password-input:focus {
-      border-color: #1558C9 !important;
-      box-shadow: 0 0 0 3px rgba(21, 88, 201, 0.14) !important;
+      border-color: var(--primary-action) !important;
+      box-shadow: 0 0 0 3px var(--accent-volt-tint, rgba(21, 88, 201, 0.18)) !important;
     }
     .pw-toggle-btn {
       position: absolute;
-      right: 12px;
+      right: 10px;
       top: 50%;
       transform: translateY(-50%);
       background: none;
       border: none;
       padding: 6px;
       cursor: pointer;
-      color: var(--ink-faint, #6E7A91);
+      color: var(--color-ink-faint);
       display: flex;
       align-items: center;
       justify-content: center;
-      border-radius: 4px;
-      transition: color var(--transition-fast), background var(--transition-fast);
+      border-radius: 6px;
     }
     .pw-toggle-btn:hover {
-      color: var(--ink, #F4F6FB);
-      background: rgba(255, 255, 255, 0.06);
+      color: var(--color-ink);
+      background: var(--surface-elevated);
+    }
+    .vault-inline-error {
+      display: none;
+      margin-bottom: 12px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--color-error-tint);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: var(--color-error);
+      text-align: left;
+    }
+    .vault-capslock-hint {
+      display: none;
+      margin-top: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--color-warning);
     }
     .btn-unlock {
-      background: linear-gradient(135deg, #D4FF24 0%, #BCE810 100%) !important;
-      color: #030407 !important;
+      background: var(--primary-action) !important;
+      color: var(--on-primary, #030407) !important;
       height: 46px !important;
       font-size: 14.5px !important;
       font-weight: 700 !important;
-      border-radius: var(--radius-md, 8px) !important;
+      border-radius: var(--radius-md, 10px) !important;
       border: none !important;
-      box-shadow: 0 4px 16px rgba(212, 255, 36, 0.28) !important;
+      box-shadow: 0 6px 20px rgba(212, 255, 36, 0.22) !important;
       cursor: pointer !important;
       display: inline-flex !important;
       align-items: center !important;
       justify-content: center !important;
       gap: 8px !important;
       width: 100% !important;
-      transition: background var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast) !important;
+      transition: transform var(--transition-fast), box-shadow var(--transition-fast), opacity var(--transition-fast) !important;
     }
-    .btn-unlock:hover {
-      background: linear-gradient(135deg, #E2FF59 0%, #D4FF24 100%) !important;
-      box-shadow: 0 6px 20px rgba(212, 255, 36, 0.4) !important;
-      transform: translateY(-1px) !important;
+    :root:not([data-theme="dark"]) .btn-unlock {
+      box-shadow: 0 6px 18px rgba(21, 88, 201, 0.24) !important;
     }
-    [data-theme="light"] .btn-unlock {
-      background: linear-gradient(135deg, #1558C9 0%, #0F44A3 100%) !important;
-      color: #ffffff !important;
-      box-shadow: 0 4px 14px rgba(21, 88, 201, 0.28) !important;
+    .btn-unlock:hover { transform: translateY(-1px) !important; }
+    .btn-unlock:disabled { opacity: 0.65 !important; cursor: not-allowed !important; transform: none !important; }
+
+    /* ── Unlocked Header + Stats ──────────────────────────────────────────── */
+    .vault-hero-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 18px 22px;
+      background:
+        linear-gradient(120deg, rgba(21, 88, 201, 0.14) 0%, transparent 55%),
+        var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg, 14px);
+      margin-bottom: 18px;
     }
-    [data-theme="light"] .btn-unlock:hover {
-      background: linear-gradient(135deg, #1D68E5 0%, #1558C9 100%) !important;
-      box-shadow: 0 6px 18px rgba(21, 88, 201, 0.36) !important;
+    .vault-live-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--color-success-tint);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: var(--color-success);
+      margin-bottom: 6px;
     }
-    .btn-unlock:active {
-      transform: scale(0.99) translateY(0) !important;
+    .vault-live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--color-success);
+      box-shadow: 0 0 8px var(--color-success);
     }
-    .btn-unlock:disabled {
-      opacity: 0.65 !important;
-      cursor: not-allowed !important;
-      transform: none !important;
+    .vault-hero-title {
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--color-ink);
+      margin: 0 0 2px 0;
+    }
+    .vault-hero-sub {
+      font-size: 12.5px;
+      color: var(--color-ink-muted);
+      margin: 0;
+    }
+    .vault-hero-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
     }
 
-    /* ── Banner ──────────────────────────────────────────────── */
-    .vault-banner {
-      background: rgba(13, 148, 136, 0.08);
-      border: 1px solid rgba(13, 148, 136, 0.25);
-      border-radius: var(--radius-lg);
-      padding: 16px 20px;
-      margin-bottom: 24px;
-      display: flex;
-      align-items: flex-start;
+    .vault-stats-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 14px;
+      margin-bottom: 18px;
     }
-    .vault-banner svg {
+    @media (max-width: 900px) {
+      .vault-stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .vault-stats-row { grid-template-columns: 1fr; }
+    }
+    .vault-stat-card {
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg, 12px);
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .vault-stat-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       flex-shrink: 0;
-      color: var(--color-primary);
+    }
+    .vault-stat-val {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--color-ink);
+      line-height: 1.15;
+    }
+    .vault-stat-lbl {
+      font-size: 11.5px;
+      color: var(--color-ink-muted);
       margin-top: 2px;
     }
+
+    /* ── Zero-Knowledge Banner ────────────────────────────────────────────── */
+    .vault-banner {
+      background: var(--color-primary-tint);
+      border: 1px solid rgba(96, 165, 250, 0.28);
+      border-radius: var(--radius-lg, 12px);
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .vault-banner-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .vault-banner-left svg {
+      flex-shrink: 0;
+      color: var(--color-primary);
+    }
     .vault-banner-content h4 {
-      font-size: var(--text-sm);
-      font-weight: 600;
+      font-size: 12.5px;
+      font-weight: 700;
       color: var(--color-ink);
-      margin-bottom: 4px;
+      margin: 0 0 2px 0;
     }
     .vault-banner-content p {
-      font-size: var(--text-xs);
-      color: var(--color-ink-light);
-      line-height: 1.5;
+      font-size: 11.5px;
+      color: var(--color-ink-muted);
+      line-height: 1.45;
       margin: 0;
     }
 
-    /* ── Filter Chips ────────────────────────────────────────── */
+    /* ── Filter & Search Bar ──────────────────────────────────────────────── */
     .vault-controls {
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 22px;
+      margin-bottom: 18px;
+      padding: 12px 14px;
+      background: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-lg, 12px);
     }
     .vault-filters {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
     }
     .filter-chip {
-      padding: 6px 14px;
-      border-radius: var(--radius-pill);
+      padding: 5px 12px;
+      border-radius: var(--radius-pill, 999px);
       border: 1px solid var(--color-border);
-      background: var(--color-surface);
-      font-size: var(--text-xs);
-      font-weight: 500;
-      color: var(--color-ink-light);
+      background: var(--surface-elevated);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--color-ink-muted);
       cursor: pointer;
       transition: all var(--transition-fast);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
     }
     .filter-chip:hover {
       border-color: var(--color-primary);
-      color: var(--color-primary);
+      color: var(--color-ink);
     }
     .filter-chip.active {
       background: var(--primary-action);
@@ -242,18 +359,59 @@
       border-color: var(--primary-action);
       font-weight: 700;
     }
+    .chip-count {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.16);
+      color: inherit;
+    }
+    .filter-chip.active .chip-count {
+      background: rgba(0, 0, 0, 0.16);
+    }
 
-    /* ── Grid & Cards ────────────────────────────────────────── */
+    .vault-right-tools {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .vault-seg-group {
+      display: inline-flex;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--surface-input);
+    }
+    .vault-seg-btn {
+      padding: 5px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: none;
+      background: transparent;
+      color: var(--color-ink-muted);
+      cursor: pointer;
+    }
+    .vault-seg-btn.active {
+      background: var(--color-primary-tint);
+      color: var(--color-primary);
+    }
+
+    /* ── Grid & List Cards ────────────────────────────────────────────────── */
     .vault-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-      gap: 20px;
+      gap: 16px;
+    }
+    .vault-grid.list-mode {
+      grid-template-columns: 1fr;
+      gap: 10px;
     }
     .vault-card {
       background: var(--color-surface);
       border: 1px solid var(--color-border);
-      border-radius: var(--radius-lg);
-      padding: 20px;
+      border-radius: var(--radius-lg, 14px);
+      padding: 18px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -261,65 +419,203 @@
     }
     .vault-card:hover {
       transform: translateY(-2px);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
-      border-color: rgba(13, 148, 136, 0.4);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.2);
+      border-color: rgba(96, 165, 250, 0.45);
     }
+    .vault-grid.list-mode .vault-card {
+      flex-direction: row;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 14px 18px;
+    }
+    .vault-grid.list-mode .vault-card:hover {
+      transform: none;
+    }
+    .vault-grid.list-mode .vault-card-main {
+      flex: 1;
+      min-width: 240px;
+    }
+    .vault-grid.list-mode .vault-card-body {
+      display: none;
+    }
+    .vault-grid.list-mode .vault-card-header {
+      margin-bottom: 0;
+    }
+    .vault-grid.list-mode .vault-card-footer {
+      border-top: none;
+      padding-top: 0;
+      margin-top: 0;
+      gap: 8px;
+    }
+
     .vault-card-header {
       display: flex;
       align-items: flex-start;
-      gap: 14px;
-      margin-bottom: 14px;
+      gap: 12px;
+      margin-bottom: 12px;
     }
     .vault-card-icon {
-      width: 44px;
-      height: 44px;
-      border-radius: var(--radius-md);
-      background: rgba(13, 148, 136, 0.12);
-      color: var(--color-primary);
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
     }
-    .vault-card-title {
-      font-size: var(--text-base);
-      font-weight: 600;
-      color: var(--color-ink);
-      word-break: break-word;
-      line-height: 1.4;
-      margin: 0 0 6px 0;
-    }
-    .vault-card-meta {
-      font-size: 11px;
-      color: var(--color-ink-lighter);
+    .vault-icon-doc { background: rgba(21, 88, 201, 0.16); color: #60A5FA; border: 1px solid rgba(96, 165, 250, 0.25); }
+    .vault-icon-note { background: rgba(168, 85, 247, 0.14); color: #C084FC; border: 1px solid rgba(192, 132, 252, 0.25); }
+    .vault-icon-fin { background: rgba(16, 185, 129, 0.14); color: #34D399; border: 1px solid rgba(52, 211, 153, 0.25); }
+    .vault-icon-legal { background: rgba(245, 158, 11, 0.14); color: #FBBF24; border: 1px solid rgba(251, 191, 36, 0.25); }
+    :root:not([data-theme="dark"]) .vault-icon-doc { color: #1558C9; border-color: rgba(21, 88, 201, 0.28); }
+    :root:not([data-theme="dark"]) .vault-icon-note { color: #7C3AED; border-color: rgba(124, 58, 237, 0.25); }
+    :root:not([data-theme="dark"]) .vault-icon-fin { color: #059669; border-color: rgba(5, 150, 105, 0.25); }
+    :root:not([data-theme="dark"]) .vault-icon-legal { color: #D97706; border-color: rgba(217, 119, 6, 0.28); }
+
+    .vault-card-title-row {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 5px;
+    }
+    .vault-card-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--color-ink);
+      word-break: break-word;
+      line-height: 1.35;
+      margin: 0;
+    }
+    .vault-type-pill {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 2px 7px;
+      border-radius: 5px;
+      text-transform: uppercase;
+      background: var(--surface-elevated);
+      border: 1px solid var(--color-border);
+      color: var(--color-ink-muted);
+    }
+    .vault-card-meta {
+      font-size: 11.5px;
+      color: var(--color-ink-faint);
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
     }
     .vault-card-body {
-      font-size: var(--text-xs);
-      color: var(--color-ink-light);
-      margin-bottom: 16px;
+      font-size: 12.5px;
+      color: var(--color-ink-muted);
+      margin-bottom: 14px;
       line-height: 1.5;
-      background: rgba(0, 0, 0, 0.18);
-      padding: 12px 14px;
-      border-radius: var(--radius-md);
+      background: var(--surface-input);
+      padding: 11px 13px;
+      border-radius: var(--radius-md, 8px);
       border: 1px solid var(--color-border);
-      max-height: 110px;
+      max-height: 108px;
       overflow-y: auto;
       white-space: pre-wrap;
       word-break: break-word;
     }
-    [data-theme="light"] .vault-card-body {
-      background: var(--color-bg);
+    .vault-doc-meta-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
     }
     .vault-card-footer {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding-top: 14px;
+      gap: 8px;
+      padding-top: 12px;
       border-top: 1px solid var(--color-border);
       margin-top: auto;
+    }
+
+    /* ── Drag-Drop File Zone ──────────────────────────────────────────────── */
+    .vault-dropzone {
+      border: 2px dashed var(--color-border);
+      border-radius: 12px;
+      padding: 20px 16px;
+      text-align: center;
+      cursor: pointer;
+      background: var(--surface-input);
+      transition: border-color var(--transition-fast), background var(--transition-fast);
+    }
+    .vault-dropzone:hover,
+    .vault-dropzone.dragover {
+      border-color: var(--primary-action);
+      background: var(--color-primary-tint);
+    }
+    .vault-file-pill {
+      display: none;
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--color-border);
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .vault-progress-track {
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-elevated);
+      overflow: hidden;
+    }
+    .vault-progress-fill {
+      height: 100%;
+      width: 45%;
+      border-radius: 999px;
+      background: var(--primary-action);
+      transition: width 260ms ease;
+    }
+
+    .note-template-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .note-tpl-btn {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--color-border);
+      background: var(--surface-elevated);
+      color: var(--color-ink-muted);
+      cursor: pointer;
+    }
+    .note-tpl-btn:hover {
+      border-color: var(--color-primary);
+      color: var(--color-ink);
+    }
+
+    /* ── Modals (Always Fit 720p Viewports) ──────────────────────────────── */
+    .vault-modal-dialog {
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .vault-modal-form {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+    }
+    .vault-modal-scroll-body {
+      overflow-y: auto;
+      flex: 1;
+      padding: 16px 20px;
     }
   </style>
 </head>
@@ -341,118 +637,193 @@
     <div class="offline-banner" role="status"></div>
 
     <main class="page-content">
-      <!-- ── 1. Locked State Card ──────────────────────────────── -->
-      <div id="vault-locked-view" class="locked-state-card">
-        <div>
-          <span class="locked-badge-pill">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            End-to-End Encrypted Storage
-          </span>
-        </div>
-        <div class="locked-icon-wrapper">
-          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        </div>
-        <h2 class="locked-title">Admin Private Vault</h2>
-        <p class="locked-desc">
-          Enter your <strong>Administrator Account Password</strong> to verify your identity and decrypt your private laboratory documents and personal notes locally.
-        </p>
+      <!-- ── 1. Locked State Gate ─────────────────────────────────────────── -->
+      <div id="vault-locked-view" class="vault-lock-stage">
+        <div class="locked-state-card">
+          <div>
+            <span class="locked-badge-pill">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              Zero-Knowledge Vault
+            </span>
+          </div>
+          <div class="locked-icon-wrapper">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/><circle cx="12" cy="16" r="1"/></svg>
+          </div>
+          <h2 class="locked-title">Admin Private Vault</h2>
+          <p class="locked-desc">
+            Verify your <strong>Administrator Account Password</strong> to derive your local decryption key and unlock private licenses, tax filings, and encrypted notes.
+          </p>
 
-        <div id="vault-unlock-container" style="max-width:340px;margin:0 auto;text-align:left;">
-          <div class="form-field mb-4">
-            <label class="form-label" for="vault-passphrase" style="font-size:13px;font-weight:600;color:var(--ink-muted);margin-bottom:6px;display:block;">
-              Admin Account Password <span style="color:var(--color-error,#EF4444);">*</span>
-            </label>
-            <div class="input-wrap-relative">
-              <input type="password" class="vault-password-input" id="vault-passphrase" placeholder="Enter your login password" autocomplete="current-password" autofocus>
-              <button type="button" class="pw-toggle-btn" id="toggle-pw-visibility" aria-label="Toggle password visibility">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-              </button>
-            </div>
-            <div style="font-size:11.5px;color:var(--ink-faint);margin-top:8px;display:flex;align-items:center;justify-content:space-between;">
-              <span>Verified against your account</span>
-              <span style="display:inline-flex;align-items:center;gap:3px;background:rgba(255,255,255,0.06);padding:2px 7px;border-radius:4px;border:1px solid var(--border);">
-                Press <strong style="color:var(--ink);">↵ Enter</strong>
-              </span>
-            </div>
+          <div class="crypto-pillars">
+            <span class="crypto-pillar">AES-256-GCM</span>
+            <span class="crypto-pillar">PBKDF2 100K</span>
+            <span class="crypto-pillar">Browser-Only Keys</span>
           </div>
 
-          <button type="button" class="btn-unlock" id="unlock-submit-btn">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            Unlock Private Vault
-          </button>
+          <div id="vault-unlock-container" style="max-width:360px;margin:0 auto;text-align:left;">
+            <div id="vault-unlock-error" class="vault-inline-error" role="alert"></div>
+
+            <div class="form-field mb-4">
+              <label class="form-label" for="vault-passphrase" style="font-size:12.5px;font-weight:600;color:var(--color-ink-muted);margin-bottom:6px;display:block;">
+                Administrator Password <span style="color:var(--color-error);">*</span>
+              </label>
+              <div class="input-wrap-relative">
+                <input type="password" class="vault-password-input" id="vault-passphrase" placeholder="Enter your account password" autocomplete="current-password" autofocus>
+                <button type="button" class="pw-toggle-btn" id="toggle-pw-visibility" aria-label="Toggle password visibility">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+              <div id="vault-capslock-hint" class="vault-capslock-hint">Caps Lock is ON</div>
+              <div style="font-size:11.5px;color:var(--color-ink-faint);margin-top:8px;display:flex;align-items:center;justify-content:space-between;">
+                <span>Non-extractable session key</span>
+                <span style="background:var(--surface-elevated);padding:2px 7px;border-radius:4px;border:1px solid var(--color-border);">
+                  <strong style="color:var(--color-ink);">↵ Enter</strong> to unlock
+                </span>
+              </div>
+            </div>
+
+            <button type="button" class="btn-unlock" id="unlock-submit-btn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              Unlock Private Vault
+            </button>
+          </div>
         </div>
       </div>
 
-      <!-- ── 2. Unlocked State View ────────────────────────────── -->
+      <!-- ── 2. Unlocked Command Center ───────────────────────────────────── -->
       <div id="vault-unlocked-view" style="display:none;">
-        <!-- Vault Unlocked Header Toolbar -->
-        <div class="vault-unlocked-toolbar" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;margin-bottom:20px;padding:16px 20px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-lg);">
+        <!-- Hero Header Toolbar -->
+        <div class="vault-hero-bar">
           <div>
-            <h2 style="font-family:var(--font-display);font-size:18px;font-weight:700;color:var(--color-ink);margin:0 0 4px 0;">Encrypted Vault Items</h2>
-            <p style="font-size:12px;color:var(--color-ink-muted);margin:0;">Decrypted locally with AES-256-GCM • Private to your administrator account</p>
+            <div class="vault-live-status">
+              <span class="vault-live-dot"></span>
+              Unlocked · AES-256-GCM Local Session Active
+            </div>
+            <h2 class="vault-hero-title">Confidential Lab Vault</h2>
+            <p class="vault-hero-sub">Client-side encrypted documents &amp; private administrative credentials isolated to your admin account.</p>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <button class="btn btn-secondary btn-sm" id="lock-vault-btn">
+          <div class="vault-hero-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="lock-vault-btn">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               Lock Vault
             </button>
-            <button class="btn btn-secondary btn-sm" id="add-note-btn">
+            <button type="button" class="btn btn-secondary btn-sm" id="add-note-btn">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-              Add Secure Note
+              Add Note
             </button>
-            <button class="btn btn-primary btn-sm" id="upload-doc-btn">
+            <button type="button" class="btn btn-primary btn-sm" id="upload-doc-btn">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
               Upload Document
             </button>
           </div>
         </div>
 
-        <div class="vault-banner">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <div class="vault-banner-content">
-            <h4>End-to-End Encrypted Storage (AES-256-GCM)</h4>
-            <p>
-              Stored in Joy S3 with creator-level isolation. Ciphertext is decrypted only in your browser. Server administrators cannot view plaintext files or passphrases. Deletion permanently erases the ciphertext object from storage.
-            </p>
+        <!-- Telemetry Cards -->
+        <div class="vault-stats-row">
+          <div class="vault-stat-card">
+            <div class="vault-stat-icon vault-icon-doc">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
+            <div>
+              <div class="vault-stat-val" id="stat-total-items">0</div>
+              <div class="vault-stat-lbl">Total Encrypted Items</div>
+            </div>
+          </div>
+          <div class="vault-stat-card">
+            <div class="vault-stat-icon vault-icon-fin">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            </div>
+            <div>
+              <div class="vault-stat-val" id="stat-total-docs">0</div>
+              <div class="vault-stat-lbl">Encrypted Documents</div>
+            </div>
+          </div>
+          <div class="vault-stat-card">
+            <div class="vault-stat-icon vault-icon-note">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+            </div>
+            <div>
+              <div class="vault-stat-val" id="stat-total-notes">0</div>
+              <div class="vault-stat-lbl">Secure Notes &amp; Keys</div>
+            </div>
+          </div>
+          <div class="vault-stat-card">
+            <div class="vault-stat-icon vault-icon-legal">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+            </div>
+            <div>
+              <div class="vault-stat-val" id="stat-total-size">0 KB</div>
+              <div class="vault-stat-lbl">Ciphertext Storage</div>
+            </div>
           </div>
         </div>
 
-        <!-- Controls: Search & Category Chips -->
+        <!-- Security Notice Banner -->
+        <div class="vault-banner" id="vault-security-banner">
+          <div class="vault-banner-left">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <div class="vault-banner-content">
+              <h4>True Zero-Knowledge Encryption</h4>
+              <p>Files and notes are encrypted inside your browser before reaching S3 storage. Only ciphertext + IV metadata leave this device; deleting an item permanently erases its encrypted blob.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Search, Type, Sort & Category Chips -->
         <div class="vault-controls">
           <div class="vault-filters" id="category-chips">
-            <button class="filter-chip active" data-category="all">All</button>
-            <button class="filter-chip" data-category="Identification">Identification</button>
-            <button class="filter-chip" data-category="Financial & Tax">Financial & Tax</button>
-            <button class="filter-chip" data-category="Legal & Lab">Legal & Lab</button>
-            <button class="filter-chip" data-category="Certificates">Certificates</button>
-            <button class="filter-chip" data-category="Private Notes">Private Notes</button>
+            <button type="button" class="filter-chip active" data-category="all">All <span class="chip-count" data-count-for="all">0</span></button>
+            <button type="button" class="filter-chip" data-category="Identification">Identification <span class="chip-count" data-count-for="Identification">0</span></button>
+            <button type="button" class="filter-chip" data-category="Financial & Tax">Financial &amp; Tax <span class="chip-count" data-count-for="Financial & Tax">0</span></button>
+            <button type="button" class="filter-chip" data-category="Legal & Lab">Legal &amp; Lab <span class="chip-count" data-count-for="Legal & Lab">0</span></button>
+            <button type="button" class="filter-chip" data-category="Certificates">Certificates <span class="chip-count" data-count-for="Certificates">0</span></button>
+            <button type="button" class="filter-chip" data-category="Private Notes">Private Notes <span class="chip-count" data-count-for="Private Notes">0</span></button>
           </div>
-          <div style="position:relative;width:250px;">
-            <input type="search" class="form-input" id="vault-search" placeholder="Search decrypted items..." style="padding-left:34px;height:36px;font-size:13px;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--color-ink-lighter);"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+
+          <div class="vault-right-tools">
+            <div class="vault-seg-group" id="type-filter-group">
+              <button type="button" class="vault-seg-btn active" data-type="all">All</button>
+              <button type="button" class="vault-seg-btn" data-type="document">Docs</button>
+              <button type="button" class="vault-seg-btn" data-type="note">Notes</button>
+            </div>
+            <select class="form-select" id="vault-sort" style="height:34px;font-size:12px;width:auto;min-width:125px;">
+              <option value="newest">Newest First</option>
+              <option value="title">Title (A–Z)</option>
+              <option value="size">Largest First</option>
+            </select>
+            <div class="vault-seg-group" id="view-mode-group" title="Toggle Grid / List view">
+              <button type="button" class="vault-seg-btn active" data-view="grid" aria-label="Grid view">Grid</button>
+              <button type="button" class="vault-seg-btn" data-view="list" aria-label="List view">List</button>
+            </div>
+            <div style="position:relative;width:220px;">
+              <input type="search" class="form-input" id="vault-search" placeholder="Search decrypted items..." style="padding-left:32px;height:34px;font-size:12.5px;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--color-ink-faint);"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </div>
           </div>
         </div>
 
-        <!-- Skeletons container -->
+        <!-- Skeletons -->
         <div id="vault-skeletons" class="vault-grid" style="display:none;">
           <div class="vault-card"><div class="skeleton" style="height:150px;border-radius:var(--radius-md);"></div></div>
           <div class="vault-card"><div class="skeleton" style="height:150px;border-radius:var(--radius-md);"></div></div>
           <div class="vault-card"><div class="skeleton" style="height:150px;border-radius:var(--radius-md);"></div></div>
         </div>
 
-        <!-- Items Grid -->
+        <!-- Decrypted Items Grid / List -->
         <div id="vault-items-grid" class="vault-grid"></div>
 
         <!-- Empty State -->
-        <div id="vault-empty-state" style="display:none;text-align:center;padding:50px 24px;background:var(--color-surface);border:1px dashed var(--color-border);border-radius:var(--radius-lg);margin-top:20px;">
-          <div style="font-size:38px;margin-bottom:12px;">📁</div>
-          <h3 style="font-size:var(--text-base);font-weight:600;color:var(--color-ink);margin-bottom:6px;">No Vault Items Found</h3>
-          <p style="font-size:var(--text-xs);color:var(--color-ink-light);margin-bottom:18px;">
-            Upload your first private document or save an encrypted administrative note.
+        <div id="vault-empty-state" style="display:none;text-align:center;padding:52px 24px;background:var(--color-surface);border:1px dashed var(--color-border);border-radius:var(--radius-lg);margin-top:16px;">
+          <div style="width:56px;height:56px;border-radius:16px;background:var(--color-primary-tint);color:var(--color-primary);display:inline-flex;align-items:center;justify-content:center;margin-bottom:14px;">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <h3 id="vault-empty-title" style="font-size:16px;font-weight:700;color:var(--color-ink);margin:0 0 6px 0;">No Vault Items Found</h3>
+          <p id="vault-empty-desc" style="font-size:12.5px;color:var(--color-ink-muted);margin:0 auto 18px;max-width:400px;">
+            Upload your first confidential laboratory document or save an encrypted administrative note.
           </p>
-          <div style="display:flex;gap:10px;justify-content:center;">
-            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('add-note-btn').click()">Add Note</button>
-            <button class="btn btn-primary btn-sm" onclick="document.getElementById('upload-doc-btn').click()">Upload Document</button>
+          <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" id="empty-add-note-btn">Add Secure Note</button>
+            <button type="button" class="btn btn-primary btn-sm" id="empty-upload-doc-btn">Upload Document</button>
           </div>
         </div>
       </div>
@@ -462,80 +833,97 @@
 
 <!-- Upload Document Modal -->
 <div class="modal-backdrop" id="upload-doc-modal" style="display:none;">
-  <div class="modal" style="max-width:480px;">
-    <div class="modal-header">
+  <div class="modal vault-modal-dialog" role="dialog" aria-modal="true" style="max-width:500px;">
+    <div class="modal-header" style="flex-shrink:0;">
       <h3 class="modal-title">Upload Encrypted Document</h3>
-      <button class="modal-close" onclick="closeModal('upload-doc-modal')">&times;</button>
+      <button type="button" class="modal-close" data-vault-close="upload-doc-modal">&times;</button>
     </div>
-    <form id="upload-doc-form" onsubmit="return false;">
-      <div class="modal-body">
+    <form id="upload-doc-form" class="vault-modal-form">
+      <div class="modal-body vault-modal-scroll-body">
         <div class="form-field mb-3">
           <label class="form-label" for="doc-title">Document Title <span class="required">*</span></label>
-          <input type="text" class="form-input" id="doc-title" placeholder="e.g. Lab Registration Certificate" required maxlength="100">
+          <input type="text" class="form-input" id="doc-title" placeholder="e.g. NABL Registration Certificate 2026" required maxlength="100">
         </div>
         <div class="form-field mb-3">
           <label class="form-label" for="doc-category">Category</label>
-          <select class="form-input" id="doc-category">
+          <select class="form-select" id="doc-category">
             <option value="Identification">Identification</option>
-            <option value="Financial & Tax">Financial & Tax</option>
-            <option value="Legal & Lab">Legal & Lab</option>
+            <option value="Financial & Tax">Financial &amp; Tax</option>
+            <option value="Legal & Lab">Legal &amp; Lab</option>
             <option value="Certificates">Certificates</option>
             <option value="General" selected>General</option>
           </select>
         </div>
-        <div class="form-field mb-3">
+        <div class="form-field mb-2">
           <label class="form-label" for="doc-file">Select File <span class="required">*</span></label>
-          <input type="file" class="form-input" id="doc-file" accept=".pdf,.png,.jpg,.jpeg,.txt" required style="padding-top:6px;">
-          <span class="form-hint" style="font-size:11px;color:var(--color-ink-lighter);margin-top:4px;display:block;">
-            Supported formats: PDF, PNG, JPG, TXT (Max 15MB). Encrypted with AES-256-GCM before upload.
-          </span>
+          <input type="file" id="doc-file" accept=".pdf,.png,.jpg,.jpeg,.txt" required style="display:none;">
+          <div class="vault-dropzone" id="vault-dropzone">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" stroke-width="1.8" style="margin:0 auto 6px;display:block;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <div style="font-size:13px;font-weight:600;color:var(--color-ink);">Click to choose or drag &amp; drop a file</div>
+            <div style="font-size:11.5px;color:var(--color-ink-faint);margin-top:3px;">PDF, PNG, JPG, TXT (Max 15 MB) • Encrypted locally before upload</div>
+          </div>
+          <div class="vault-file-pill" id="vault-selected-file-pill">
+            <span id="vault-selected-file-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--color-ink);"></span>
+            <button type="button" class="btn btn-ghost btn-sm" id="vault-clear-file-btn" style="padding:2px 8px;font-size:11px;">Change</button>
+          </div>
         </div>
         <div id="upload-progress-box" style="display:none;margin-top:12px;">
-          <div style="font-size:11px;color:var(--color-primary);margin-bottom:4px;font-weight:600;" id="upload-progress-text">
+          <div style="font-size:11.5px;color:var(--color-primary);margin-bottom:6px;font-weight:600;" id="upload-progress-text">
             Encrypting with AES-256-GCM...
           </div>
-          <div class="skeleton" style="height:6px;border-radius:3px;"></div>
+          <div class="vault-progress-track">
+            <div class="vault-progress-fill" id="upload-progress-fill"></div>
+          </div>
         </div>
       </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="closeModal('upload-doc-modal')">Cancel</button>
-        <button type="button" class="btn btn-primary" id="upload-submit-btn">Encrypt & Upload</button>
+      <div class="modal-footer" style="flex-shrink:0;">
+        <button type="button" class="btn btn-secondary" data-vault-close="upload-doc-modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="upload-submit-btn">Encrypt &amp; Upload</button>
       </div>
     </form>
   </div>
 </div>
 
-<!-- Add/Edit Note Modal -->
+<!-- Add / Edit Note Modal -->
 <div class="modal-backdrop" id="note-modal" style="display:none;">
-  <div class="modal" style="max-width:520px;">
-    <div class="modal-header">
+  <div class="modal vault-modal-dialog" role="dialog" aria-modal="true" style="max-width:540px;">
+    <div class="modal-header" style="flex-shrink:0;">
       <h3 class="modal-title" id="note-modal-title">Add Encrypted Note</h3>
-      <button class="modal-close" onclick="closeModal('note-modal')">&times;</button>
+      <button type="button" class="modal-close" data-vault-close="note-modal">&times;</button>
     </div>
-    <form id="note-form" onsubmit="return false;">
+    <form id="note-form" class="vault-modal-form">
       <input type="hidden" id="edit-note-id" value="">
-      <div class="modal-body">
+      <div class="modal-body vault-modal-scroll-body">
+        <div class="note-template-row" id="note-templates">
+          <button type="button" class="note-tpl-btn" data-tpl="bank">+ Bank Details</button>
+          <button type="button" class="note-tpl-btn" data-tpl="license">+ Lab License</button>
+          <button type="button" class="note-tpl-btn" data-tpl="keys">+ Portal / API Key</button>
+          <button type="button" class="note-tpl-btn" data-tpl="emergency">+ Emergency Contact</button>
+        </div>
         <div class="form-field mb-3">
           <label class="form-label" for="note-title">Title <span class="required">*</span></label>
-          <input type="text" class="form-input" id="note-title" placeholder="e.g. Bank Account & Settlement Details" required maxlength="100">
+          <input type="text" class="form-input" id="note-title" placeholder="e.g. Settlement Bank Account Details" required maxlength="100">
         </div>
         <div class="form-field mb-3">
           <label class="form-label" for="note-category">Category</label>
-          <select class="form-input" id="note-category">
+          <select class="form-select" id="note-category">
             <option value="Private Notes" selected>Private Notes</option>
-            <option value="Financial & Tax">Financial & Tax</option>
-            <option value="Legal & Lab">Legal & Lab</option>
+            <option value="Financial & Tax">Financial &amp; Tax</option>
+            <option value="Legal & Lab">Legal &amp; Lab</option>
             <option value="General">General</option>
           </select>
         </div>
-        <div class="form-field mb-3">
-          <label class="form-label" for="note-content">Encrypted Content <span class="required">*</span></label>
-          <textarea class="form-input" id="note-content" rows="6" placeholder="Confidential details, keys, emergency contacts..." required style="height:auto;padding:10px 12px;font-family:inherit;"></textarea>
+        <div class="form-field mb-1">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label class="form-label" for="note-content">Encrypted Content <span class="required">*</span></label>
+            <span id="note-char-count" style="font-size:11px;color:var(--color-ink-faint);">0 chars</span>
+          </div>
+          <textarea class="form-input" id="note-content" rows="6" placeholder="Confidential details, keys, GST credentials, emergency contacts..." required style="height:auto;padding:10px 12px;font-family:inherit;line-height:1.5;"></textarea>
         </div>
       </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" onclick="closeModal('note-modal')">Cancel</button>
-        <button type="button" class="btn btn-primary" id="save-note-btn">Encrypt & Save</button>
+      <div class="modal-footer" style="flex-shrink:0;">
+        <button type="button" class="btn btn-secondary" data-vault-close="note-modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="save-note-btn">Encrypt &amp; Save</button>
       </div>
     </form>
   </div>
@@ -543,20 +931,39 @@
 
 <!-- Note Preview Modal -->
 <div class="modal-backdrop" id="preview-note-modal" style="display:none;">
-  <div class="modal" style="max-width:540px;">
-    <div class="modal-header">
+  <div class="modal vault-modal-dialog" role="dialog" aria-modal="true" style="max-width:560px;">
+    <div class="modal-header" style="flex-shrink:0;">
       <h3 class="modal-title" id="preview-note-title">Decrypted Note</h3>
-      <button class="modal-close" onclick="closeModal('preview-note-modal')">&times;</button>
+      <button type="button" class="modal-close" data-vault-close="preview-note-modal">&times;</button>
     </div>
-    <div class="modal-body">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-        <span class="badge badge-primary" id="preview-note-category">Note</span>
-        <button class="btn btn-secondary btn-sm" id="copy-note-btn">Copy Text</button>
+    <div class="modal-body vault-modal-scroll-body">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+        <span class="badge badge-info" id="preview-note-category">Note</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="preview-note-edit-btn">Edit Note</button>
+          <button type="button" class="btn btn-primary btn-sm" id="copy-note-btn">Copy Text</button>
+        </div>
       </div>
-      <div id="preview-note-body" style="background:rgba(0,0,0,0.18);border:1px solid var(--color-border);padding:14px;border-radius:var(--radius-md);font-size:var(--text-xs);line-height:1.6;white-space:pre-wrap;word-break:break-word;max-height:360px;overflow-y:auto;"></div>
+      <div id="preview-note-body" style="background:var(--surface-input);border:1px solid var(--color-border);color:var(--color-ink);padding:14px;border-radius:var(--radius-md);font-size:13px;line-height:1.6;white-space:pre-wrap;word-break:break-word;max-height:360px;overflow-y:auto;"></div>
     </div>
-    <div class="modal-footer">
-      <button type="button" class="btn btn-secondary" onclick="closeModal('preview-note-modal')">Close</button>
+    <div class="modal-footer" style="flex-shrink:0;">
+      <button type="button" class="btn btn-secondary" data-vault-close="preview-note-modal">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- In-App Decrypted Document Preview Modal (Images & Text; PDF safe new-tab + Download) -->
+<div class="modal-backdrop" id="preview-doc-modal" style="display:none;">
+  <div class="modal vault-modal-dialog" role="dialog" aria-modal="true" style="max-width:760px;width:95%;">
+    <div class="modal-header" style="flex-shrink:0;">
+      <h3 class="modal-title" id="preview-doc-title">Decrypted Document</h3>
+      <button type="button" class="modal-close" data-vault-close="preview-doc-modal">&times;</button>
+    </div>
+    <div class="modal-body vault-modal-scroll-body" id="preview-doc-body" style="text-align:center;">
+    </div>
+    <div class="modal-footer" style="flex-shrink:0;">
+      <button type="button" class="btn btn-secondary" data-vault-close="preview-doc-modal">Close</button>
+      <button type="button" class="btn btn-primary" id="preview-doc-download-btn">Download Decrypted File</button>
     </div>
   </div>
 </div>
@@ -574,7 +981,12 @@
   let vaultItems = [];
   let decryptedItems = [];
   let currentCategory = 'all';
+  let currentType = 'all';
+  let currentSort = 'newest';
+  let currentViewMode = 'grid';
   let currentUser = null;
+  let previewNoteItemId = null;
+  let activePreviewBlobUrl = null;
 
   function escapeHtml(str) {
     if (str === null || str === undefined) return '';
@@ -586,41 +998,59 @@
       .replace(/'/g, '&#39;');
   }
 
-  if (typeof window.API !== 'undefined' && !window.API.postForm) {
-    window.API.postForm = function(path, formData, opts) {
-      if (typeof window.API.raw === 'function') {
-        return window.API.raw('POST', path, formData, opts);
-      }
-      return fetch(path, {
-        method: 'POST',
-        credentials: 'include',
-        body: formData,
-        headers: opts && opts.headers ? opts.headers : {}
-      }).then(async res => {
-        if (!res.ok) {
-          let errData;
-          try { errData = await res.json(); } catch(_) {}
-          const err = new Error(errData?.detail || errData?.message || `HTTP ${res.status}`);
-          err.status = res.status;
-          err.data = errData;
-          throw err;
-        }
-        return res.json();
-      });
-    };
+  function formatStorageSize(bytes) {
+    const b = Number(bytes || 0);
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+    if (b >= 1024) return `${Math.max(1, Math.round(b / 1024))} KB`;
+    return `${b} B`;
+  }
+
+  function revokeActivePreviewBlob() {
+    if (activePreviewBlobUrl) {
+      URL.revokeObjectURL(activePreviewBlobUrl);
+      activePreviewBlobUrl = null;
+    }
   }
 
   function closeModal(id) {
-    document.getElementById(id).style.display = 'none';
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove('open');
+    el.style.display = 'none';
+    if (id === 'preview-doc-modal') {
+      revokeActivePreviewBlob();
+      const body = document.getElementById('preview-doc-body');
+      if (body) body.innerHTML = '';
+    }
   }
 
   function openModal(id) {
-    document.getElementById(id).style.display = 'flex';
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.display = 'flex';
+    el.classList.add('open');
   }
 
-  // Bind password toggle immediately
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      ['preview-doc-modal', 'preview-note-modal', 'note-modal', 'upload-doc-modal'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el && el.style.display === 'flex') closeModal(id);
+      });
+    }
+  });
+
+  ['preview-doc-modal', 'preview-note-modal', 'note-modal', 'upload-doc-modal'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('click', (e) => {
+      if (e.target && e.target.id === id) closeModal(id);
+    });
+  });
+
   const pwInput = document.getElementById('vault-passphrase');
   const toggleBtn = document.getElementById('toggle-pw-visibility');
+  const capsHint = document.getElementById('vault-capslock-hint');
+  const unlockErrBox = document.getElementById('vault-unlock-error');
+
   if (toggleBtn && pwInput) {
     toggleBtn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -632,68 +1062,63 @@
     });
   }
 
-  // Core Unlock Function — uses verified Admin Account Password
+  function showUnlockError(msg) {
+    if (!unlockErrBox) return;
+    if (!msg) {
+      unlockErrBox.style.display = 'none';
+      unlockErrBox.textContent = '';
+    } else {
+      unlockErrBox.textContent = msg;
+      unlockErrBox.style.display = 'block';
+    }
+  }
+
   async function doUnlock() {
     const password = pwInput ? pwInput.value : '';
     const submitBtn = document.getElementById('unlock-submit-btn');
+    showUnlockError('');
 
     if (!password || !password.trim()) {
-      if (typeof window.Toast !== 'undefined') {
-        Toast.show('Please enter your administrator account password', 'warning');
-      }
+      showUnlockError('Please enter your administrator account password.');
       if (pwInput) pwInput.focus();
       return;
     }
 
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.innerHTML = `<span class="btn-loading-spinner" style="display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,0.3);border-top-color:#fff;border-radius:50%;animation:spin 0.6s linear infinite;margin-right:6px;"></span> Verifying Password...`;
+      submitBtn.innerHTML = `<span class="btn-loading-spinner" style="display:inline-block;width:14px;height:14px;border:2px solid rgba(0,0,0,0.25);border-top-color:currentColor;border-radius:50%;animation:spin 0.6s linear infinite;margin-right:6px;"></span> Verifying Password...`;
     }
 
     try {
-      // 1. Verify against backend with Admin Account Password
-      await API.post('/api/v1/admin/vault/verify-unlock', { password: password }, { silent: true });
-
-      // 2. Resolve currentUser if not yet loaded
+      await API.post('/api/v1/admin/vault/verify-unlock', { password }, { silent: true });
       if (!currentUser || !currentUser.id) {
         currentUser = await API.get('/api/v1/auth/me', { silent: true, cache: false });
       }
-
-      // 3. Derive local AES-256-GCM key from password and admin ID
       await VaultCrypto.unlockVault(password, currentUser.id);
-
-      if (typeof window.Toast !== 'undefined') {
-        Toast.show('Vault unlocked successfully', 'success');
-      }
+      if (typeof window.Toast !== 'undefined') Toast.show('Vault unlocked successfully', 'success');
       showUnlockedView();
     } catch (err) {
-      console.error('Vault unlock verification failed:', err);
       let errMsg = 'Incorrect account password. Please try again.';
-      if (err.data && err.data.detail) {
-        errMsg = err.data.detail;
-      } else if (err.message && !err.message.includes('status') && !err.message.includes('code')) {
-        errMsg = err.message;
-      }
-      if (typeof window.Toast !== 'undefined') {
-        Toast.show(errMsg, 'error');
-      }
-      if (pwInput) {
-        pwInput.focus();
-        pwInput.select();
-      }
+      if (err.data && err.data.detail) errMsg = err.data.detail;
+      else if (err.message && !err.message.includes('status') && !err.message.includes('code')) errMsg = err.message;
+      showUnlockError(errMsg);
+      if (typeof window.Toast !== 'undefined') Toast.show(errMsg, 'error');
+      if (pwInput) { pwInput.focus(); pwInput.select(); }
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.innerHTML = `
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          Unlock Private Vault
-        `;
+        submitBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> Unlock Private Vault`;
       }
     }
   }
 
-  // Handle Enter key immediately without waiting for Shell.init
   if (pwInput) {
+    pwInput.addEventListener('keyup', (e) => {
+      if (capsHint && typeof e.getModifierState === 'function') {
+        capsHint.style.display = e.getModifierState('CapsLock') ? 'block' : 'none';
+      }
+    });
+    pwInput.addEventListener('input', () => showUnlockError(''));
     pwInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -703,56 +1128,118 @@
     });
   }
 
-  const unlockBtn = document.getElementById('unlock-submit-btn');
-  if (unlockBtn) {
-    unlockBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      doUnlock();
-    });
+  document.getElementById('unlock-submit-btn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    doUnlock();
+  });
+
+  function openUploadDocModal() {
+    document.getElementById('upload-doc-form').reset();
+    document.getElementById('upload-progress-box').style.display = 'none';
+    document.getElementById('vault-selected-file-pill').style.display = 'none';
+    document.getElementById('vault-dropzone').style.display = '';
+    openModal('upload-doc-modal');
+    setTimeout(() => document.getElementById('doc-title')?.focus(), 50);
   }
 
-  // Intercept any potential form submit so page never reloads or redirects
-  document.addEventListener('submit', (e) => {
-    if (e.target && pwInput && e.target.contains(pwInput)) {
-      e.preventDefault();
-      e.stopPropagation();
-      doUnlock();
-      return false;
-    }
-  }, true);
+  function openAddNoteModal() {
+    document.getElementById('note-form').reset();
+    document.getElementById('edit-note-id').value = '';
+    document.getElementById('note-modal-title').textContent = 'Add Encrypted Note';
+    document.getElementById('note-char-count').textContent = '0 chars';
+    openModal('note-modal');
+    setTimeout(() => document.getElementById('note-title')?.focus(), 50);
+  }
 
   (async function() {
-    // Initialize Shell with Admin role gate
     try {
       currentUser = await Shell.init({ role: 'admin', pageTitle: 'Important Documents' });
     } catch (initErr) {
       console.warn('Shell.init warning in vault:', initErr);
     }
 
-    // 5. Lock Button
-    document.getElementById('lock-vault-btn').addEventListener('click', () => {
+    document.getElementById('lock-vault-btn')?.addEventListener('click', () => {
       VaultCrypto.lockVault();
       showLockedView();
       Toast.show('Vault has been locked.', 'info');
     });
 
-    // 6. Modal Openers
-    document.getElementById('upload-doc-btn').addEventListener('click', () => {
-      document.getElementById('upload-doc-form').reset();
-      document.getElementById('upload-progress-box').style.display = 'none';
-      openModal('upload-doc-modal');
+    document.getElementById('upload-doc-btn')?.addEventListener('click', openUploadDocModal);
+    document.getElementById('empty-upload-doc-btn')?.addEventListener('click', openUploadDocModal);
+    document.getElementById('add-note-btn')?.addEventListener('click', openAddNoteModal);
+    document.getElementById('empty-add-note-btn')?.addEventListener('click', openAddNoteModal);
+
+    // Drag & Drop Document Selection
+    const dropzone = document.getElementById('vault-dropzone');
+    const fileInput = document.getElementById('doc-file');
+    const filePill = document.getElementById('vault-selected-file-pill');
+    const fileLabel = document.getElementById('vault-selected-file-label');
+
+    function handleChosenFile(file) {
+      if (!file) return;
+      if (file.size > 15 * 1024 * 1024) {
+        Toast.show('File size cannot exceed 15MB', 'error');
+        fileInput.value = '';
+        return;
+      }
+      fileLabel.textContent = `${file.name} (${formatStorageSize(file.size)})`;
+      filePill.style.display = 'flex';
+      dropzone.style.display = 'none';
+      const titleEl = document.getElementById('doc-title');
+      if (titleEl && !titleEl.value.trim()) {
+        titleEl.value = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 100);
+      }
+    }
+
+    dropzone?.addEventListener('click', () => fileInput?.click());
+    dropzone?.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
+    dropzone?.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+    dropzone?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      if (e.dataTransfer?.files?.length) {
+        const dt = new DataTransfer();
+        dt.items.add(e.dataTransfer.files[0]);
+        fileInput.files = dt.files;
+        handleChosenFile(fileInput.files[0]);
+      }
+    });
+    fileInput?.addEventListener('change', () => {
+      if (fileInput.files?.length) handleChosenFile(fileInput.files[0]);
+    });
+    document.getElementById('vault-clear-file-btn')?.addEventListener('click', () => {
+      fileInput.value = '';
+      filePill.style.display = 'none';
+      dropzone.style.display = '';
     });
 
-    document.getElementById('add-note-btn').addEventListener('click', () => {
-      document.getElementById('note-form').reset();
-      document.getElementById('edit-note-id').value = '';
-      document.getElementById('note-modal-title').textContent = 'Add Encrypted Note';
-      openModal('note-modal');
+    // Note templates & counter
+    const NOTE_TEMPLATES = {
+      bank: { title: 'Primary Lab Bank Account', cat: 'Financial & Tax', body: 'Bank Name:\nAccount Holder:\nAccount Number:\nIFSC Code:\nUPI / Merchant ID:' },
+      license: { title: 'Clinical Lab Registration', cat: 'Legal & Lab', body: 'Registration No.:\nIssuing Authority:\nValid Until:\nNABL / State Ref:' },
+      keys: { title: 'Portal & API Credentials', cat: 'Private Notes', body: 'Service / Portal:\nLogin ID / Email:\nAPI Key / PIN:\nNotes:' },
+      emergency: { title: 'Emergency & Support Contacts', cat: 'Private Notes', body: 'Pathologist:\nIT / Cloud Admin:\nEquipment Vendor:\nBackup Key Custodian:' },
+    };
+    document.getElementById('note-templates')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tpl]');
+      if (!btn) return;
+      const tpl = NOTE_TEMPLATES[btn.getAttribute('data-tpl')];
+      if (!tpl) return;
+      const tEl = document.getElementById('note-title');
+      const cEl = document.getElementById('note-category');
+      const bEl = document.getElementById('note-content');
+      if (tEl && !tEl.value.trim()) tEl.value = tpl.title;
+      if (cEl) cEl.value = tpl.cat;
+      if (bEl && !bEl.value.trim()) bEl.value = tpl.body;
+      document.getElementById('note-char-count').textContent = `${(bEl?.value || '').length} chars`;
+    });
+    document.getElementById('note-content')?.addEventListener('input', (e) => {
+      document.getElementById('note-char-count').textContent = `${e.target.value.length} chars`;
     });
 
-    // 7. Category Filter Chips
-    document.getElementById('category-chips').addEventListener('click', (e) => {
+    // Category Filter Chips
+    document.getElementById('category-chips')?.addEventListener('click', (e) => {
       const chip = e.target.closest('.filter-chip');
       if (!chip) return;
       document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
@@ -761,39 +1248,51 @@
       renderItems();
     });
 
-    // 8. Search Input
-    document.getElementById('vault-search').addEventListener('input', () => {
+    // Type filter pills
+    document.getElementById('type-filter-group')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-type]');
+      if (!btn) return;
+      document.querySelectorAll('#type-filter-group .vault-seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentType = btn.dataset.type;
       renderItems();
     });
 
-    // 9. Document Upload Handler
-    document.getElementById('upload-submit-btn').addEventListener('click', async () => {
+    // View mode toggle
+    document.getElementById('view-mode-group')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-view]');
+      if (!btn) return;
+      document.querySelectorAll('#view-mode-group .vault-seg-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentViewMode = btn.dataset.view;
+      document.getElementById('vault-items-grid')?.classList.toggle('list-mode', currentViewMode === 'list');
+    });
+
+    document.getElementById('vault-sort')?.addEventListener('change', (e) => {
+      currentSort = e.target.value;
+      renderItems();
+    });
+
+    document.getElementById('vault-search')?.addEventListener('input', () => renderItems());
+
+    // Document Upload Handler
+    document.getElementById('upload-submit-btn')?.addEventListener('click', async () => {
       const title = document.getElementById('doc-title').value.trim();
       const category = document.getElementById('doc-category').value;
-      const fileInput = document.getElementById('doc-file');
       const submitBtn = document.getElementById('upload-submit-btn');
       const progressBox = document.getElementById('upload-progress-box');
       const progressText = document.getElementById('upload-progress-text');
+      const progressFill = document.getElementById('upload-progress-fill');
 
-      if (!title) {
-        Toast.show('Please enter a document title', 'warning');
-        return;
-      }
-
-      if (!fileInput.files || fileInput.files.length === 0) {
-        Toast.show('Please select a file to upload', 'warning');
-        return;
-      }
-
+      if (!title) { Toast.show('Please enter a document title', 'warning'); return; }
+      if (!fileInput.files || fileInput.files.length === 0) { Toast.show('Please select a file to upload', 'warning'); return; }
       const file = fileInput.files[0];
-      if (file.size > 15 * 1024 * 1024) {
-        Toast.show('File size cannot exceed 15MB', 'error');
-        return;
-      }
+      if (file.size > 15 * 1024 * 1024) { Toast.show('File size cannot exceed 15MB', 'error'); return; }
 
       try {
         submitBtn.disabled = true;
         progressBox.style.display = 'block';
+        progressFill.style.width = '40%';
         progressText.textContent = 'Encrypting with AES-256-GCM in browser...';
 
         const arrayBuffer = await file.arrayBuffer();
@@ -801,7 +1300,8 @@
         const encryptedTitle = await VaultCrypto.encryptText(title);
         const encryptedFilename = await VaultCrypto.encryptText(file.name);
 
-        progressText.textContent = 'Uploading ciphertext to Joy S3...';
+        progressFill.style.width = '78%';
+        progressText.textContent = 'Uploading encrypted ciphertext to Vault storage...';
 
         const formData = new FormData();
         formData.append('ciphertext_file', encryptedFile.ciphertextBlob, 'document.enc');
@@ -816,9 +1316,11 @@
           filename_iv: encryptedFilename.ivHex
         }));
 
+        const csrfToken = window.API && window.API.getCsrfToken ? window.API.getCsrfToken() : '';
         const uploadRes = await fetch('/api/v1/admin/vault/documents', {
           method: 'POST',
           credentials: 'include',
+          headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {},
           body: formData
         });
 
@@ -831,8 +1333,10 @@
           throw new Error(errText);
         }
 
+        progressFill.style.width = '100%';
         Toast.show('Encrypted document saved successfully', 'success');
         closeModal('upload-doc-modal');
+        await API.notifyMutation('/api/v1/admin/vault/documents', 'POST');
         await loadVaultItems();
       } catch (err) {
         Toast.show(err.message || 'Failed to upload document', 'error');
@@ -842,22 +1346,16 @@
       }
     });
 
-    // 10. Note Save Handler (Create / Edit)
-    document.getElementById('save-note-btn').addEventListener('click', async () => {
+    // Note Save Handler (Create / Edit)
+    document.getElementById('save-note-btn')?.addEventListener('click', async () => {
       const editId = document.getElementById('edit-note-id').value;
       const title = document.getElementById('note-title').value.trim();
       const category = document.getElementById('note-category').value;
       const content = document.getElementById('note-content').value.trim();
       const submitBtn = document.getElementById('save-note-btn');
 
-      if (!title) {
-        Toast.show('Please enter a note title', 'warning');
-        return;
-      }
-      if (!content) {
-        Toast.show('Please enter note content', 'warning');
-        return;
-      }
+      if (!title) { Toast.show('Please enter a note title', 'warning'); return; }
+      if (!content) { Toast.show('Please enter note content', 'warning'); return; }
 
       try {
         submitBtn.disabled = true;
@@ -865,11 +1363,10 @@
 
         const encryptedTitle = await VaultCrypto.encryptText(title);
         const encryptedContent = await VaultCrypto.encryptText(content);
-
         const payload = {
           title_encrypted: encryptedTitle.ciphertextBase64,
           content_encrypted: encryptedContent.ciphertextBase64,
-          category: category,
+          category,
           encryption_metadata: {
             alg: 'AES-256-GCM',
             title_iv: encryptedTitle.ivHex,
@@ -895,13 +1392,18 @@
       }
     });
 
-    // 11. Copy Note Text Button
     document.getElementById('copy-note-btn')?.addEventListener('click', () => {
       const text = document.getElementById('preview-note-body').textContent;
-      navigator.clipboard.writeText(text).then(() => Toast.show('Copied to clipboard', 'success'));
+      navigator.clipboard.writeText(text).then(() => Toast.show('Copied decrypted note to clipboard', 'success'));
     });
 
-    // 12. Restore existing active session in this tab
+    document.getElementById('preview-note-edit-btn')?.addEventListener('click', () => {
+      const id = previewNoteItemId;
+      closeModal('preview-note-modal');
+      if (id) editNote(id);
+    });
+
+    // Restore session if active
     try {
       if (!currentUser || !currentUser.id) {
         currentUser = await API.get('/api/v1/auth/me', { silent: true, cache: false });
@@ -916,29 +1418,21 @@
       } else {
         showLockedView();
       }
-    } catch (sessionErr) {
-      console.warn('Vault tab session check warning:', sessionErr);
+    } catch (_) {
       showLockedView();
     }
   })();
 
   function showLockedView() {
-    const lockedView = document.getElementById('vault-locked-view');
-    const unlockedView = document.getElementById('vault-unlocked-view');
-    if (lockedView) lockedView.style.display = 'block';
-    if (unlockedView) unlockedView.style.display = 'none';
-    const pw = document.getElementById('vault-passphrase');
-    if (pw) {
-      pw.value = '';
-      pw.focus();
-    }
+    document.getElementById('vault-locked-view').style.display = 'flex';
+    document.getElementById('vault-unlocked-view').style.display = 'none';
+    showUnlockError('');
+    if (pwInput) { pwInput.value = ''; pwInput.focus(); }
   }
 
   async function showUnlockedView() {
-    const lockedView = document.getElementById('vault-locked-view');
-    const unlockedView = document.getElementById('vault-unlocked-view');
-    if (lockedView) lockedView.style.display = 'none';
-    if (unlockedView) unlockedView.style.display = 'block';
+    document.getElementById('vault-locked-view').style.display = 'none';
+    document.getElementById('vault-unlocked-view').style.display = 'block';
     await loadVaultItems();
   }
 
@@ -946,14 +1440,28 @@
   window.addEventListener('vault:unlock', () => showUnlockedView());
   window.addEventListener('akriti-theme-change', () => {
     if (VaultCrypto.isUnlocked()) {
-      const unlockedView = document.getElementById('vault-unlocked-view');
-      const lockedView = document.getElementById('vault-locked-view');
-      if (lockedView) lockedView.style.display = 'none';
-      if (unlockedView && unlockedView.style.display !== 'block') {
-        unlockedView.style.display = 'block';
-      }
+      document.getElementById('vault-locked-view').style.display = 'none';
+      document.getElementById('vault-unlocked-view').style.display = 'block';
     }
   });
+
+  function updateTelemetryAndChips() {
+    const total = decryptedItems.length;
+    const docs = decryptedItems.filter(i => i.item_type !== 'note');
+    const notes = decryptedItems.filter(i => i.item_type === 'note');
+    const totalBytes = decryptedItems.reduce((acc, i) => acc + Number(i.file_size_bytes || 0), 0);
+
+    document.getElementById('stat-total-items').textContent = String(total);
+    document.getElementById('stat-total-docs').textContent = String(docs.length);
+    document.getElementById('stat-total-notes').textContent = String(notes.length);
+    document.getElementById('stat-total-size').textContent = formatStorageSize(totalBytes);
+
+    document.querySelectorAll('[data-count-for]').forEach(el => {
+      const cat = el.getAttribute('data-count-for');
+      if (cat === 'all') el.textContent = String(total);
+      else el.textContent = String(decryptedItems.filter(i => (i.category || '').toLowerCase() === cat.toLowerCase()).length);
+    });
+  }
 
   async function loadVaultItems() {
     const skeletons = document.getElementById('vault-skeletons');
@@ -965,9 +1473,8 @@
     emptyState.style.display = 'none';
 
     try {
-      vaultItems = await API.get('/api/v1/admin/vault');
-      // Decrypt titles and notes client-side in parallel
-      decryptedItems = await Promise.all(vaultItems.map(async (item) => {
+      vaultItems = await API.get('/api/v1/admin/vault', { cache: false });
+      decryptedItems = await Promise.all((vaultItems || []).map(async (item) => {
         let decTitle = '[Encrypted Title]';
         let decContent = '';
         let decFilename = '';
@@ -975,36 +1482,26 @@
         try {
           const titleIv = item.encryption_metadata?.title_iv || item.encryption_metadata?.iv;
           decTitle = await VaultCrypto.decryptText(item.title_encrypted, titleIv);
-        } catch (e) {
-          decTitle = '⚠️ [Decryption Failed]';
-        }
+        } catch (_) { decTitle = 'Decryption Key Mismatch'; }
 
         if (item.item_type === 'note' && item.content_encrypted) {
           try {
             const contentIv = item.encryption_metadata?.content_iv || item.encryption_metadata?.iv;
             decContent = await VaultCrypto.decryptText(item.content_encrypted, contentIv);
-          } catch (e) {
-            decContent = '⚠️ [Content Decryption Failed]';
-          }
+          } catch (_) { decContent = 'Content decryption failed for current key.'; }
         }
 
         if (item.original_filename_encrypted) {
           try {
             const fnIv = item.encryption_metadata?.filename_iv;
             decFilename = await VaultCrypto.decryptText(item.original_filename_encrypted, fnIv);
-          } catch (e) {
-            decFilename = 'document.bin';
-          }
+          } catch (_) { decFilename = 'document.bin'; }
         }
 
-        return {
-          ...item,
-          decTitle,
-          decContent,
-          decFilename
-        };
+        return { ...item, decTitle, decContent, decFilename };
       }));
 
+      updateTelemetryAndChips();
       renderItems();
     } catch (err) {
       Toast.show('Failed to load vault items: ' + (err.message || ''), 'error');
@@ -1014,28 +1511,42 @@
     }
   }
 
+  function getCategoryIconClass(cat, isNote) {
+    if (isNote) return 'vault-icon-note';
+    if (cat === 'Financial & Tax') return 'vault-icon-fin';
+    if (cat === 'Legal & Lab') return 'vault-icon-legal';
+    return 'vault-icon-doc';
+  }
+
   function renderItems() {
     const grid = document.getElementById('vault-items-grid');
     const emptyState = document.getElementById('vault-empty-state');
     const searchQuery = (document.getElementById('vault-search').value || '').toLowerCase().trim();
 
     const filtered = decryptedItems.filter(item => {
-      // Category filter
-      if (currentCategory !== 'all' && (item.category || '').toLowerCase() !== currentCategory.toLowerCase()) {
-        return false;
-      }
-      // Search filter
+      if (currentCategory !== 'all' && (item.category || '').toLowerCase() !== currentCategory.toLowerCase()) return false;
+      if (currentType === 'note' && item.item_type !== 'note') return false;
+      if (currentType === 'document' && item.item_type === 'note') return false;
       if (searchQuery) {
-        const inTitle = (item.decTitle || '').toLowerCase().includes(searchQuery);
-        const inContent = (item.decContent || '').toLowerCase().includes(searchQuery);
-        const inCategory = (item.category || '').toLowerCase().includes(searchQuery);
-        if (!inTitle && !inContent && !inCategory) return false;
+        const hay = `${item.decTitle || ''} ${item.decContent || ''} ${item.decFilename || ''} ${item.category || ''}`.toLowerCase();
+        if (!hay.includes(searchQuery)) return false;
       }
       return true;
     });
 
+    filtered.sort((a, b) => {
+      if (currentSort === 'title') return (a.decTitle || '').localeCompare(b.decTitle || '');
+      if (currentSort === 'size') return Number(b.file_size_bytes || 0) - Number(a.file_size_bytes || 0);
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
+
     if (filtered.length === 0) {
       grid.innerHTML = '';
+      const hasAny = decryptedItems.length > 0;
+      document.getElementById('vault-empty-title').textContent = hasAny ? 'No Matching Vault Items' : 'Your Encrypted Vault is Empty';
+      document.getElementById('vault-empty-desc').textContent = hasAny
+        ? 'Try clearing your search query or switching category/type filters.'
+        : 'Upload confidential certificates, tax filings, or store private credentials encrypted with AES-256-GCM.';
       emptyState.style.display = 'block';
       return;
     }
@@ -1043,31 +1554,34 @@
     emptyState.style.display = 'none';
     grid.innerHTML = filtered.map(item => {
       const isNote = item.item_type === 'note';
+      const ext = !isNote && item.decFilename && item.decFilename.includes('.')
+        ? item.decFilename.split('.').pop().slice(0, 5).toUpperCase()
+        : (isNote ? 'NOTE' : 'FILE');
+      const iconCls = getCategoryIconClass(item.category, isNote);
       const iconSvg = isNote
-        ? `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`
-        : `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
+        ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`
+        : `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>`;
 
-      const sizeStr = item.file_size_bytes ? `${Math.round(item.file_size_bytes / 1024)} KB` : '';
-      const dateStr = new Date(item.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      const sizeStr = item.file_size_bytes ? formatStorageSize(item.file_size_bytes) : '';
+      const dateStr = item.created_at ? new Date(item.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 
-      let bodyHtml = '';
-      if (isNote) {
-        bodyHtml = `<div class="vault-card-body">${escapeHtml(item.decContent || '')}</div>`;
-      } else {
-        bodyHtml = `
-          <div class="vault-card-body" style="font-family:monospace;font-size:11px;color:var(--color-ink-lighter);">
-            <div>MIME: ${escapeHtml(item.mime_type || 'binary')}</div>
-            <div>File: ${escapeHtml(item.decFilename || item.decTitle)}</div>
-          </div>`;
-      }
+      const bodyHtml = isNote
+        ? `<div class="vault-card-body">${escapeHtml(item.decContent || '')}</div>`
+        : `<div class="vault-card-body vault-doc-meta-box">
+             <div><span style="color:var(--color-ink-faint);">File:</span> ${escapeHtml(item.decFilename || item.decTitle)}</div>
+             <div><span style="color:var(--color-ink-faint);">MIME:</span> ${escapeHtml(item.mime_type || 'application/octet-stream')}</div>
+           </div>`;
 
       return `
         <div class="vault-card">
-          <div>
+          <div class="vault-card-main">
             <div class="vault-card-header">
-              <div class="vault-card-icon">${iconSvg}</div>
+              <div class="vault-card-icon ${iconCls}">${iconSvg}</div>
               <div style="flex:1;min-width:0;">
-                <h4 class="vault-card-title">${escapeHtml(item.decTitle)}</h4>
+                <div class="vault-card-title-row">
+                  <h4 class="vault-card-title">${escapeHtml(item.decTitle)}</h4>
+                  <span class="vault-type-pill">${escapeHtml(ext)}</span>
+                </div>
                 <div class="vault-card-meta">
                   <span class="badge badge-neutral">${escapeHtml(item.category || 'General')}</span>
                   ${sizeStr ? `<span>• ${sizeStr}</span>` : ''}
@@ -1078,19 +1592,21 @@
             ${bodyHtml}
           </div>
           <div class="vault-card-footer">
-            <div style="display:flex;gap:6px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${isNote ? `
-                <button class="btn btn-secondary btn-sm" onclick="previewNote('${item.id}')">View</button>
-                <button class="btn btn-secondary btn-sm" onclick="editNote('${item.id}')">Edit</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-vault-action="preview" data-id="${escapeHtml(item.id)}">View</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-vault-action="quick-copy" data-id="${escapeHtml(item.id)}">Copy</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-vault-action="edit" data-id="${escapeHtml(item.id)}">Edit</button>
               ` : `
-                <button class="btn btn-secondary btn-sm" onclick="downloadDecryptedDocument('${item.id}')">
+                <button type="button" class="btn btn-secondary btn-sm" data-vault-action="preview-doc" data-id="${escapeHtml(item.id)}">Preview</button>
+                <button type="button" class="btn btn-primary btn-sm" data-vault-action="download" data-id="${escapeHtml(item.id)}">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                   Download
                 </button>
               `}
             </div>
-            <button class="btn btn-secondary btn-sm text-error" onclick="deleteVaultItem('${item.id}', '${escapeHtml(item.decTitle)}')" title="Permanently delete from S3 & database">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            <button type="button" class="btn btn-ghost btn-sm text-error" data-vault-action="delete" data-id="${escapeHtml(item.id)}" data-title="${escapeHtml(item.decTitle)}" title="Permanently delete from encrypted storage">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
             </button>
           </div>
         </div>
@@ -1101,6 +1617,7 @@
   function previewNote(id) {
     const item = decryptedItems.find(i => i.id === id);
     if (!item) return;
+    previewNoteItemId = id;
     document.getElementById('preview-note-title').textContent = item.decTitle;
     document.getElementById('preview-note-category').textContent = item.category || 'Note';
     document.getElementById('preview-note-body').textContent = item.decContent;
@@ -1114,8 +1631,72 @@
     document.getElementById('note-title').value = item.decTitle;
     document.getElementById('note-category').value = item.category || 'Private Notes';
     document.getElementById('note-content').value = item.decContent;
+    document.getElementById('note-char-count').textContent = `${(item.decContent || '').length} chars`;
     document.getElementById('note-modal-title').textContent = 'Edit Encrypted Note';
     openModal('note-modal');
+  }
+
+  async function fetchAndDecryptDocumentBlob(item) {
+    const response = await fetch(`/api/v1/admin/vault/${item.id}/content`, {
+      credentials: 'include',
+      headers: { 'Accept': 'application/octet-stream' }
+    });
+    if (!response.ok) throw new Error(`Failed to retrieve ciphertext (HTTP ${response.status})`);
+    const ciphertextArrayBuffer = await response.arrayBuffer();
+    const iv = item.encryption_metadata?.iv;
+    const decryptedBuffer = await VaultCrypto.decryptBinary(ciphertextArrayBuffer, iv);
+    const mime = item.mime_type || 'application/octet-stream';
+    return { decryptedBuffer, mime, blob: new Blob([decryptedBuffer], { type: mime }) };
+  }
+
+  function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function previewDecryptedDocument(id) {
+    const item = decryptedItems.find(i => i.id === id);
+    if (!item) return;
+    const bodyEl = document.getElementById('preview-doc-body');
+    const dlBtn = document.getElementById('preview-doc-download-btn');
+    document.getElementById('preview-doc-title').textContent = item.decTitle;
+    bodyEl.innerHTML = `<div style="padding:36px 16px;color:var(--color-ink-muted);font-size:13px;"><span class="btn-loading-spinner" style="margin-right:8px;"></span> Decrypting document locally in browser...</div>`;
+    dlBtn.disabled = true;
+    openModal('preview-doc-modal');
+
+    try {
+      const { decryptedBuffer, mime, blob } = await fetchAndDecryptDocumentBlob(item);
+      revokeActivePreviewBlob();
+      activePreviewBlobUrl = URL.createObjectURL(blob);
+      const fname = item.decFilename || (item.decTitle + (mime === 'application/pdf' ? '.pdf' : ''));
+
+      dlBtn.disabled = false;
+      dlBtn.onclick = () => triggerBlobDownload(blob, fname);
+
+      if (mime.startsWith('image/')) {
+        bodyEl.innerHTML = `<img src="${activePreviewBlobUrl}" alt="${escapeHtml(item.decTitle)}" style="max-width:100%;max-height:60vh;border-radius:10px;border:1px solid var(--color-border);object-fit:contain;">`;
+      } else if (mime.startsWith('text/')) {
+        const text = new TextDecoder().decode(decryptedBuffer);
+        bodyEl.innerHTML = `<pre style="text-align:left;background:var(--surface-input);border:1px solid var(--color-border);padding:14px;border-radius:10px;max-height:58vh;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-word;color:var(--color-ink);margin:0;">${escapeHtml(text)}</pre>`;
+      } else if (mime === 'application/pdf') {
+        bodyEl.innerHTML = `
+          <div style="padding:28px 16px;background:var(--surface-input);border:1px solid var(--color-border);border-radius:12px;">
+            <div style="font-size:14px;font-weight:700;color:var(--color-ink);margin-bottom:6px;">${escapeHtml(fname)}</div>
+            <p style="font-size:12.5px;color:var(--color-ink-muted);margin:0 0 16px;">Decrypted locally with AES-256-GCM (${formatStorageSize(blob.size)}). Open safely in a new tab or download below.</p>
+            <a href="${activePreviewBlobUrl}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open PDF in New Tab</a>
+          </div>`;
+      } else {
+        bodyEl.innerHTML = `<p style="padding:28px;color:var(--color-ink-muted);font-size:13px;">Preview not available for MIME type <code>${escapeHtml(mime)}</code>. Use Download below.</p>`;
+      }
+    } catch (err) {
+      bodyEl.innerHTML = `<p style="padding:24px;color:var(--color-error);font-size:13px;">Decryption failed: ${escapeHtml(err.message || '')}</p>`;
+    }
   }
 
   async function downloadDecryptedDocument(id) {
@@ -1123,32 +1704,10 @@
     if (!item) return;
 
     try {
-      Toast.show('Downloading encrypted ciphertext from Joy S3...', 'info');
-      const response = await fetch(`/api/v1/admin/vault/${id}/content`, {
-        credentials: 'include',
-        headers: { 'Accept': 'application/octet-stream' }
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to retrieve ciphertext from server (HTTP ${response.status})`);
-      }
-
-      Toast.show('Decrypting document with AES-256-GCM in browser...', 'info');
-      const ciphertextArrayBuffer = await response.arrayBuffer();
-      const iv = item.encryption_metadata?.iv;
-
-      const decryptedBuffer = await VaultCrypto.decryptBinary(ciphertextArrayBuffer, iv);
-      const mime = item.mime_type || 'application/octet-stream';
-      const blob = new Blob([decryptedBuffer], { type: mime });
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = item.decFilename || (item.decTitle + (mime === 'application/pdf' ? '.pdf' : ''));
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      Toast.show('Downloading & decrypting document locally...', 'info');
+      const { mime, blob } = await fetchAndDecryptDocumentBlob(item);
+      const fname = item.decFilename || (item.decTitle + (mime === 'application/pdf' ? '.pdf' : ''));
+      triggerBlobDownload(blob, fname);
       Toast.show('Document decrypted and downloaded', 'success');
     } catch (err) {
       Toast.show('Decryption / Download error: ' + (err.message || ''), 'error');
@@ -1158,7 +1717,7 @@
   async function deleteVaultItem(id, title) {
     const ok = await Modal.confirm(
       'Permanently Delete Item',
-      `Are you sure you want to delete "${title}"? This will cryptographically erase the ciphertext from Joy S3 storage and delete the database record. This action cannot be undone.`,
+      `Are you sure you want to delete "${escapeHtml(title)}"? This will cryptographically erase the ciphertext from storage and delete the database record. This action cannot be undone.`,
       { confirmText: 'Delete Permanently', cancelText: 'Cancel', danger: true }
     );
     if (!ok) return;
@@ -1171,6 +1730,26 @@
       Toast.show(err.message || 'Failed to delete item', 'error');
     }
   }
+
+  document.getElementById('upload-doc-form')?.addEventListener('submit', e => e.preventDefault());
+  document.getElementById('note-form')?.addEventListener('submit', e => e.preventDefault());
+  document.addEventListener('click', (e) => {
+    const closeEl = e.target.closest('[data-vault-close]');
+    if (closeEl) { closeModal(closeEl.getAttribute('data-vault-close')); return; }
+    const actEl = e.target.closest('[data-vault-action]');
+    if (!actEl) return;
+    const act = actEl.getAttribute('data-vault-action');
+    const id = actEl.getAttribute('data-id');
+    if (act === 'preview') previewNote(id);
+    else if (act === 'quick-copy') {
+      const it = decryptedItems.find(i => i.id === id);
+      if (it) navigator.clipboard.writeText(it.decContent || '').then(() => Toast.show('Copied to clipboard', 'success'));
+    }
+    else if (act === 'edit') editNote(id);
+    else if (act === 'preview-doc') previewDecryptedDocument(id);
+    else if (act === 'download') downloadDecryptedDocument(id);
+    else if (act === 'delete') deleteVaultItem(id, actEl.getAttribute('data-title') || '');
+  });
 </script>
 </body>
 </html>

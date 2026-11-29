@@ -1,161 +1,286 @@
-"""Idempotency service — Redis-backed at-most-once execution with automatic in-memory fallback."""
+"""
+Durable Idempotency Service — PostgreSQL (`idempotency_records`) + Redis fast-path.
+
+Guarantees at-most-once execution across multiple workers, processes, and restarts,
+plus payload-hash conflict detection (HTTP 409) when the same Idempotency-Key is
+reused for a different payload.
+"""
+from __future__ import annotations
+
+import hashlib
 import json
-import time
-import threading
 import logging
-from typing import Callable, Any, Optional
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Optional
+
 from fastapi import HTTPException
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from backend.app.core.redis_client import get_redis, reset_redis
 
 logger = logging.getLogger("akriti.idempotency")
 
-# In-memory fallback cache: key -> (expire_at, value)
-_mem_cache: dict[str, tuple[float, Any]] = {}
-_mem_lock = threading.Lock()
-_MAX_MEM_ENTRIES = 5000
+
+def compute_request_hash(payload: Any, endpoint: str = "") -> str:
+    """Compute canonical SHA-256 hash of request payload and operation identifier."""
+    try:
+        canonical = json.dumps(
+            {"endpoint": endpoint, "payload": payload},
+            sort_keys=True,
+            default=str,
+            separators=(",", ":"),
+        )
+    except Exception:
+        canonical = f"{endpoint}|{payload!r}"
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _prune_expired_mem_cache(now: float):
-    if len(_mem_cache) > _MAX_MEM_ENTRIES:
-        expired_keys = [k for k, (exp, _) in _mem_cache.items() if exp < now]
-        for k in expired_keys:
-            _mem_cache.pop(k, None)
-        if len(_mem_cache) > _MAX_MEM_ENTRIES:
-            sorted_keys = sorted(_mem_cache.keys(), key=lambda k: _mem_cache[k][0])
-            for k in sorted_keys[: len(sorted_keys) // 5]:
-                _mem_cache.pop(k, None)
+def _serialize_json_safe(val: Any) -> Any:
+    return json.loads(json.dumps(val, default=str))
 
 
-def with_idempotency(key: str, user_id: str, handler_fn: Callable, ttl: int = 86400) -> Any:
+def with_idempotency(
+    key: str,
+    user_id: str,
+    handler_fn: Callable[[], Any],
+    *,
+    db: Optional[Session] = None,
+    operation: str = "default",
+    request_hash: Optional[str] = None,
+    ttl: int = 86400,
+) -> Any:
     """
-    If we've seen this key before, return the stored response verbatim.
-    Otherwise, execute handler_fn(), store result, and return it.
-    Uses Redis when available, with automatic in-memory fallback when Redis is absent or offline.
+    Execute handler_fn at most once for (user_id, operation, key).
+    - Uses durable PostgreSQL `idempotency_records` table as source of truth.
+    - Rejects payload-hash mismatches with HTTP 409 Conflict.
+    - Mirrors completed response in Redis for low-latency replay.
     """
-    redis_key = f"idem:{key}:{user_id}"
+    req_hash = request_hash or compute_request_hash({"key": key}, endpoint=operation)
+    redis_key = f"idem:v2:{operation}:{user_id}:{key}"
+    redis = get_redis()
 
-    # 1. Try Redis first if available
+    # 1. Fast Redis hit check before opening DB row contention on replay
+    if redis:
+        try:
+            cached = redis.get(redis_key)
+            if cached:
+                parsed = json.loads(cached)
+                if parsed.get("status") == "processing":
+                    raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
+                if parsed.get("request_hash") and parsed.get("request_hash") != req_hash:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Idempotency-Key conflict: key already used for a different request payload.",
+                    )
+                if "response_body" in parsed:
+                    return parsed["response_body"]
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.debug(f"Redis idempotency fast check skipped: {exc}")
+            reset_redis()
+
+    # 2. Durable PostgreSQL coordination (creates own short session only when caller didn't supply db)
+    from backend.app.core.db import SessionLocal
+    from backend.app.models.reliability import IdempotencyRecord
+
+    owns_session = db is None
+    sess: Session = db if db is not None else SessionLocal()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(seconds=ttl)
+
+    try:
+        # Clean up expired record if reusing key after TTL expiry
+        sess.query(IdempotencyRecord).filter(
+            IdempotencyRecord.user_id == str(user_id),
+            IdempotencyRecord.operation == operation,
+            IdempotencyRecord.idempotency_key == key,
+            IdempotencyRecord.expires_at <= now,
+        ).delete(synchronize_session=False)
+
+        # Atomic reservation via ON CONFLICT DO NOTHING (PostgreSQL) or integrity guard
+        inserted = False
+        try:
+            res = sess.execute(
+                text(
+                    "INSERT INTO idempotency_records "
+                    "(id, user_id, operation, idempotency_key, request_hash, status, expires_at) "
+                    "VALUES (gen_random_uuid(), :uid, :op, :ikey, :rhash, 'processing', :exp) "
+                    "ON CONFLICT (user_id, operation, idempotency_key) DO NOTHING "
+                    "RETURNING id"
+                ),
+                {
+                    "uid": str(user_id),
+                    "op": operation,
+                    "ikey": key,
+                    "rhash": req_hash,
+                    "exp": expires_at,
+                },
+            ).fetchone()
+            inserted = res is not None
+        except Exception:
+            # Dialect fallback (e.g. SQLite unit test)
+            existing_fb = (
+                sess.query(IdempotencyRecord)
+                .filter(
+                    IdempotencyRecord.user_id == str(user_id),
+                    IdempotencyRecord.operation == operation,
+                    IdempotencyRecord.idempotency_key == key,
+                )
+                .first()
+            )
+            if existing_fb is None:
+                sess.add(
+                    IdempotencyRecord(
+                        user_id=str(user_id),
+                        operation=operation,
+                        idempotency_key=key,
+                        request_hash=req_hash,
+                        status="processing",
+                        expires_at=expires_at,
+                    )
+                )
+                sess.flush()
+                inserted = True
+
+        if not inserted:
+            existing_q = sess.query(IdempotencyRecord).filter(
+                IdempotencyRecord.user_id == str(user_id),
+                IdempotencyRecord.operation == operation,
+                IdempotencyRecord.idempotency_key == key,
+            )
+            try:
+                existing = existing_q.with_for_update().first()
+            except Exception:
+                existing = existing_q.first()
+
+            if existing is not None:
+                if existing.request_hash != req_hash:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Idempotency-Key conflict: key already used for a different request payload.",
+                    )
+                if existing.status == "completed":
+                    if redis:
+                        try:
+                            redis.setex(
+                                redis_key,
+                                min(ttl, 3600),
+                                json.dumps(
+                                    {
+                                        "status": "completed",
+                                        "request_hash": req_hash,
+                                        "response_body": existing.response_body,
+                                    },
+                                    default=str,
+                                ),
+                            )
+                        except Exception:
+                            pass
+                    return existing.response_body
+                if existing.status == "processing":
+                    # Wait briefly in case in-flight transaction finishes, else 409
+                    raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
+                # Previous attempt status == 'failed': reclaim cleanly
+                existing.status = "processing"
+                existing.expires_at = expires_at
+                sess.flush()
+
+        # Execute business mutation handler
+        try:
+            result = handler_fn()
+        except Exception:
+            # Roll back caller transaction first if dirty so PG isn't left in InFailedSqlTransaction
+            try:
+                sess.rollback()
+                sess.query(IdempotencyRecord).filter(
+                    IdempotencyRecord.user_id == str(user_id),
+                    IdempotencyRecord.operation == operation,
+                    IdempotencyRecord.idempotency_key == key,
+                    IdempotencyRecord.status == "processing",
+                ).delete(synchronize_session=False)
+                sess.commit()
+            except Exception:
+                try:
+                    sess.rollback()
+                except Exception:
+                    pass
+            raise
+
+        safe_body = _serialize_json_safe(result)
+        sess.query(IdempotencyRecord).filter(
+            IdempotencyRecord.user_id == str(user_id),
+            IdempotencyRecord.operation == operation,
+            IdempotencyRecord.idempotency_key == key,
+        ).update(
+            {
+                "status": "completed",
+                "response_status": 200,
+                "response_body": safe_body,
+                "expires_at": expires_at,
+            },
+            synchronize_session=False,
+        )
+        sess.commit()
+
+        if redis:
+            try:
+                redis.setex(
+                    redis_key,
+                    min(ttl, 3600),
+                    json.dumps(
+                        {
+                            "status": "completed",
+                            "request_hash": req_hash,
+                            "response_body": safe_body,
+                        },
+                        default=str,
+                    ),
+                )
+            except Exception:
+                pass
+
+        return result
+    finally:
+        if owns_session:
+            sess.close()
+
+
+def check_key_exists(
+    key: str,
+    user_id: str,
+    *,
+    db: Optional[Session] = None,
+    operation: str = "default",
+) -> Optional[Any]:
+    """Check Redis or durable PostgreSQL idempotency_records for a previously completed response."""
+    redis_key = f"idem:v2:{operation}:{user_id}:{key}"
     redis = get_redis()
     if redis:
         try:
             cached = redis.get(redis_key)
             if cached:
-                if cached in ("PENDING", b"PENDING"):
-                    raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
-                try:
-                    return json.loads(cached)
-                except Exception:
-                    return cached
+                parsed = json.loads(cached)
+                if parsed.get("status") == "completed":
+                    return parsed.get("response_body")
+        except Exception:
+            pass
 
-            # Try to acquire lock
-            acquired = redis.set(redis_key, "PENDING", nx=True, ex=30)
-            if not acquired:
-                raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
-
-            # Execute the actual business logic
-            try:
-                result = handler_fn()
-            except Exception:
-                try:
-                    redis.delete(redis_key)
-                except Exception:
-                    pass
-                raise
-
-            # Serialize and store
-            try:
-                serialized = json.dumps(result, default=str)
-                redis.set(redis_key, serialized, ex=ttl)
-            except Exception:
-                pass  # Non-fatal — operation succeeded even if caching fails
-
-            # Mirror into in-memory cache as well
-            now = time.time()
-            with _mem_lock:
-                _mem_cache[redis_key] = (now + ttl, result)
-
-            return result
-
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.warning(f"Redis idempotency error ({e}); seamlessly falling back to in-memory: {redis_key}")
-            reset_redis()
-            # Fall through to in-memory fallback below
-
-    # 2. In-memory fallback (used when Redis is not deployed or temporarily down)
-    now = time.time()
-    with _mem_lock:
-        _prune_expired_mem_cache(now)
-        entry = _mem_cache.get(redis_key)
-        if entry:
-            exp, cached_val = entry
-            if exp > now:
-                if cached_val == "PENDING":
-                    raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
-                return cached_val
-            else:
-                _mem_cache.pop(redis_key, None)
-
-        # Acquire lock
-        _mem_cache[redis_key] = (now + 30.0, "PENDING")
-
-    try:
-        result = handler_fn()
-    except Exception:
-        with _mem_lock:
-            _mem_cache.pop(redis_key, None)
-        raise
-
-    with _mem_lock:
-        _mem_cache[redis_key] = (now + ttl, result)
-
-    return result
-
-
-def check_key_exists(key: str, user_id: str) -> Optional[Any]:
-    """Returns stored result if key exists, else None. Safe fallback to in-memory."""
-    redis_key = f"idem:{key}:{user_id}"
-    redis = get_redis()
-    if redis:
-        try:
-            cached = redis.get(redis_key)
-            if cached and cached not in ("PENDING", b"PENDING"):
-                try:
-                    return json.loads(cached)
-                except Exception:
-                    return cached
-        except Exception as e:
-            logger.warning(f"Redis check_key_exists error ({e}): {redis_key}")
-            reset_redis()
-
-    now = time.time()
-    with _mem_lock:
-        entry = _mem_cache.get(redis_key)
-        if entry:
-            exp, cached_val = entry
-            if exp > now and cached_val != "PENDING":
-                return cached_val
-            elif exp <= now:
-                _mem_cache.pop(redis_key, None)
+    if db is not None:
+        from backend.app.models.reliability import IdempotencyRecord
+        rec = (
+            db.query(IdempotencyRecord)
+            .filter(
+                IdempotencyRecord.user_id == str(user_id),
+                IdempotencyRecord.operation == operation,
+                IdempotencyRecord.idempotency_key == key,
+                IdempotencyRecord.status == "completed",
+                IdempotencyRecord.expires_at > datetime.now(timezone.utc),
+            )
+            .first()
+        )
+        if rec:
+            return rec.response_body
     return None
-
-
-def store_result(key: str, user_id: str, result: Any, ttl: int = 86400):
-    """Store result in cache (Redis + in-memory fallback)."""
-    redis_key = f"idem:{key}:{user_id}"
-    redis = get_redis()
-    if redis:
-        try:
-            serialized = json.dumps(result, default=str)
-            redis.set(redis_key, serialized, ex=ttl)
-        except Exception as e:
-            logger.warning(f"Redis store_result error ({e}): {redis_key}")
-            reset_redis()
-
-    now = time.time()
-    with _mem_lock:
-        _prune_expired_mem_cache(now)
-        _mem_cache[redis_key] = (now + ttl, result)
-

@@ -49,9 +49,13 @@ def upload_report(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    try:
+        report_service.assert_patient_not_cancelled(patient, "upload report")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     filename_lower = file.filename.lower()
-    image_exts = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif", ".heic", ".heif")
+    image_exts = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif")
     allowed_extensions = (".pdf",) + image_exts
     max_report_size = 3 * 1024 * 1024  # 3MB limit for report uploads
 
@@ -160,6 +164,10 @@ def download_report(report_id: uuid.UUID,
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    try:
+        report_service.assert_patient_not_cancelled(patient, "view, print, or download report")
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
     # Immutable Audit Log: track who (staff/admin), when, and which patient's report was viewed/printed/downloaded
     client_ip = get_client_ip(request) if request else "127.0.0.1"
@@ -232,6 +240,10 @@ def log_report_action(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    try:
+        report_service.assert_patient_not_cancelled(patient, "view, print, or download report")
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
     action_type = payload.get("action", "print")
     log_action = f"report.{action_type}"
@@ -281,6 +293,10 @@ def get_patient_booked_test_parameters(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    try:
+        report_service.assert_patient_not_cancelled(patient, "upload report")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     grouped_params = []
     for pt in patient.patient_tests:
@@ -309,6 +325,10 @@ def get_patient_test_results(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    try:
+        report_service.assert_patient_not_cancelled(patient, "upload report")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     results = test_parameter_repo.get_patient_test_results(db, patient_id)
     return [
@@ -351,6 +371,10 @@ async def upload_test_attachment(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    try:
+        report_service.assert_patient_not_cancelled(patient, "upload report")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     # Verify test_id belongs to patient's booked tests
     booked_test_ids = {pt.test_id for pt in (patient.patient_tests or [])}
@@ -429,6 +453,10 @@ def submit_report_entry(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    try:
+        report_service.assert_patient_not_cancelled(patient, "upload report")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     # Parse payload
     if isinstance(payload, dict):
@@ -465,6 +493,10 @@ def send_report_whatsapp(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    try:
+        report_service.assert_patient_not_cancelled(patient, "view, print, or download report")
+    except ValueError as e:
+        raise HTTPException(status_code=403, detail=str(e))
 
     if not patient.mobile:
         raise HTTPException(status_code=400, detail="Patient has no registered mobile number")

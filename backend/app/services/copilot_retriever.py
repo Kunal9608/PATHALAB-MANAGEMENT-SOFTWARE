@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Optional, Any, Dict, List, Tuple
 from datetime import datetime, time, date, timedelta, timezone
 from sqlalchemy.orm import Session
-from sqlalchemy import func, or_, case
+from sqlalchemy import func, or_, case, text
 from sqlalchemy.exc import OperationalError, InterfaceError, SQLAlchemyError
 
 from backend.app.models.user import User, RoleEnum, ViewScopeEnum
@@ -394,21 +394,56 @@ async def retrieve_finance(
         )
 
     try:
-        now = datetime.now()
-        today_start = datetime.combine(now.date(), time.min)
+        from sqlalchemy import case
+        now_ist = datetime.now(timezone.utc).astimezone(IST)
+        today_start = datetime.combine(now_ist.date(), time.min).replace(tzinfo=IST).astimezone(timezone.utc)
         yesterday_start = today_start - timedelta(days=1)
         yesterday_end = today_start
-        month_start = today_start.replace(day=1)
+        month_start = datetime.combine(now_ist.date().replace(day=1), time.min).replace(tzinfo=IST).astimezone(timezone.utc)
 
-        today_rev = db.query(func.sum(Patient.amount_paid)).filter(Patient.created_at >= today_start, Patient.deleted_at.is_(None)).scalar() or 0
-        yesterday_rev = db.query(func.sum(Patient.amount_paid)).filter(Patient.created_at >= yesterday_start, Patient.created_at < yesterday_end, Patient.deleted_at.is_(None)).scalar() or 0
-        month_rev = db.query(func.sum(Patient.amount_paid)).filter(Patient.created_at >= month_start, Patient.deleted_at.is_(None)).scalar() or 0
-        total_rev = db.query(func.sum(Patient.amount_paid)).filter(Patient.deleted_at.is_(None)).scalar() or 0
+        # Single-pass bounded aggregation for today / yesterday / current month (uses created_at keyset index)
+        recent_agg = (
+            db.query(
+                func.coalesce(func.sum(case((Patient.created_at >= today_start, Patient.amount_paid), else_=0)), 0),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            ((Patient.created_at >= yesterday_start) & (Patient.created_at < yesterday_end), Patient.amount_paid),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(func.sum(Patient.amount_paid), 0),
+            )
+            .filter(Patient.created_at >= min(yesterday_start, month_start), Patient.deleted_at.is_(None))
+            .one()
+        )
+        today_rev, yesterday_rev, month_rev = recent_agg[0] or 0, recent_agg[1] or 0, recent_agg[2] or 0
 
-        today_exp = db.query(func.sum(Expense.amount)).filter(Expense.created_at >= today_start).scalar() or 0
-        yesterday_exp = db.query(func.sum(Expense.amount)).filter(Expense.created_at >= yesterday_start, Expense.created_at < yesterday_end).scalar() or 0
-        month_exp = db.query(func.sum(Expense.amount)).filter(Expense.created_at >= month_start).scalar() or 0
-        total_exp = db.query(func.sum(Expense.amount)).scalar() or 0
+        exp_agg = (
+            db.query(
+                func.coalesce(func.sum(case((Expense.created_at >= today_start, Expense.amount), else_=0)), 0),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            ((Expense.created_at >= yesterday_start) & (Expense.created_at < yesterday_end), Expense.amount),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(func.sum(Expense.amount), 0),
+            )
+            .filter(Expense.created_at >= min(yesterday_start, month_start))
+            .one()
+        )
+        today_exp, yesterday_exp, total_month_exp = exp_agg[0] or 0, exp_agg[1] or 0, exp_agg[2] or 0
+        month_exp = total_month_exp
+
+        # Cache-friendly all-time sums in one pass each
+        total_rev = db.query(func.coalesce(func.sum(Patient.amount_paid), 0)).filter(Patient.deleted_at.is_(None)).scalar() or 0
+        total_exp = db.query(func.coalesce(func.sum(Expense.amount), 0)).scalar() or 0
         total_patient_due = _query_total_patient_due(db)
 
         data: Dict[str, Any] = {
@@ -428,9 +463,11 @@ async def retrieve_finance(
         }
 
         if specific_date:
-            s_start = datetime.combine(specific_date, time.min)
+            s_start = datetime.combine(specific_date, time.min).replace(tzinfo=IST).astimezone(timezone.utc)
             s_end = s_start + timedelta(days=1)
-            s_rev = db.query(func.sum(Patient.amount_paid)).filter(Patient.created_at >= s_start, Patient.created_at < s_end, Patient.deleted_at.is_(None)).scalar() or 0
+            s_rev = db.query(func.coalesce(func.sum(Patient.amount_paid), 0)).filter(
+                Patient.created_at >= s_start, Patient.created_at < s_end, Patient.deleted_at.is_(None)
+            ).scalar() or 0
             data["specific_date"] = specific_date.isoformat()
             data["specific_date_revenue"] = float(s_rev)
 
@@ -1144,9 +1181,14 @@ async def retrieve_corporate_billing(
                 cache_source="postgresql"
             )
 
-        # Check if querying a specific company
-        # e.g. "billed to XYZ", "for XYZ company", "how much has XYZ paid"
-        companies = db.query(CorporateCompany).filter(CorporateCompany.deleted_at.is_(None)).all()
+        # Check if querying a specific company (SQL-bounded + aggregate metrics, zero full-table invoice load)
+        companies = (
+            db.query(CorporateCompany)
+            .filter(CorporateCompany.deleted_at.is_(None))
+            .order_by(CorporateCompany.created_at.desc())
+            .limit(250)
+            .all()
+        )
         matched_company = None
         for c in companies:
             c_name = c.company_name.lower()
@@ -1155,18 +1197,41 @@ async def retrieve_corporate_billing(
                 break
 
         if matched_company:
-            invoices = db.query(CorporateInvoice).filter(
-                CorporateInvoice.company_id == matched_company.id,
-                CorporateInvoice.status != InvoiceStatusEnum.draft.value,
-                CorporateInvoice.status != InvoiceStatusEnum.cancelled.value
-            ).all()
-
-            total_invoices = len(invoices)
-            total_billed = sum((float(i.grand_total or 0) for i in invoices), 0.0)
-            total_paid = sum((float(i.paid_amount or 0) for i in invoices), 0.0)
-            total_outstanding = sum((float(i.outstanding_amount or 0) for i in invoices), 0.0)
             today = date.today()
-            overdue_amount = sum((float(i.outstanding_amount or 0) for i in invoices if i.due_date < today and (i.outstanding_amount or 0) > 0), 0.0)
+            agg = (
+                db.query(
+                    func.count(CorporateInvoice.id),
+                    func.coalesce(func.sum(CorporateInvoice.grand_total), 0),
+                    func.coalesce(func.sum(CorporateInvoice.paid_amount), 0),
+                    func.coalesce(func.sum(CorporateInvoice.outstanding_amount), 0),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                ((CorporateInvoice.due_date < today) & (CorporateInvoice.outstanding_amount > 0), CorporateInvoice.outstanding_amount),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ),
+                )
+                .filter(
+                    CorporateInvoice.company_id == matched_company.id,
+                    CorporateInvoice.status != InvoiceStatusEnum.draft.value,
+                    CorporateInvoice.status != InvoiceStatusEnum.cancelled.value,
+                )
+                .one()
+            )
+            recent_invoices = (
+                db.query(CorporateInvoice)
+                .filter(
+                    CorporateInvoice.company_id == matched_company.id,
+                    CorporateInvoice.status != InvoiceStatusEnum.draft.value,
+                    CorporateInvoice.status != InvoiceStatusEnum.cancelled.value,
+                )
+                .order_by(CorporateInvoice.invoice_date.desc(), CorporateInvoice.created_at.desc())
+                .limit(10)
+                .all()
+            )
 
             data = {
                 "company_name": matched_company.company_name,
@@ -1174,11 +1239,11 @@ async def retrieve_corporate_billing(
                 "contact_person": matched_company.contact_person,
                 "email": matched_company.email,
                 "phone": matched_company.phone,
-                "total_invoices": total_invoices,
-                "total_billed": total_billed,
-                "total_paid": total_paid,
-                "total_outstanding": total_outstanding,
-                "overdue_amount": overdue_amount,
+                "total_invoices": int(agg[0] or 0),
+                "total_billed": float(agg[1] or 0),
+                "total_paid": float(agg[2] or 0),
+                "total_outstanding": float(agg[3] or 0),
+                "overdue_amount": float(agg[4] or 0),
                 "invoices": [
                     {
                         "invoice_number": i.invoice_number,
@@ -1186,7 +1251,7 @@ async def retrieve_corporate_billing(
                         "amount": float(i.grand_total or 0),
                         "status": i.status.upper()
                     }
-                    for i in invoices[:10]
+                    for i in recent_invoices
                 ]
             }
             return BackendLookupResult(
@@ -1198,27 +1263,23 @@ async def retrieve_corporate_billing(
                 cache_source="postgresql"
             )
 
-        # Check if querying camp highest billing
+        # Check if querying camp highest billing (single SQL GROUP BY query)
         if "highest billing" in msg_lower or "top camp" in msg_lower:
-            camps = db.query(CorporateCamp).all()
-            if not camps:
-                return BackendLookupResult(
-                    status=LookupStatus.not_found,
-                    entity_type="corporate_billing",
-                    message="No matching record was found in the PathLab database."
+            top_row = (
+                db.query(
+                    CorporateCamp,
+                    func.coalesce(func.sum(CorporateInvoice.grand_total), 0).label("billed_total"),
                 )
-
-            camp_billings = []
-            for cp in camps:
-                camp_tot = db.query(func.sum(CorporateInvoice.grand_total)).filter(
-                    CorporateInvoice.camp_id == cp.id,
+                .join(CorporateInvoice, CorporateInvoice.camp_id == CorporateCamp.id)
+                .filter(
                     CorporateInvoice.status.notin_([InvoiceStatusEnum.draft.value, InvoiceStatusEnum.cancelled.value])
-                ).scalar() or 0.0
-                camp_billings.append((cp, float(camp_tot)))
-
-            camp_billings.sort(key=lambda x: x[1], reverse=True)
-            top_camp, top_amount = camp_billings[0] if camp_billings else (None, 0.0)
-            if top_camp and top_amount > 0:
+                )
+                .group_by(CorporateCamp.id)
+                .order_by(func.sum(CorporateInvoice.grand_total).desc())
+                .first()
+            )
+            if top_row and float(top_row[1] or 0) > 0:
+                top_camp, top_amount = top_row[0], float(top_row[1])
                 data = {
                     "top_camp_name": top_camp.camp_name,
                     "location": top_camp.location,
@@ -1239,23 +1300,40 @@ async def retrieve_corporate_billing(
                     message="No diagnostic camps with issued billing records were found."
                 )
 
-        # General Corporate Billing Summary / Overdue queries
+        # General Corporate Billing Summary / Overdue queries (SQL single-pass aggregates + LIMIT 10)
         today = date.today()
         month_start = today.replace(day=1)
 
-        all_invoices = db.query(CorporateInvoice).filter(
-            CorporateInvoice.status != InvoiceStatusEnum.draft.value,
-            CorporateInvoice.status != InvoiceStatusEnum.cancelled.value
-        ).all()
+        summary_agg = (
+            db.query(
+                func.count(CorporateInvoice.id),
+                func.coalesce(func.sum(CorporateInvoice.grand_total), 0),
+                func.coalesce(func.sum(CorporateInvoice.paid_amount), 0),
+                func.coalesce(func.sum(CorporateInvoice.outstanding_amount), 0),
+                func.coalesce(func.sum(case((CorporateInvoice.invoice_date >= month_start, CorporateInvoice.grand_total), else_=0)), 0),
+                func.coalesce(func.sum(case((CorporateInvoice.invoice_date >= month_start, CorporateInvoice.paid_amount), else_=0)), 0),
+                func.coalesce(func.sum(case(((CorporateInvoice.due_date < today) & (CorporateInvoice.outstanding_amount > 0), CorporateInvoice.outstanding_amount), else_=0)), 0),
+                func.coalesce(func.sum(case(((CorporateInvoice.due_date < today) & (CorporateInvoice.outstanding_amount > 0), 1), else_=0)), 0),
+            )
+            .filter(
+                CorporateInvoice.status != InvoiceStatusEnum.draft.value,
+                CorporateInvoice.status != InvoiceStatusEnum.cancelled.value,
+            )
+            .one()
+        )
 
-        total_invoices = len(all_invoices)
-        total_billed = sum((float(i.grand_total or 0) for i in all_invoices), 0.0)
-        total_paid = sum((float(i.paid_amount or 0) for i in all_invoices), 0.0)
-        total_outstanding = sum((float(i.outstanding_amount or 0) for i in all_invoices), 0.0)
-
-        month_billed = sum((float(i.grand_total or 0) for i in all_invoices if i.invoice_date >= month_start), 0.0)
-        month_paid = sum((float(i.paid_amount or 0) for i in all_invoices if i.invoice_date >= month_start), 0.0)
-
+        overdue_rows = (
+            db.query(CorporateInvoice)
+            .filter(
+                CorporateInvoice.status != InvoiceStatusEnum.draft.value,
+                CorporateInvoice.status != InvoiceStatusEnum.cancelled.value,
+                CorporateInvoice.due_date < today,
+                CorporateInvoice.outstanding_amount > 0,
+            )
+            .order_by(CorporateInvoice.due_date.asc())
+            .limit(10)
+            .all()
+        )
         overdue_invoices = [
             {
                 "invoice_number": i.invoice_number,
@@ -1263,20 +1341,19 @@ async def retrieve_corporate_billing(
                 "due_date": i.due_date.strftime("%d-%b-%Y") if i.due_date else "N/A",
                 "outstanding": float(i.outstanding_amount or 0)
             }
-            for i in all_invoices if i.due_date < today and (i.outstanding_amount or 0) > 0
+            for i in overdue_rows
         ]
-        total_overdue = sum((item["outstanding"] for item in overdue_invoices), 0.0)
 
         data = {
-            "total_invoices": total_invoices,
-            "total_corporate_billed": total_billed,
-            "total_corporate_paid": total_paid,
-            "total_corporate_outstanding": total_outstanding,
-            "month_corporate_billed": month_billed,
-            "month_corporate_paid": month_paid,
-            "total_overdue_amount": total_overdue,
-            "overdue_invoices_count": len(overdue_invoices),
-            "overdue_invoices": overdue_invoices[:10]
+            "total_invoices": int(summary_agg[0] or 0),
+            "total_corporate_billed": float(summary_agg[1] or 0),
+            "total_corporate_paid": float(summary_agg[2] or 0),
+            "total_corporate_outstanding": float(summary_agg[3] or 0),
+            "month_corporate_billed": float(summary_agg[4] or 0),
+            "month_corporate_paid": float(summary_agg[5] or 0),
+            "total_overdue_amount": float(summary_agg[6] or 0),
+            "overdue_invoices_count": int(summary_agg[7] or 0),
+            "overdue_invoices": overdue_invoices,
         }
         return BackendLookupResult(
             status=LookupStatus.success,
@@ -1506,10 +1583,27 @@ async def retrieve_lab_overview(
     if not has_all_patients:
         p_q = p_q.filter(Patient.collected_by == current_user.id)
 
-    total_patients = p_q.count()
+    # Fast Redis cache (60s) for lab overview counts at 50M scale
+    ov_cache_key = f"copilot:lab_overview:{'admin' if is_admin else ('staff_all' if has_all_patients else str(current_user.id))}"
+    cached_ov = await copilot_cache.get_cached(ov_cache_key)
+    if isinstance(cached_ov, dict):
+        return cached_ov
+
+    # Avoid slow exact full-table count at 50M scale when unfiltered: use indexed estimate + bounded exact counts
+    if has_all_patients:
+        est_row = db.execute(
+            text("SELECT COALESCE(reltuples::bigint, 0) FROM pg_class WHERE relname = 'patients'")
+        ).scalar()
+        total_patients = int(est_row or 0) if (est_row or 0) > 100000 else p_q.count()
+    else:
+        total_patients = p_q.count()
     today_patients = p_q.filter(Patient.created_at >= today_start_utc).count()
-    pending_reports = p_q.filter(Patient.status != PatientStatusEnum.report_ready).count()
-    ready_reports = p_q.filter(Patient.status == PatientStatusEnum.report_ready).count()
+    pending_reports = p_q.filter(
+        Patient.status.in_([PatientStatusEnum.registered, PatientStatusEnum.sample_collected, PatientStatusEnum.processing])
+    ).count()
+    ready_reports = max(0, total_patients - pending_reports) if has_all_patients and total_patients > 100000 else p_q.filter(
+        Patient.status == PatientStatusEnum.report_ready
+    ).count()
 
     active_tests_count = db.query(Test).filter(Test.is_active == True).count()
     active_doctors_count = db.query(Doctor).filter(Doctor.is_active == True).count()
@@ -1561,6 +1655,7 @@ async def retrieve_lab_overview(
             "corporate_active_invoices": corp_invoices,
         })
 
+    await copilot_cache.set_cached(ov_cache_key, overview, ttl=60)
     return overview
 
 

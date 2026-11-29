@@ -18,8 +18,12 @@ def get_current_user(
     db: Session = Depends(get_db),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> User:
-    """Extract and verify JWT from Authorization header or access_token cookie."""
+    """Extract and verify JWT from Authorization header or access_token cookie, enforce CSRF on cookie writes, and set PG RLS GUCs."""
+    import hmac as _hmac
+    from backend.app.core.db import set_db_rls_context
+
     token = None
+    used_cookie = False
 
     # Try Authorization header first
     if credentials and credentials.credentials:
@@ -28,9 +32,17 @@ def get_current_user(
     # Fall back to httpOnly cookie
     if not token:
         token = request.cookies.get("access_token")
+        if token:
+            used_cookie = True
 
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
+
+    if used_cookie and request.method.upper() in ("POST", "PUT", "PATCH", "DELETE"):
+        csrf_cookie = request.cookies.get("csrf_token") or ""
+        csrf_header = request.headers.get("X-CSRF-Token") or request.headers.get("x-csrf-token") or ""
+        if not csrf_cookie or not csrf_header or not _hmac.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(status_code=403, detail="CSRF validation failed")
 
     try:
         payload = decode_token(token)
@@ -58,7 +70,40 @@ def get_current_user(
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="User inactive or not found")
 
+    if getattr(user, "is_locked", False):
+        raise HTTPException(status_code=403, detail="Account is locked. Please contact administrator.")
+
+    set_db_rls_context(db, user)
     return user
+
+
+def get_current_user_stateless(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> User:
+    """
+    Verify JWT, CSRF, and active session inside a short-lived DB scope that closes
+    BEFORE returning `User` — required for SSE/streaming routes so DB pool connections
+    are never held open across queue waits or token streaming.
+    """
+    from backend.app.core.db import SessionLocal
+
+    with SessionLocal() as db:
+        user = get_current_user(request=request, db=db, credentials=credentials)
+        # Materialize scalar attributes before detaching from closed session
+        _ = (
+            user.id,
+            user.role,
+            user.view_scope,
+            user.name,
+            user.email,
+            user.staff_code,
+            user.created_at,
+            user.is_active,
+            user.is_locked,
+        )
+        db.expunge(user)
+        return user
 
 
 def require_admin(current_user: User = Depends(get_current_user)) -> User:
@@ -78,24 +123,44 @@ def require_role(allowed_roles: list):
 
 def get_client_ip(request: Request) -> str:
     """
-    Extract real client IP.
-    Only trust X-Forwarded-For when the direct connection comes from a private/loopback address
-    (i.e., behind a genuine reverse proxy like nginx). This prevents IP spoofing via forged headers
-    on direct connections, which could bypass rate limiting.
+    Extract real client IP safely:
+    Only trust X-Forwarded-For when direct TCP peer matches TRUSTED_PROXY_CIDRS,
+    and walk right-to-left skipping trusted proxy hops so spoofed headers fail.
     """
     import ipaddress
+    from backend.app.config import settings
 
     direct_ip = request.client.host if request.client else "0.0.0.0"
-    forwarded = request.headers.get("X-Forwarded-For")
+    raw_cidrs = getattr(settings, "TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128")
+    trusted_nets = []
+    for c in str(raw_cidrs).split(","):
+        c = c.strip()
+        if c:
+            try:
+                trusted_nets.append(ipaddress.ip_network(c, strict=False))
+            except ValueError:
+                continue
 
-    if forwarded:
+    def _is_trusted(ip_str: str) -> bool:
         try:
-            addr = ipaddress.ip_address(direct_ip)
-            # Only trust proxy header if direct connection is from private/loopback network
-            if addr.is_private or addr.is_loopback:
-                return forwarded.split(",")[0].strip()
+            addr = ipaddress.ip_address(ip_str)
+            return any(addr in net for net in trusted_nets)
         except ValueError:
-            pass
+            return False
+
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded and _is_trusted(direct_ip):
+        hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+        # Walk right-to-left to find the first untrusted client IP appended by our edge proxy
+        for hop in reversed(hops):
+            if not _is_trusted(hop):
+                try:
+                    ipaddress.ip_address(hop)
+                    return hop
+                except ValueError:
+                    break
+        if hops:
+            return hops[0]
 
     return direct_ip
 

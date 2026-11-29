@@ -155,11 +155,11 @@
     </div>
     <div class="modal-body">
       <p class="text-muted text-sm mb-4">This is your first login. Please set a new password before continuing.</p>
-      <form id="reset-form" onsubmit="event.preventDefault(); document.getElementById('reset-submit-btn').click();" novalidate>
+      <form id="reset-form" novalidate>
         <div class="form-field mb-4">
           <label class="form-label" for="new-password">New Password <span class="required">*</span></label>
           <div style="position: relative;">
-            <input class="form-input" type="password" id="new-password" placeholder="6-12 chars, letters and digits" style="padding-right: 40px;">
+            <input class="form-input" type="password" id="new-password" placeholder="Min 12 chars, letters and digits" style="padding-right: 40px;">
             <button type="button" class="password-toggle-btn" data-target="new-password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 0; cursor: pointer; color: var(--color-ink-muted); display: flex; align-items: center;" aria-label="Show password">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
@@ -529,6 +529,11 @@
   });
 
   // ── Password Reset ────────────────────────────────────────────────────────
+  document.getElementById('reset-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    document.getElementById('reset-submit-btn').click();
+  });
+
   document.getElementById('reset-submit-btn').addEventListener('click', async () => {
     if (!resetToken) {
       Toast.show('Session expired. Please log in again.', 'warning');
@@ -538,14 +543,14 @@
 
     const pw  = document.getElementById('new-password').value;
     const pw2 = document.getElementById('confirm-password').value;
-    const policy = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{6,12}$/;
+    const policy = /^(?=.*[A-Za-z])(?=.*\d).{12,128}$/;
 
     if (!pw) {
       Toast.show('Please enter a new password', 'warning');
       return;
     }
     if (!policy.test(pw)) {
-      Toast.show('Password must be between 6 and 12 characters with letters and digits (no special chars)', 'error');
+      Toast.show('Passphrase must be 12–128 characters with at least one letter and one digit', 'error');
       return;
     }
     if (pw !== pw2) {

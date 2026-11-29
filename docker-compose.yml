@@ -21,10 +21,12 @@ services:
     image: redis:7-alpine
     container_name: akriti_redis_cache
     restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
     ports:
       - "127.0.0.1:6380:6379"
     volumes:
       - redis_data:/data
+    mem_limit: 512m
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -73,9 +75,6 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - WHATSAPP_SERVICE_URL=http://whatsapp:8005
       - START_INTERNAL_WHATSAPP=false
-    dns:
-      - 8.8.8.8
-      - 1.1.1.1
     command: ["python", "main.py"]
     volumes:
       - .:/app

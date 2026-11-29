@@ -130,6 +130,11 @@ def list_audit_logs(
     db: Session = Depends(get_db),
 ):
     from datetime import datetime
+    from backend.app.services.audit_service import flush_audit_outbox_batch
+    try:
+        flush_audit_outbox_batch(200)
+    except Exception:
+        pass
     df = datetime.combine(date_from, datetime.min.time()) if date_from else None
     dt = datetime.combine(date_to, datetime.max.time()) if date_to else None
     items, total = audit_repo.get_logs(db, page, page_size, action, user_id, df, dt)
@@ -155,8 +160,49 @@ def list_audit_logs(
 
 @audit_router.get("/verify-chain")
 def check_chain_integrity(admin=Depends(require_admin), db: Session = Depends(get_db)):
+    from backend.app.services.audit_service import flush_audit_outbox_batch
+    try:
+        flush_audit_outbox_batch(200)
+    except Exception:
+        pass
     is_valid, bad_id = verify_chain(db)
     return {"chain_valid": is_valid, "first_bad_id": bad_id}
+
+
+@router.get("/security/ops-metrics")
+def get_ops_metrics(admin=Depends(require_admin), db: Session = Depends(get_db)):
+    """Admin-only operational metrics for DB pool, Redis, Global AI queue, Outbox & Background Jobs."""
+    from backend.app.core.db import engine
+    from backend.app.core.ai_limiter import get_global_ai_controller, AIRateLimiterUnavailableError
+    from backend.app.models.reliability import AuditOutbox, BackgroundJob
+
+    pool_stats = {}
+    try:
+        pool = engine.pool
+        pool_stats = {
+            "pool_size": pool.size() if hasattr(pool, "size") else None,
+            "checked_out": pool.checkedout() if hasattr(pool, "checkedout") else None,
+            "overflow": pool.overflow() if hasattr(pool, "overflow") else None,
+        }
+    except Exception:
+        pass
+
+    try:
+        ai_stats = get_global_ai_controller().metrics()
+    except AIRateLimiterUnavailableError:
+        ai_stats = {"redis_connected": False, "status": "unavailable"}
+
+    outbox_pending = db.query(AuditOutbox).filter(AuditOutbox.status == "pending").count()
+    outbox_dead = db.query(AuditOutbox).filter(AuditOutbox.status == "dead_letter").count()
+    jobs_pending = db.query(BackgroundJob).filter(BackgroundJob.status == "pending").count()
+    jobs_dead = db.query(BackgroundJob).filter(BackgroundJob.status == "dead_letter").count()
+
+    return {
+        "db_pool": pool_stats,
+        "ai_admission": ai_stats,
+        "audit_outbox": {"pending": outbox_pending, "dead_letter": outbox_dead},
+        "background_jobs": {"pending": jobs_pending, "dead_letter": jobs_dead},
+    }
 
 
 router.include_router(sessions_router)

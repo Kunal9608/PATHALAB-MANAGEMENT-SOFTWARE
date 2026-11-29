@@ -276,16 +276,11 @@
     btn.disabled = true;
     try {
       // Use the new streaming export endpoint to avoid backend OOM on millions of rows
-      const token = localStorage.getItem('akriti_token') || localStorage.getItem('token');
       const exportUrl = `/api/v1/patients/export?date_from=${from}&date_to=${to}`;
-      
-      const headers = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      // We fetch the blob directly
+      // We fetch the blob directly using HttpOnly session cookies
       const res = await fetch(exportUrl, {
-        credentials: 'include',
-        headers
+        credentials: 'include'
       });
       
       if (!res.ok) {

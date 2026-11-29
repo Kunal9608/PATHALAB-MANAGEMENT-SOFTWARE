@@ -12,42 +12,55 @@ import uuid
 class CompanyBaseSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    company_name: str = Field(..., min_length=2, max_length=200)
+    company_name: str = Field(..., min_length=1, max_length=200)
     organization_type: str = Field(default="Private Company", max_length=60)
+    contact_person: str = Field(..., min_length=1, max_length=120)
+    email: str
+    alternate_email: Optional[str] = None
+    phone: Optional[str] = None
+    alternate_phone: Optional[str] = None
+    address_line1: Optional[str] = None
+    address_line2: Optional[str] = None
+    city: Optional[str] = None
+    district: Optional[str] = None
+    state: Optional[str] = None
+    pin: Optional[str] = None
+    country: str = Field(default="India", max_length=100)
+    gstin: Optional[str] = None
+    pan: Optional[str] = None
+    registration_number: Optional[str] = None
+    default_payment_terms: Optional[str] = None
+    default_due_days: int = Field(default=30, ge=0, le=365)
+    customer_code: Optional[str] = None
+    notes: Optional[str] = None
+    is_active: bool = True
+
+
+def _validate_company_phone(v: Optional[str]) -> Optional[str]:
+    if not v:
+        return v
+    cleaned = "".join(c for c in v if c.isdigit() or c in "+- ()")
+    if len(cleaned.replace(" ", "").replace("-", "")) < 7:
+        raise ValueError("Invalid phone number length")
+    return cleaned.strip()
+
+
+class CompanyCreateSchema(CompanyBaseSchema):
+    company_name: str = Field(..., min_length=2, max_length=200)
     contact_person: str = Field(..., min_length=2, max_length=120)
     email: EmailStr
     alternate_email: Optional[EmailStr] = None
     phone: str = Field(..., min_length=7, max_length=20)
     alternate_phone: Optional[str] = Field(None, max_length=20)
     address_line1: str = Field(..., min_length=2, max_length=255)
-    address_line2: Optional[str] = Field(None, max_length=255)
     city: str = Field(..., min_length=2, max_length=100)
-    district: Optional[str] = Field(None, max_length=100)
     state: str = Field(..., min_length=2, max_length=100)
     pin: str = Field(..., min_length=3, max_length=10)
-    country: str = Field(default="India", max_length=100)
-    gstin: Optional[str] = Field(None, max_length=20)
-    pan: Optional[str] = Field(None, max_length=20)
-    registration_number: Optional[str] = Field(None, max_length=100)
-    default_payment_terms: Optional[str] = Field(None, max_length=255)
-    default_due_days: int = Field(default=30, ge=0, le=365)
-    customer_code: Optional[str] = Field(None, max_length=50)
-    notes: Optional[str] = None
-    is_active: bool = True
 
     @field_validator("phone", "alternate_phone")
     @classmethod
     def validate_phone(cls, v: Optional[str]) -> Optional[str]:
-        if not v:
-            return v
-        cleaned = "".join(c for c in v if c.isdigit() or c in "+- ()")
-        if len(cleaned.replace(" ", "").replace("-", "")) < 7:
-            raise ValueError("Invalid phone number length")
-        return cleaned.strip()
-
-
-class CompanyCreateSchema(CompanyBaseSchema):
-    pass
+        return _validate_company_phone(v)
 
 
 class CompanyUpdateSchema(BaseModel):
@@ -75,6 +88,11 @@ class CompanyUpdateSchema(BaseModel):
     customer_code: Optional[str] = None
     notes: Optional[str] = None
     is_active: Optional[bool] = None
+
+    @field_validator("phone", "alternate_phone")
+    @classmethod
+    def validate_phone(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_company_phone(v)
 
 
 class CompanyResponseSchema(CompanyBaseSchema):
@@ -293,6 +311,51 @@ class SendInvoiceEmailSchema(BaseModel):
     bcc_email: Optional[str] = None
     subject: str = Field(..., min_length=3, max_length=200)
     message: str = Field(..., min_length=10)
+    include_payment_link: bool = True
+    payment_link_amount: Optional[Decimal] = Field(None, gt=0)
+
+
+class CorporatePaymentLinkGenerateRequest(BaseModel):
+    amount: Optional[Decimal] = Field(None, gt=0)
+    recipient_email: Optional[str] = Field(None, max_length=254)
+
+
+class CorporatePaymentLinkResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    invoice_id: uuid.UUID
+    invoice_number: Optional[str] = None
+    invoice_status: Optional[str] = None
+    invoice_grand_total: Optional[Decimal] = None
+    invoice_outstanding_amount: Optional[Decimal] = None
+    company_id: uuid.UUID
+    company_name: Optional[str] = None
+    recipient_email: Optional[str] = None
+    cashfree_env: str = "sandbox"
+    link_id: str
+    cf_link_id: Optional[str] = None
+    link_url: str
+    amount: Decimal
+    amount_paid: Decimal = Decimal("0.00")
+    currency: str = "INR"
+    status: str
+    gateway_status: Optional[str] = None
+    cashfree_order_id: Optional[str] = None
+    cf_payment_id: Optional[str] = None
+    bank_reference: Optional[str] = None
+    payment_method: Optional[str] = None
+    corporate_payment_id: Optional[uuid.UUID] = None
+    refund_id: Optional[str] = None
+    refund_status: Optional[str] = None
+    refund_amount: Optional[Decimal] = None
+    refund_reason: Optional[str] = None
+    expires_at: Optional[datetime] = None
+    paid_at: Optional[datetime] = None
+    last_verified_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    reused: bool = False
+    message: Optional[str] = None
 
 
 class InvoiceResponseSchema(BaseModel):

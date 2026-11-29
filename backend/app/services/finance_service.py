@@ -52,34 +52,39 @@ def list_expenses(db: Session, date_from: Optional[date] = None,
 
 
 def get_profit_loss(db: Session, date_from: date, date_to: date) -> dict:
-    """FR-9.1 — Net profit/loss over a date range (Index SARGable)."""
+    """FR-9.1 — Net profit/loss over a date range using single-pass Index-Only Scan."""
     start_dt = datetime.combine(date_from, datetime.min.time())
     end_dt = datetime.combine(date_to, datetime.max.time())
 
-    revenue = db.query(func.sum(Patient.amount_paid)).filter(
+    pat_row = db.query(
+        func.coalesce(func.sum(Patient.amount_paid), 0),
+        func.coalesce(func.sum(Patient.referred_doctor_commission_amount), 0),
+    ).filter(
         Patient.created_at >= start_dt,
         Patient.created_at <= end_dt,
         Patient.deleted_at.is_(None),
-    ).scalar() or 0
+    ).one()
+    revenue = pat_row[0] or 0
+    commissions = pat_row[1] or 0
 
     expenses = db.query(func.sum(Expense.amount)).filter(
         Expense.expense_date >= date_from,
         Expense.expense_date <= date_to,
     ).scalar() or 0
 
-    commissions = db.query(func.sum(Patient.referred_doctor_commission_amount)).filter(
-        Patient.created_at >= start_dt,
-        Patient.created_at <= end_dt,
-        Patient.deleted_at.is_(None),
-    ).scalar() or 0
+    from decimal import Decimal, ROUND_HALF_UP
+    rev_d = Decimal(str(revenue or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    exp_d = Decimal(str(expenses or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    comm_d = Decimal(str(commissions or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    net_d = (rev_d - exp_d - comm_d).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     return {
         "from_date": str(date_from),
         "to_date": str(date_to),
-        "total_revenue": float(revenue),
-        "total_expenses": float(expenses),
-        "total_doctor_commissions": float(commissions),
-        "net_profit": float(revenue) - float(expenses) - float(commissions),
+        "total_revenue": float(rev_d),
+        "total_expenses": float(exp_d),
+        "total_doctor_commissions": float(comm_d),
+        "net_profit": float(net_d),
     }
 
 
@@ -151,30 +156,67 @@ def get_payment_split(db: Session, date_from: date, date_to: date) -> dict:
 
 
 def get_dashboard_stats(db: Session) -> dict:
+    """Dashboard summary with Redis singleflight cache-aside (30s TTL) to eliminate 50M thundering herds."""
+    import json
+    import time
+    from backend.app.core.redis_client import get_redis
     from backend.app.repositories.patient_repo import get_today_stats
     from backend.app.repositories.attendance_repo import get_today_present_user_ids
     from backend.app.repositories.user_repo import count_active_staff
 
-    today_stats = get_today_stats(db)
     today = date.today()
-    month_start = today.replace(day=1)
+    cache_key = f"akriti:finance:dashboard:{today.isoformat()}"
+    lock_key = f"akriti:lock:finance:dashboard:{today.isoformat()}"
+    r = get_redis()
+    acquired_lock = False
+    if r is not None:
+        try:
+            cached = r.get(cache_key)
+            if cached:
+                return json.loads(cached)
+            acquired_lock = bool(r.set(lock_key, "1", nx=True, ex=15))
+            if not acquired_lock:
+                # Wait briefly for peer leader computing cold aggregates instead of launching N full scans
+                for _ in range(60):
+                    time.sleep(0.15)
+                    cached = r.get(cache_key)
+                    if cached:
+                        return json.loads(cached)
+        except Exception:
+            pass
 
-    pl = get_profit_loss(db, month_start, today)
-    present_ids = get_today_present_user_ids(db)
-    total_staff = count_active_staff(db)
+    try:
+        today_stats = get_today_stats(db)
+        month_start = today.replace(day=1)
 
-    return {
-        "today_revenue": today_stats["revenue"],
-        "today_patients": today_stats["count"],
-        "pending_reports": today_stats["pending"],
-        "outstanding_due": today_stats["due"],
-        "staff_present": len(present_ids),
-        "staff_total": total_staff,
-        "monthly_revenue": pl["total_revenue"],
-        "monthly_expenses": pl["total_expenses"],
-        "monthly_doctor_commissions": pl["total_doctor_commissions"],
-        "monthly_profit": pl["net_profit"],
-    }
+        pl = get_profit_loss(db, month_start, today)
+        present_ids = get_today_present_user_ids(db)
+        total_staff = count_active_staff(db)
+
+        result = {
+            "today_revenue": today_stats["revenue"],
+            "today_patients": today_stats["count"],
+            "pending_reports": today_stats["pending"],
+            "outstanding_due": today_stats["due"],
+            "staff_present": len(present_ids),
+            "staff_total": total_staff,
+            "monthly_revenue": pl["total_revenue"],
+            "monthly_expenses": pl["total_expenses"],
+            "monthly_doctor_commissions": pl["total_doctor_commissions"],
+            "monthly_profit": pl["net_profit"],
+        }
+        if r is not None:
+            try:
+                r.set(cache_key, json.dumps(result), ex=30)
+            except Exception:
+                pass
+        return result
+    finally:
+        if r is not None and acquired_lock:
+            try:
+                r.delete(lock_key)
+            except Exception:
+                pass
 
 
 def _expense_to_dict(e) -> dict:

@@ -1,17 +1,10 @@
 /**
  * AKRITI — Patient Form Logic
  * Handles: multi-test selection, live total, returning-patient lookup,
- * QR generation, payment mode toggle, form submission.
+ * Cashfree dynamic UPI QR integration (upiQr Elements SDK), payment mode toggle, form submission.
  *
- * Requires: qrcode.min.js loaded on the page, API, Toast.
- *
- * FIXES:
- *  - Test search: race condition fixed — render() only called after tests loaded
- *  - Test selection: click-away-safe event delegation on container (not per-item)
- *  - QR code: generated client-side immediately from UPI string, no server call
- *  - QR code: amount change triggers fresh QR, old one cleared first
- *  - QR code: debounced so fast typing doesn't spam QR generation
- *  - QR code: re-generated whenever QR mode is active AND amount > 0
+ * Requires: Cashfree JS v3 SDK (https://sdk.cashfree.com/js/v3/cashfree.js), API, Toast.
+ * Zero local/fake upi://pay QR generation; server-verified payment_attempt_id & idempotency.
  */
 
 const PatientForm = (() => {
@@ -244,8 +237,510 @@ const PatientForm = (() => {
     return total;
   }
 
+  const DRAFT_ID_KEY = 'akriti_patient_draft_id';
+  const cfState = {
+    sdkMode: null,
+    sdk: null,
+    upiQrComponent: null,
+    mountedSessionId: null,
+    currentAttempt: null,
+    inFlightPromise: null,
+    inFlightBillKey: null,
+    pollTimer: null,
+    pollIntervalMs: 3000,
+    countdownTimer: null,
+    isEditMode: false,
+  };
+
+  function getRegistrationDraftId() {
+    let id = localStorage.getItem(DRAFT_ID_KEY);
+    if (!id || id.length < 8) {
+      id = 'draft_' + ((typeof crypto !== 'undefined' && crypto.randomUUID)
+        ? crypto.randomUUID().replace(/-/g, '')
+        : (Date.now().toString(36) + Math.random().toString(36).slice(2, 12)));
+      localStorage.setItem(DRAFT_ID_KEY, id);
+    }
+    return id;
+  }
+
+  function setRegistrationDraftId(draftId) {
+    if (draftId && String(draftId).trim().length >= 8) {
+      localStorage.setItem(DRAFT_ID_KEY, String(draftId).trim());
+    }
+  }
+
+  function resetRegistrationDraftId() {
+    localStorage.removeItem(DRAFT_ID_KEY);
+    stopPaymentTimers();
+    unmountCashfreeQr();
+    cfState.currentAttempt = null;
+    cfState.mountedSessionId = null;
+    cfState.inFlightPromise = null;
+    cfState.inFlightBillKey = null;
+    cfState.savedPatientDone = false;
+    const qrEl = document.getElementById('qr-code-canvas');
+    if (qrEl) qrEl.innerHTML = '';
+    const cashBanner = document.getElementById('cash-upi-warning');
+    if (cashBanner) cashBanner.style.display = 'none';
+    const amountInput = document.getElementById('amount-paid');
+    if (amountInput) amountInput.readOnly = false;
+  }
+
+  function stopPaymentTimers() {
+    if (cfState.pollTimer) {
+      clearTimeout(cfState.pollTimer);
+      cfState.pollTimer = null;
+    }
+    if (cfState.countdownTimer) {
+      clearInterval(cfState.countdownTimer);
+      cfState.countdownTimer = null;
+    }
+  }
+
+  function unmountCashfreeQr() {
+    if (cfState.upiQrComponent) {
+      try {
+        if (typeof cfState.upiQrComponent.unmount === 'function') {
+          cfState.upiQrComponent.unmount();
+        } else if (typeof cfState.upiQrComponent.destroy === 'function') {
+          cfState.upiQrComponent.destroy();
+        }
+      } catch (_) {}
+      cfState.upiQrComponent = null;
+    }
+    cfState.mountedSessionId = null;
+  }
+
+  function computeBillSignature(amount) {
+    const testIds = [...selectedTests.keys()].sort().join(',');
+    const discountInput = document.getElementById('discount-amount');
+    const discount = parseFloat(discountInput ? discountInput.value : 0) || 0;
+    return `${testIds}|${discount.toFixed(2)}|${Number(amount || 0).toFixed(2)}`;
+  }
+
+  function getNetAndAmountState() {
+    const total = [...selectedTests.values()].reduce((s, t) => s + Number(t.price), 0);
+    const discountInput = document.getElementById('discount-amount');
+    const amountInput = document.getElementById('amount-paid');
+    let discount = discountInput ? (parseFloat(discountInput.value) || 0) : 0;
+    if (discount > total) discount = total;
+    const net = Math.max(0, total - discount);
+    const amount = amountInput ? (parseFloat(amountInput.value) || 0) : 0;
+    return { total, discount, net, amount };
+  }
+
+  function formatDisplayTime(isoStr) {
+    if (!isoStr) return '';
+    try {
+      return new Date(isoStr).toLocaleString('en-IN', {
+        day: '2-digit', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+      });
+    } catch (_) {
+      return String(isoStr);
+    }
+  }
+
+  function renderCashConflictBanner() {
+    const modeRow = document.getElementById('payment-mode-section')?.closest('.form-row');
+    if (!modeRow || !modeRow.parentNode) return;
+    let banner = document.getElementById('cash-upi-warning');
+    const modeSelect = document.getElementById('payment-mode');
+    const mode = modeSelect ? modeSelect.value : 'cash';
+    const att = cfState.currentAttempt;
+
+    const shouldShow = !cfState.isEditMode && mode === 'cash' && att && (
+      att.status === 'SUCCESS' || att.status === 'PENDING' || att.status === 'CREATED'
+    );
+
+    if (!shouldShow) {
+      if (banner) banner.style.display = 'none';
+      return;
+    }
+
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'cash-upi-warning';
+      banner.style.cssText = 'margin-top:12px;padding:12px 14px;border-radius:var(--radius-md);font-size:13px;';
+      modeRow.parentNode.insertBefore(banner, document.getElementById('qr-code-section'));
+    }
+    banner.style.display = '';
+
+    if (att.status === 'SUCCESS') {
+      banner.style.background = 'rgba(16, 185, 129, 0.12)';
+      banner.style.border = '1px solid rgba(16, 185, 129, 0.45)';
+      banner.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+          <div>
+            <strong style="color:#10b981;">✓ UPI Payment Already Completed (${formatCurrency(att.amount)})</strong>
+            <div class="text-xs text-muted" style="margin-top:2px;">Order ${escapeHtml(att.cashfree_order_id)} is already paid via UPI. Do not collect Cash again.</div>
+          </div>
+          <button type="button" id="btn-switch-verified-upi" class="btn btn-sm btn-primary">Use Verified UPI Payment</button>
+        </div>
+      `;
+      document.getElementById('btn-switch-verified-upi')?.addEventListener('click', () => {
+        if (modeSelect) {
+          modeSelect.value = 'qr';
+          modeSelect.dispatchEvent(new Event('change'));
+        }
+      });
+    } else {
+      banner.style.background = 'rgba(245, 158, 11, 0.12)';
+      banner.style.border = '1px solid rgba(245, 158, 11, 0.45)';
+      banner.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+          <div>
+            <strong style="color:#d97706;">Active UPI QR Still Pending (${escapeHtml(att.cashfree_order_id)})</strong>
+            <div class="text-xs text-muted" style="margin-top:2px;">If the patient already scanned the QR, check status before accepting Cash to avoid double payment.</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btn-cash-check-upi" class="btn btn-sm btn-secondary">Check UPI Status</button>
+            <button type="button" id="btn-cash-cancel-upi" class="btn btn-sm btn-ghost">Cancel Pending QR</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('btn-cash-check-upi')?.addEventListener('click', () => checkPaymentStatusNow(true));
+      document.getElementById('btn-cash-cancel-upi')?.addEventListener('click', cancelPendingAttemptFromUI);
+    }
+  }
+
+  function renderSuccessCard(qrEl, att) {
+    stopPaymentTimers();
+    unmountCashfreeQr();
+    const amountInput = document.getElementById('amount-paid');
+    if (amountInput && att && att.amount != null && !cfState.isEditMode) {
+      amountInput.value = Number(att.amount);
+      amountInput.readOnly = true;
+    }
+    qrEl.innerHTML = `
+      <div style="max-width:440px;margin:0 auto;padding:18px;border-radius:var(--radius-md);background:rgba(16,185,129,0.10);border:1.5px solid rgba(16,185,129,0.45);text-align:left;">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+          <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#10b981;color:#fff;font-weight:700;">✓</span>
+          <div>
+            <div style="font-size:15px;font-weight:700;color:#10b981;">Payment Successful</div>
+            <div class="text-xs text-muted">Verified by Cashfree Payment Gateway</div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12.5px;margin-top:8px;padding-top:10px;border-top:1px solid var(--color-border);">
+          <div><span class="text-faint">Amount Paid</span><div style="font-weight:700;color:var(--color-ink);">${formatCurrency(att.amount)}</div></div>
+          <div><span class="text-faint">Method</span><div style="font-weight:600;color:var(--color-ink);">UPI</div></div>
+          <div><span class="text-faint">Order Reference</span><div style="font-family:var(--font-mono);font-size:11.5px;color:var(--color-ink);">${escapeHtml(att.cashfree_order_id)}</div></div>
+          <div><span class="text-faint">Transaction ID</span><div style="font-family:var(--font-mono);font-size:11.5px;color:var(--color-ink);">${escapeHtml(att.cf_payment_id || 'Verified')}</div></div>
+          ${att.bank_reference ? `<div><span class="text-faint">Bank / UTR Ref</span><div style="font-family:var(--font-mono);font-size:11.5px;color:var(--color-ink);">${escapeHtml(att.bank_reference)}</div></div>` : ''}
+          <div><span class="text-faint">Timestamp</span><div style="font-size:11.5px;color:var(--color-ink);">${escapeHtml(formatDisplayTime(att.paid_at || att.last_verified_at))}</div></div>
+        </div>
+        <div class="text-xs" style="margin-top:12px;color:#10b981;font-weight:600;">Click "Save Patient" below to complete registration.</div>
+      </div>
+    `;
+  }
+
+  function renderTerminalOrErrorCard(qrEl, title, message, tone = 'warning', showCheckBtn = true, showRetryBtn = true) {
+    stopPaymentTimers();
+    unmountCashfreeQr();
+    const borderCol = tone === 'error' ? 'rgba(239,68,68,0.45)' : 'rgba(245,158,11,0.45)';
+    const bgCol = tone === 'error' ? 'rgba(239,68,68,0.10)' : 'rgba(245,158,11,0.10)';
+    const textCol = tone === 'error' ? '#ef4444' : '#d97706';
+    qrEl.innerHTML = `
+      <div style="max-width:440px;margin:0 auto;padding:18px;border-radius:var(--radius-md);background:${bgCol};border:1.5px solid ${borderCol};text-align:center;">
+        <div style="font-size:14px;font-weight:700;color:${textCol};margin-bottom:6px;">${escapeHtml(title)}</div>
+        <p class="text-xs text-muted" style="margin:0 0 12px;">${escapeHtml(message)}</p>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          ${showCheckBtn && cfState.currentAttempt ? '<button type="button" id="btn-cf-reconcile" class="btn btn-sm btn-secondary">Check Payment Status</button>' : ''}
+          ${showRetryBtn ? '<button type="button" id="btn-cf-retry-qr" class="btn btn-sm btn-primary">Retry UPI QR</button>' : ''}
+        </div>
+      </div>
+    `;
+    document.getElementById('btn-cf-reconcile')?.addEventListener('click', () => checkPaymentStatusNow(true));
+    document.getElementById('btn-cf-retry-qr')?.addEventListener('click', () => {
+      cfState.mountedSessionId = null;
+      _generateQR(true);
+    });
+  }
+
+  function startCountdown(expiresAtIso) {
+    if (cfState.countdownTimer) clearInterval(cfState.countdownTimer);
+    const el = document.getElementById('cf-qr-expiry');
+    if (!el || !expiresAtIso) return;
+    const expiryMs = new Date(expiresAtIso).getTime();
+    if (isNaN(expiryMs)) return;
+
+    function tick() {
+      const targetEl = document.getElementById('cf-qr-expiry');
+      if (!targetEl) {
+        clearInterval(cfState.countdownTimer);
+        cfState.countdownTimer = null;
+        return;
+      }
+      const remSec = Math.max(0, Math.floor((expiryMs - Date.now()) / 1000));
+      const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+      const ss = String(remSec % 60).padStart(2, '0');
+      targetEl.textContent = remSec > 0 ? `Expires in ${mm}:${ss}` : 'Checking expiry status...';
+      if (remSec === 0) {
+        clearInterval(cfState.countdownTimer);
+        cfState.countdownTimer = null;
+        // Timer expiry NEVER marks failed on its own; query authoritative backend status!
+        checkPaymentStatusNow(true);
+      }
+    }
+    tick();
+    cfState.countdownTimer = setInterval(tick, 1000);
+  }
+
+  function scheduleStatusPoll(delayMs = 3000) {
+    if (cfState.pollTimer) clearTimeout(cfState.pollTimer);
+    if (!cfState.currentAttempt) return;
+    if (cfState.currentAttempt.status !== 'PENDING' && cfState.currentAttempt.status !== 'CREATED') return;
+
+    cfState.pollTimer = setTimeout(async () => {
+      cfState.pollTimer = null;
+      await checkPaymentStatusNow(false);
+      if (cfState.currentAttempt && (cfState.currentAttempt.status === 'PENDING' || cfState.currentAttempt.status === 'CREATED')) {
+        cfState.pollIntervalMs = Math.min(8000, Math.round(cfState.pollIntervalMs * 1.25));
+        scheduleStatusPoll(cfState.pollIntervalMs);
+      }
+    }, delayMs);
+  }
+
+  async function checkPaymentStatusNow(manual = false) {
+    const att = cfState.currentAttempt;
+    if (!att || !att.payment_attempt_id) return null;
+    const statusBadge = document.getElementById('cf-qr-status-badge');
+    if (manual && statusBadge) {
+      statusBadge.textContent = 'Verifying payment...';
+    }
+    try {
+      const url = manual
+        ? `/api/payments/${att.payment_attempt_id}/reconcile`
+        : `/api/payments/${att.payment_attempt_id}/status?reconcile=true`;
+      const updated = manual
+        ? await API.post(url, {}, { silent: true })
+        : await API.get(url, { silent: true });
+      if (updated) {
+        cfState.currentAttempt = updated;
+        renderCashConflictBanner();
+        const qrEl = document.getElementById('qr-code-canvas');
+        if (updated.status === 'SUCCESS') {
+          if (qrEl) renderSuccessCard(qrEl, updated);
+          Toast.show('✓ UPI payment confirmed!', 'success', 4000);
+        } else if (updated.status === 'EXPIRED') {
+          if (qrEl) renderTerminalOrErrorCard(qrEl, 'UPI QR Expired', `Order ${updated.cashfree_order_id} expired without confirmed payment.`, 'warning', true, true);
+        } else if (updated.status === 'FAILED') {
+          if (qrEl) renderTerminalOrErrorCard(qrEl, 'Payment Failed', updated.error_message || 'Gateway reported transaction failure.', 'error', true, true);
+        } else if (updated.status === 'CANCELLED') {
+          if (qrEl) renderTerminalOrErrorCard(qrEl, 'UPI Order Cancelled', `Order ${updated.cashfree_order_id} was cancelled.`, 'warning', false, true);
+        } else if (updated.status === 'REQUIRES_REVIEW') {
+          if (qrEl) renderTerminalOrErrorCard(qrEl, 'Payment Requires Verification', updated.reconciliation_note || 'Gateway returned an uncertain state. Please check status before retrying.', 'warning', true, false);
+        } else if (statusBadge) {
+          statusBadge.textContent = 'Waiting for UPI scan...';
+        }
+        return updated;
+      }
+    } catch (err) {
+      if (manual) {
+        Toast.show(err.message || 'Could not reach payment verification endpoint; keeping pending safely.', 'warning');
+      }
+    }
+    return cfState.currentAttempt;
+  }
+
+  async function cancelPendingAttemptFromUI() {
+    const att = cfState.currentAttempt;
+    if (!att || !att.payment_attempt_id) return;
+    try {
+      const res = await API.post(`/api/payments/${att.payment_attempt_id}/cancel`, {
+        reason: 'Staff cancelled pending UPI QR on Patient Add page',
+      });
+      cfState.currentAttempt = res;
+      stopPaymentTimers();
+      unmountCashfreeQr();
+      renderCashConflictBanner();
+      if (res.status === 'SUCCESS') {
+        const qrEl = document.getElementById('qr-code-canvas');
+        if (qrEl) renderSuccessCard(qrEl, res);
+        Toast.show('Payment had already succeeded! Cannot cancel verified payment.', 'success', 5000);
+      } else {
+        Toast.show('Pending UPI QR cancelled cleanly.', 'info', 3000);
+        const modeSelect = document.getElementById('payment-mode');
+        if (modeSelect && modeSelect.value === 'qr') {
+          const qrEl = document.getElementById('qr-code-canvas');
+          if (qrEl) renderTerminalOrErrorCard(qrEl, 'UPI QR Cancelled', `Order ${res.cashfree_order_id} cancelled.`, 'warning', false, true);
+        }
+      }
+    } catch (err) {
+      Toast.show(err.message || 'Unable to cancel pending UPI QR', 'error');
+    }
+  }
+
+  async function mountCashfreeUpiQrElement(qrEl, attempt) {
+    const labName = (labSettingsCache && labSettingsCache.lab_name) || 'Akriti Diagnostics Center';
+    qrEl.innerHTML = `
+      <div style="margin-bottom:10px;">
+        <div style="font-size:12px;color:var(--color-ink-faint);margin-bottom:2px;">Pay to: <strong>${escapeHtml(labName)}</strong></div>
+        <div style="font-family:var(--font-display);font-size:28px;font-weight:700;color:var(--color-primary);">${formatCurrency(attempt.amount)}</div>
+        <div style="font-size:11px;color:var(--color-ink-faint);font-family:var(--font-mono);">Order Ref: ${escapeHtml(attempt.cashfree_order_id)} · <span id="cf-qr-expiry">Active</span></div>
+      </div>
+      <div style="display:inline-block;padding:12px;background:#ffffff;border-radius:10px;border:2px solid var(--color-border);min-width:244px;min-height:244px;">
+        <div id="cf-upi-qr-mount" style="width:220px;height:220px;margin:0 auto;display:flex;align-items:center;justify-content:center;"></div>
+      </div>
+      <div style="margin-top:10px;">
+        <span id="cf-qr-status-badge" class="badge badge-info" style="font-size:11.5px;">Waiting for UPI scan...</span>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px;">
+        <button type="button" id="btn-cf-check-status" class="btn btn-sm btn-secondary">Check Payment Status</button>
+        <button type="button" id="btn-cf-cancel-qr" class="btn btn-sm btn-ghost">Cancel QR</button>
+      </div>
+    `;
+
+    document.getElementById('btn-cf-check-status')?.addEventListener('click', () => checkPaymentStatusNow(true));
+    document.getElementById('btn-cf-cancel-qr')?.addEventListener('click', cancelPendingAttemptFromUI);
+    startCountdown(attempt.expires_at);
+
+    if (typeof window.Cashfree !== 'function') {
+      document.getElementById('cf-upi-qr-mount').innerHTML =
+        '<p style="font-size:12px;color:#b91c1c;padding:12px;">Cashfree SDK failed to load. Check internet connection & CSP settings.</p>';
+      return;
+    }
+
+    try {
+      const mode = attempt.cashfree_env === 'production' ? 'production' : 'sandbox';
+      if (!cfState.sdk || cfState.sdkMode !== mode) {
+        cfState.sdk = window.Cashfree({ mode });
+        cfState.sdkMode = mode;
+      }
+      unmountCashfreeQr();
+      const upiQr = cfState.sdk.create('upiQr', { values: { size: '220px' } });
+      cfState.upiQrComponent = upiQr;
+      cfState.mountedSessionId = attempt.payment_session_id;
+
+      upiQr.on('loaderror', (data) => {
+        const msg = (data && data.error && data.error.message) ? data.error.message : 'Unable to load Cashfree UPI QR component.';
+        const mountNode = document.getElementById('cf-upi-qr-mount');
+        if (mountNode) {
+          mountNode.innerHTML = `<p style="font-size:12px;color:#b91c1c;padding:10px;">${escapeHtml(msg)}</p>`;
+        }
+      });
+
+      const returnUrl = `${window.location.origin}${window.location.pathname}?cf_order_id=${encodeURIComponent(attempt.cashfree_order_id)}`;
+      let payInvoked = false;
+      const invokePay = () => {
+        if (payInvoked) return;
+        if (cfState.upiQrComponent !== upiQr || cfState.mountedSessionId !== attempt.payment_session_id) return;
+        if (typeof upiQr.isReady === 'function' && !upiQr.isReady()) return;
+        if (typeof upiQr.isComplete === 'function' && !upiQr.isComplete()) return;
+        payInvoked = true;
+        const badge = document.getElementById('cf-qr-status-badge');
+        if (badge) badge.textContent = 'Generating live UPI QR...';
+
+        cfState.sdk.pay({
+          paymentMethod: upiQr,
+          paymentSessionId: attempt.payment_session_id,
+          returnUrl,
+          redirect: 'if_required',
+        }).then((result) => {
+          if (result && result.error) {
+            const b = document.getElementById('cf-qr-status-badge');
+            if (b) b.textContent = result.error.message || 'QR initialization error';
+            checkPaymentStatusNow(true);
+          } else if (result && result.paymentDetails) {
+            checkPaymentStatusNow(true);
+          }
+        }).catch((err) => {
+          const b = document.getElementById('cf-qr-status-badge');
+          if (b && err && err.error && err.error.message) {
+            b.textContent = err.error.message;
+          }
+          checkPaymentStatusNow(false);
+        });
+      };
+
+      upiQr.on('ready', () => {
+        // Defer one microtask so Cashfree SDK updates internal complete/ready flags cleanly
+        setTimeout(() => {
+          const badge = document.getElementById('cf-qr-status-badge');
+          if (badge) badge.textContent = 'Waiting for UPI scan...';
+          invokePay();
+        }, 0);
+      });
+      upiQr.on('complete', invokePay);
+      upiQr.on('paymentrequested', () => {
+        const badge = document.getElementById('cf-qr-status-badge');
+        if (badge) badge.textContent = 'Waiting for UPI scan...';
+      });
+
+      upiQr.mount('#cf-upi-qr-mount');
+
+      cfState.pollIntervalMs = 3000;
+      scheduleStatusPoll(3000);
+    } catch (err) {
+      const mountNode = document.getElementById('cf-upi-qr-mount');
+      if (mountNode) {
+        mountNode.innerHTML = `<p style="font-size:12px;color:#b91c1c;padding:10px;">${escapeHtml(err.message || 'Failed to mount Cashfree UPI QR')}</p>`;
+      }
+    }
+  }
+
+  async function hydrateDraftPaymentState(editId = null) {
+    cfState.isEditMode = Boolean(editId);
+    if (editId) return;
+    try {
+      if (typeof OfflineQueue !== 'undefined') {
+        const online = await OfflineQueue.isOnline();
+        if (!online) return;
+      }
+      const draftId = getRegistrationDraftId();
+      const state = await API.get(`/api/payments/draft/${encodeURIComponent(draftId)}/active?reconcile=true`, { silent: true });
+      if (!state || !state.has_attempt) return;
+      cfState.currentAttempt = state.successful_attempt || state.active_attempt || state.latest_attempt || null;
+      const modeSelect = document.getElementById('payment-mode');
+      const qrEl = document.getElementById('qr-code-canvas');
+      const qrSection = document.getElementById('qr-code-section');
+      if (state.successful_attempt && modeSelect) {
+        modeSelect.value = 'qr';
+        if (qrSection) qrSection.style.display = '';
+        if (qrEl) renderSuccessCard(qrEl, state.successful_attempt);
+      } else if (state.active_attempt && modeSelect && modeSelect.value === 'qr') {
+        const { amount, total } = getNetAndAmountState();
+        if (total > 0 && amount > 0 && qrEl) {
+          if (qrSection) qrSection.style.display = '';
+          await mountCashfreeUpiQrElement(qrEl, state.active_attempt);
+        }
+      }
+      renderCashConflictBanner();
+    } catch (_) {}
+  }
+
+  async function ensureUpiVerifiedBeforeSave() {
+    const modeSelect = document.getElementById('payment-mode');
+    const mode = modeSelect ? modeSelect.value : 'cash';
+    const { amount } = getNetAndAmountState();
+    if (amount <= 0 || mode !== 'qr' || cfState.isEditMode) return true;
+
+    if (!cfState.currentAttempt) {
+      await _generateQR(false);
+    }
+    if (cfState.currentAttempt && cfState.currentAttempt.status !== 'SUCCESS') {
+      await checkPaymentStatusNow(true);
+    }
+    if (!cfState.currentAttempt || cfState.currentAttempt.status !== 'SUCCESS') {
+      Toast.show('Waiting for Cashfree UPI payment confirmation. Ask the patient to scan the QR or click "Check Payment Status".', 'warning', 5000);
+      return false;
+    }
+    return true;
+  }
+
+  function getPaymentSubmissionFields() {
+    if (cfState.isEditMode) return {};
+    const fields = { registration_draft_id: getRegistrationDraftId() };
+    const modeSelect = document.getElementById('payment-mode');
+    if (modeSelect && modeSelect.value === 'qr' && cfState.currentAttempt && cfState.currentAttempt.status === 'SUCCESS') {
+      fields.payment_attempt_id = cfState.currentAttempt.payment_attempt_id;
+    }
+    return fields;
+  }
+
   // ── Payment mode toggle ───────────────────────────────────────────────────
-  function initPaymentMode() {
+  function initPaymentMode(editId = null) {
+    cfState.isEditMode = Boolean(editId);
     const amountInput = document.getElementById('amount-paid');
     const discountInput = document.getElementById('discount-amount');
     const modeSection = document.getElementById('payment-mode-section');
@@ -254,28 +749,25 @@ const PatientForm = (() => {
     if (!amountInput) return;
 
     function update() {
-      const total = [...selectedTests.values()].reduce((s, t) => s + Number(t.price), 0);
-      
-      let discount = 0;
-      if (discountInput) {
-        discount = parseFloat(discountInput.value) || 0;
-        if (discount > total) {
-          discount = total;
-          discountInput.value = discount;
-        }
+      const { total, discount, net, amount: rawAmt } = getNetAndAmountState();
+      if (discountInput && parseFloat(discountInput.value) > total) {
+        discountInput.value = discount;
       }
-      const net = Math.max(0, total - discount);
-
-      let amount = parseFloat(amountInput.value) || 0;
+      let amount = rawAmt;
       if (amount > net) {
         amount = net;
         amountInput.value = net;
       }
       if (modeSection) modeSection.style.display = amount > 0 ? '' : 'none';
+      const isQR = modeSelect && modeSelect.value === 'qr';
       if (qrSection) {
-        const isQR = modeSelect && modeSelect.value === 'qr';
         qrSection.style.display = (amount > 0 && isQR) ? '' : 'none';
       }
+      if (!isQR) {
+        stopPaymentTimers();
+        unmountCashfreeQr();
+      }
+      renderCashConflictBanner();
       triggerQRRefresh();
     }
 
@@ -283,98 +775,140 @@ const PatientForm = (() => {
     if (discountInput) discountInput.addEventListener('input', update);
     if (modeSelect) modeSelect.addEventListener('change', update);
     update();
+    if (!editId) {
+      hydrateDraftPaymentState(editId);
+    }
   }
 
-  // ── QR Code — client-side generation ─────────────────────────────────────
-  // Generates UPI QR directly without a server call.
-  // Debounced so rapid amount typing doesn't spam renders.
+  // ── Cashfree Dynamic UPI QR Generation & Reuse ────────────────────────────
   function triggerQRRefresh() {
     if (qrDebounce) clearTimeout(qrDebounce);
-    qrDebounce = setTimeout(_generateQR, 400);
+    qrDebounce = setTimeout(() => _generateQR(false), 380);
   }
 
-  async function _generateQR() {
-    const modeSelect  = document.getElementById('payment-mode');
-    const amountInput = document.getElementById('amount-paid');
-    const qrEl        = document.getElementById('qr-code-canvas');
-    const qrSection   = document.getElementById('qr-code-section');
+  async function _generateQR(forceRefresh = false) {
+    const modeSelect = document.getElementById('payment-mode');
+    const qrEl = document.getElementById('qr-code-canvas');
+    const qrSection = document.getElementById('qr-code-section');
     if (!qrEl) return;
 
-    const mode   = modeSelect ? modeSelect.value : '';
-    const amount = parseFloat(amountInput ? amountInput.value : 0) || 0;
+    const mode = modeSelect ? modeSelect.value : '';
+    const { total, discount, net, amount } = getNetAndAmountState();
 
-    if (mode !== 'qr' || amount <= 0) {
-      qrEl.innerHTML = '';
+    if (mode !== 'qr' || amount <= 0 || cfState.isEditMode) {
+      stopPaymentTimers();
+      unmountCashfreeQr();
       if (qrSection) qrSection.style.display = 'none';
+      renderCashConflictBanner();
       return;
     }
 
     if (qrSection) qrSection.style.display = '';
 
-    // Fetch lab settings once and cache
-    if (!labSettingsCache || !labSettingsCache.lab_upi_vpa) {
-      try {
-        const fetched = await API.get('/api/v1/settings/lab', { silent: true });
-        if (fetched && fetched.lab_upi_vpa) {
-          labSettingsCache = fetched;
-        } else {
-          labSettingsCache = fetched || {};
-        }
-      } catch {
-        labSettingsCache = null;
-      }
-    }
-
-    const vpa     = (labSettingsCache && labSettingsCache.lab_upi_vpa) || '';
-    const labName = (labSettingsCache && labSettingsCache.lab_name)    || 'Akriti Diagnostics';
-
-    // Clear previous QR
-    qrEl.innerHTML = '';
-
-    if (!vpa) {
-      qrEl.innerHTML = `
-        <div style="text-align:center;padding:20px">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#9A0002" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-          <p style="font-size:13px;color:var(--color-ink-muted);margin-top:8px">UPI VPA not configured.<br>Contact Admin to configure Lab UPI VPA in Settings.</p>
-        </div>`;
+    // 1. Existing verified SUCCESS payment on this draft — never create another payable QR
+    if (cfState.currentAttempt && cfState.currentAttempt.status === 'SUCCESS') {
+      renderSuccessCard(qrEl, cfState.currentAttempt);
       return;
     }
 
-    // Build UPI deep link
-    const note = 'Lab Payment';
-    const upiString = `upi://pay?pa=${encodeURIComponent(vpa)}&pn=${encodeURIComponent(labName)}&am=${amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(note)}`;
-
-    // Amount display above QR
-    qrEl.innerHTML = `
-      <div style="margin-bottom:12px">
-        <div style="font-size:12px;color:var(--color-ink-faint);margin-bottom:2px">Pay to: <strong>${escapeHtml(labName)}</strong></div>
-        <div style="font-family:var(--font-display);font-size:28px;font-weight:700;color:var(--color-primary)">${formatCurrency(amount)}</div>
-        <div style="font-size:11px;color:var(--color-ink-faint)">${escapeHtml(vpa)}</div>
-      </div>
-      <div id="qr-canvas-inner" style="display:inline-block;padding:12px;background:#fff;border-radius:8px;border:2px solid var(--color-border)"></div>
-      <p style="font-size:11px;color:var(--color-ink-faint);margin-top:8px">Scan with any UPI app (PhonePe, GPay, Paytm…)</p>
-    `;
-
-    try {
-      if (typeof QRCode !== 'undefined') {
-        new QRCode(document.getElementById('qr-canvas-inner'), {
-          text: upiString,
-          width: 200,
-          height: 200,
-          colorDark: '#1a1a1a',
-          colorLight: '#ffffff',
-          correctLevel: QRCode.CorrectLevel.M,
-        });
-      } else {
-        // Fallback: use a public QR API
-        const encoded = encodeURIComponent(upiString);
-        document.getElementById('qr-canvas-inner').innerHTML =
-          `<img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encoded}" width="200" height="200" alt="UPI QR Code">`;
-      }
-    } catch (err) {
-      document.getElementById('qr-canvas-inner').innerHTML =
-        `<p style="font-size:12px;color:var(--color-ink-muted)">QR generation failed.<br>Ask patient to pay manually.</p>`;
+    // Wait until tests are selected and amount meets lab 20% floor
+    if (!selectedTests.size || total <= 0) {
+      renderTerminalOrErrorCard(qrEl, 'Select Tests First', 'Select at least one test before generating the Cashfree UPI QR.', 'warning', false, false);
+      return;
     }
+    const minRequired = 0.20 * net;
+    if (net > 0 && amount < minRequired) {
+      qrEl.innerHTML = `<p class="text-xs text-muted" style="margin:8px 0;">Enter at least 20% of net payable (${formatCurrency(minRequired)}) to generate UPI QR.</p>`;
+      return;
+    }
+
+    if (typeof OfflineQueue !== 'undefined') {
+      const online = await OfflineQueue.isOnline().catch(() => true);
+      if (!online) {
+        renderTerminalOrErrorCard(qrEl, 'Offline Mode', 'Cashfree UPI QR requires an active internet connection. Switch to Cash or reconnect to continue.', 'warning', false, true);
+        return;
+      }
+    }
+
+    // Fetch lab name once for header
+    if (!labSettingsCache) {
+      try {
+        labSettingsCache = (await API.get('/api/v1/settings/lab', { silent: true })) || {};
+      } catch {
+        labSettingsCache = {};
+      }
+    }
+
+    const billSig = computeBillSignature(amount);
+    const activeAtt = cfState.currentAttempt;
+    const isSamePendingUnexpired = (
+      !forceRefresh &&
+      activeAtt &&
+      (activeAtt.status === 'PENDING' || activeAtt.status === 'CREATED') &&
+      Number(activeAtt.amount).toFixed(2) === Number(amount).toFixed(2) &&
+      (!activeAtt.expires_at || new Date(activeAtt.expires_at).getTime() > Date.now() + 5000)
+    );
+
+    if (isSamePendingUnexpired) {
+      // Reuse existing pending session without calling backend create-order again
+      if (cfState.mountedSessionId !== activeAtt.payment_session_id || !document.getElementById('cf-upi-qr-mount')) {
+        await mountCashfreeUpiQrElement(qrEl, activeAtt);
+      }
+      return;
+    }
+
+    if (cfState.inFlightPromise && cfState.inFlightBillKey === billSig) {
+      return cfState.inFlightPromise;
+    }
+
+    qrEl.innerHTML = `
+      <div style="padding:26px 12px;text-align:center;">
+        <span class="btn-loading-spinner" style="display:inline-block;margin-bottom:8px;"></span>
+        <div class="text-xs text-muted">Loading Cashfree Dynamic UPI QR...</div>
+      </div>`;
+
+    const draftId = getRegistrationDraftId();
+    cfState.savedPatientDone = false;
+    const mobileVal = (document.getElementById('patient-mobile')?.value || '').trim();
+    const orderReq = {
+      registration_draft_id: draftId,
+      test_ids: [...selectedTests.keys()],
+      discount_amount: Number(discount.toFixed(2)),
+      amount_paid: Number(amount.toFixed(2)),
+      customer_phone: /^[6-9]\d{9}$/.test(mobileVal) ? mobileVal : null,
+      force_new_if_amount_changed: true,
+    };
+
+    cfState.inFlightBillKey = billSig;
+    const reqIdemKey = `cf-${draftId}-${billSig.replace(/[^a-zA-Z0-9_-]/g, '').slice(-24)}`;
+    cfState.inFlightPromise = API.post('/api/payments/cashfree/order', orderReq, {
+      idempotencyKey: reqIdemKey,
+      silent: true,
+    }).then(async (attempt) => {
+      cfState.currentAttempt = attempt;
+      renderCashConflictBanner();
+      if (attempt.status === 'SUCCESS') {
+        renderSuccessCard(qrEl, attempt);
+      } else {
+        await mountCashfreeUpiQrElement(qrEl, attempt);
+      }
+      return attempt;
+    }).catch((err) => {
+      renderTerminalOrErrorCard(
+        qrEl,
+        'UPI QR Unavailable',
+        err.message || 'Failed to initialize Cashfree UPI QR.',
+        'error',
+        Boolean(cfState.currentAttempt),
+        true
+      );
+      return null;
+    }).finally(() => {
+      cfState.inFlightPromise = null;
+      cfState.inFlightBillKey = null;
+    });
+
+    return cfState.inFlightPromise;
   }
 
   // ── Returning patient lookup ───────────────────────────────────────────────
@@ -620,7 +1154,31 @@ const PatientForm = (() => {
     });
   }
 
-  function clearForm() { selectedTests.clear(); }
+  function clearForm() {
+    selectedTests.clear();
+    resetRegistrationDraftId();
+    cfState.savedPatientDone = true;
+  }
+
+  function hasUnsavedPaidAttempt() {
+    return Boolean(
+      !cfState.savedPatientDone &&
+      cfState.currentAttempt &&
+      cfState.currentAttempt.status === 'SUCCESS' &&
+      cfState.currentAttempt.payment_attempt_id
+    );
+  }
+
+  function getVerifiedPaymentAmount() {
+    if (cfState.currentAttempt && cfState.currentAttempt.status === 'SUCCESS' && cfState.currentAttempt.amount != null) {
+      return Number(cfState.currentAttempt.amount);
+    }
+    return null;
+  }
+
+  function markSaved() {
+    cfState.savedPatientDone = true;
+  }
 
   return {
     loadTests,
@@ -637,9 +1195,17 @@ const PatientForm = (() => {
     initPaymentMode,
     initReturningPatientLookup,
     triggerQRRefresh,
+    ensureUpiVerifiedBeforeSave,
+    getPaymentSubmissionFields,
+    setRegistrationDraftId,
+    resetRegistrationDraftId,
+    getVerifiedPaymentAmount,
+    checkPaymentStatusNow,
     getFormData,
     getSelectedTestIds,
     setSelectedTests,
+    hasUnsavedPaidAttempt,
+    markSaved,
     clearForm,
   };
 })();

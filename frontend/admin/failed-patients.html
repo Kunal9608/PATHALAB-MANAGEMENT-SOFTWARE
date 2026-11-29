@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/assets/css/skeleton.css">
   <link rel="stylesheet" href="/assets/css/layout.css">
   <script src="/assets/js/theme.js"></script>
+  <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
   <style>
     .failed-header-banner {
       background: linear-gradient(135deg, #2A2A2A 0%, #1B1B1D 100%);
@@ -299,7 +300,7 @@
 
     <div id="edit-modal-reason-alert" style="margin-bottom:16px; padding:10px 14px; border-radius:6px; font-size:12px; background:rgba(220,38,38,0.08); border-left:4px solid var(--color-error); color:var(--color-error);"></div>
 
-    <form id="edit-fix-form" onsubmit="event.preventDefault(); submitEditFix();">
+    <form id="edit-fix-form">
       <input type="hidden" id="edit-record-id">
       <input type="hidden" id="edit-is-local">
 
@@ -340,19 +341,27 @@
           <label for="edit-payment-mode">Payment Mode</label>
           <select id="edit-payment-mode">
             <option value="cash">Cash</option>
-            <option value="upi">UPI / Online</option>
-            <option value="card">Card</option>
-            <option value="due">Credit / Due</option>
+            <option value="qr">QR / UPI (Cashfree)</option>
           </select>
+        </div>
+
+        <div class="edit-field" id="fg-edit-amount-paid">
+          <label for="edit-amount-paid">Amount Paid (INR) <span id="edit-bill-summary" style="font-weight:500;color:var(--color-ink-faint);font-size:11px"></span></label>
+          <input type="number" id="edit-amount-paid" min="0" step="0.01" placeholder="0">
         </div>
       </div>
 
+      <!-- Cashfree Payment Gateway Panel -->
+      <div id="edit-cf-section" style="display:none; margin-top:16px; padding:14px; border-radius:10px; border:1px solid var(--color-border); background:var(--color-bg);">
+        <div id="edit-cf-body"></div>
+      </div>
+
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:22px; padding-top:16px; border-top:1px solid var(--color-border); flex-wrap:wrap; gap:10px;">
-        <button type="button" class="btn btn-sm btn-secondary" onclick="openInFullForm()">
+        <button type="button" class="btn btn-sm btn-secondary" data-fp-action="open-full">
           Open in Full Add Patient Form
         </button>
         <div style="display:flex; gap:8px;">
-          <button type="button" class="btn btn-sm btn-ghost" onclick="closeEditModal()">Cancel</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-fp-action="close-edit">Cancel</button>
           <button type="submit" class="btn btn-sm btn-primary" id="edit-save-btn">
             Save & Retry Sync
           </button>
@@ -368,13 +377,13 @@
 <script src="/assets/js/shell.js"></script>
 <script src="/assets/js/offline-queue.js"></script>
 <script>
-  let failedRecords = [];
-  let isLoading = false;
-  let searchDebounce = null;
-  let currentEditingRecord = null;
+  var failedRecords = [];
+  var isLoading = false;
+  var searchDebounce = null;
+  var currentEditingRecord = null;
 
-  document.addEventListener('DOMContentLoaded', async () => {
-    Shell.init({ role: 'admin', activeHref: '/admin/failed-patients' });
+  async function initFailedPatientsPage() {
+    await Shell.init({ role: 'admin', activeHref: '/admin/failed-patients', pageTitle: 'Failed Registrations' });
 
     document.getElementById('refresh-btn')?.addEventListener('click', loadFailedPatients);
     document.getElementById('retry-all-btn')?.addEventListener('click', retryAllFailed);
@@ -388,7 +397,13 @@
     });
 
     await loadFailedPatients();
-  });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initFailedPatientsPage);
+  } else {
+    initFailedPatientsPage();
+  }
 
   function formatDateTime(isoStr) {
     if (!isoStr) return '—';
@@ -483,7 +498,7 @@
         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--color-error, #dc2626)" stroke-width="1.8" style="margin-bottom:12px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
         <h3 style="font-size:16px;font-weight:700;color:var(--color-ink);margin-bottom:6px">Unable to Load Records</h3>
         <p style="font-size:13px;color:var(--color-ink-muted);margin-bottom:16px">${escapeHtml(message)}</p>
-        <button class="btn btn-sm btn-primary" onclick="loadFailedPatients()">Try Again</button>
+        <button type="button" class="btn btn-sm btn-primary" data-fp-action="reload">Try Again</button>
       </div>
     `;
   }
@@ -575,17 +590,19 @@
                   <div style="display:inline-flex;gap:6px;align-items:center">
                     ${r.status === 'CONFLICT' ? `
                       <button
+                        type="button"
                         class="btn btn-sm btn-warning"
-                        onclick="resolveConflictDialog('${r.id}')"
+                        data-fp-action="resolve" data-id="${escapeHtml(r.id)}"
                         style="background:#d97706;color:#fff;border-color:#b45309"
                       >
                         Resolve Duplicate
                       </button>
                     ` : `
                       <button
+                        type="button"
                         class="btn btn-sm btn-primary retry-btn"
                         id="btn-retry-${r.id}"
-                        onclick="retryPatient('${r.id}')"
+                        data-fp-action="retry" data-id="${escapeHtml(r.id)}"
                         title="Retry synchronization"
                       >
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
@@ -593,15 +610,17 @@
                       </button>
                     `}
                     <button
+                      type="button"
                       class="btn btn-sm btn-secondary"
-                      onclick="openEditFixModal('${r.id}')"
+                      data-fp-action="edit" data-id="${escapeHtml(r.id)}"
                       title="Edit patient details to fix validation errors"
                     >
                       Edit & Fix
                     </button>
                     <button
+                      type="button"
                       class="btn btn-sm btn-danger"
-                      onclick="confirmDelete('${r.id}')"
+                      data-fp-action="delete" data-id="${escapeHtml(r.id)}"
                       title="Discard this failed registration"
                       style="color:#dc2626;border-color:rgba(220,38,38,0.25);background:transparent"
                     >
@@ -643,18 +662,18 @@
 
             <div class="failed-card-actions">
               ${r.status === 'CONFLICT' ? `
-                <button class="btn btn-sm btn-warning" onclick="resolveConflictDialog('${r.id}')">
+                <button type="button" class="btn btn-sm btn-warning" data-fp-action="resolve" data-id="${escapeHtml(r.id)}">
                   Resolve Duplicate
                 </button>
               ` : `
-                <button class="btn btn-sm btn-primary" id="card-btn-retry-${r.id}" onclick="retryPatient('${r.id}')">
+                <button type="button" class="btn btn-sm btn-primary" id="card-btn-retry-${r.id}" data-fp-action="retry" data-id="${escapeHtml(r.id)}">
                   Retry
                 </button>
               `}
-              <button class="btn btn-sm btn-secondary" onclick="openEditFixModal('${r.id}')">
+              <button type="button" class="btn btn-sm btn-secondary" data-fp-action="edit" data-id="${escapeHtml(r.id)}">
                 Edit & Fix
               </button>
-              <button class="btn btn-sm btn-danger" onclick="confirmDelete('${r.id}')" style="color:#dc2626;border-color:rgba(220,38,38,0.25);background:transparent">
+              <button type="button" class="btn btn-sm btn-danger" data-fp-action="delete" data-id="${escapeHtml(r.id)}" style="color:#dc2626;border-color:rgba(220,38,38,0.25);background:transparent">
                 Delete
               </button>
             </div>
@@ -760,13 +779,231 @@
     setTimeout(loadFailedPatients, 1000);
   }
 
-  // ── Edit & Fix Modal Handlers ──────────────────────────────────────────────
-  function openEditFixModal(recordId) {
+  // ── Edit & Fix Modal + Cashfree Gateway Handlers ───────────────────────────
+  var editCfState = { attempt: null, draftId: null, pollTimer: null, upiQrComponent: null };
+
+  function stopEditCashfree() {
+    if (editCfState.pollTimer) {
+      clearInterval(editCfState.pollTimer);
+      editCfState.pollTimer = null;
+    }
+    if (editCfState.upiQrComponent) {
+      try { editCfState.upiQrComponent.unmount?.(); } catch (_) {}
+      try { editCfState.upiQrComponent.destroy?.(); } catch (_) {}
+      editCfState.upiQrComponent = null;
+    }
+  }
+
+  function formatINR(val) {
+    return '₹' + Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+
+  function applyVerifiedEditPayment(att) {
+    editCfState.attempt = att;
+    const modeEl = document.getElementById('edit-payment-mode');
+    const amtEl = document.getElementById('edit-amount-paid');
+    const secEl = document.getElementById('edit-cf-section');
+    const bodyEl = document.getElementById('edit-cf-body');
+
+    if (modeEl) {
+      modeEl.value = 'qr';
+      modeEl.disabled = true;
+    }
+    if (amtEl && att.amount != null) {
+      amtEl.value = Number(att.amount);
+      amtEl.readOnly = true;
+    }
+    if (secEl) secEl.style.display = 'block';
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        <div style="padding:12px 14px;border-radius:8px;background:rgba(16,185,129,0.10);border:1px solid rgba(16,185,129,0.40);">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+            <span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:#10b981;color:#fff;font-size:12px;font-weight:700;">✓</span>
+            <div>
+              <div style="font-size:13.5px;font-weight:700;color:#10b981;">Payment Successful (${formatINR(att.amount)})</div>
+              <div style="font-size:11.5px;color:var(--color-ink-muted);">Verified by Cashfree Payment Gateway · Amount &amp; mode locked</div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11.5px;padding-top:8px;border-top:1px solid var(--color-border);">
+            <div><span style="color:var(--color-ink-faint)">Order Ref</span><div style="font-family:var(--font-mono);color:var(--color-ink)">${escapeHtml(att.cashfree_order_id || '—')}</div></div>
+            <div><span style="color:var(--color-ink-faint)">Transaction ID</span><div style="font-family:var(--font-mono);color:var(--color-ink)">${escapeHtml(att.cf_payment_id || 'Verified')}</div></div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (currentEditingRecord) {
+      const targetData = currentEditingRecord.patient_data || currentEditingRecord.payload || {};
+      targetData.payment_attempt_id = att.payment_attempt_id;
+      targetData.registration_draft_id = editCfState.draftId || targetData.registration_draft_id;
+      targetData.payment_mode = 'qr';
+      targetData.amount_paid = Number(att.amount);
+    }
+  }
+
+  function renderEditCashfreePrompt(msg = '') {
+    const modeEl = document.getElementById('edit-payment-mode');
+    const secEl = document.getElementById('edit-cf-section');
+    const bodyEl = document.getElementById('edit-cf-body');
+    if (!secEl || !bodyEl) return;
+
+    if (editCfState.attempt && editCfState.attempt.status === 'SUCCESS') {
+      applyVerifiedEditPayment(editCfState.attempt);
+      return;
+    }
+
+    if (!modeEl || modeEl.value !== 'qr') {
+      stopEditCashfree();
+      secEl.style.display = 'none';
+      return;
+    }
+
+    secEl.style.display = 'block';
+    const amt = parseFloat(document.getElementById('edit-amount-paid')?.value) || 0;
+    const p = currentEditingRecord ? (currentEditingRecord.patient_data || currentEditingRecord.payload || {}) : {};
+    const hasTests = Array.isArray(p.test_ids) && p.test_ids.length > 0;
+
+    bodyEl.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div>
+          <div style="font-size:13px;font-weight:700;color:var(--color-ink)">Cashfree Dynamic UPI QR</div>
+          <div style="font-size:11.5px;color:var(--color-ink-muted)">${hasTests ? 'Generate a live Cashfree UPI QR for ' + formatINR(amt) : 'Open in Full Form to select tests before generating QR.'}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${hasTests ? `<button type="button" class="btn btn-sm btn-primary" id="edit-cf-generate-btn">Generate UPI QR</button>` : ''}
+          ${editCfState.attempt ? `<button type="button" class="btn btn-sm btn-secondary" id="edit-cf-check-btn">Check Status</button>` : ''}
+        </div>
+      </div>
+      ${msg ? `<div style="font-size:12px;color:var(--color-warning);margin-bottom:8px;">${escapeHtml(msg)}</div>` : ''}
+      <div id="edit-cf-qr-stage"></div>
+    `;
+
+    document.getElementById('edit-cf-generate-btn')?.addEventListener('click', generateEditCashfreeQR);
+    document.getElementById('edit-cf-check-btn')?.addEventListener('click', () => checkEditCashfreeStatus(true));
+  }
+
+  async function checkEditCashfreeStatus(manual = false) {
+    if (!editCfState.attempt || !editCfState.attempt.payment_attempt_id) return null;
+    try {
+      const updated = await API.get(
+        `/api/payments/${editCfState.attempt.payment_attempt_id}/status?reconcile=true`,
+        { silent: true }
+      );
+      if (updated && updated.status === 'SUCCESS') {
+        stopEditCashfree();
+        applyVerifiedEditPayment(updated);
+        Toast.show('Cashfree UPI payment verified!', 'success');
+        if (currentEditingRecord && !currentEditingRecord.isLocal) {
+          const pData = dictCopy(currentEditingRecord.patient_data || {});
+          pData.payment_attempt_id = updated.payment_attempt_id;
+          pData.registration_draft_id = editCfState.draftId || pData.registration_draft_id;
+          pData.payment_mode = 'qr';
+          pData.amount_paid = Number(updated.amount);
+          await API.put(`/api/v1/offline-patients/${currentEditingRecord.id}`, { patient_data: pData }).catch(() => {});
+        }
+        return updated;
+      }
+      if (manual) {
+        Toast.show(`Current status: ${updated?.status || 'PENDING'}`, 'info');
+      }
+      return updated;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function generateEditCashfreeQR() {
+    if (!currentEditingRecord) return;
+    const p = currentEditingRecord.patient_data || currentEditingRecord.payload || {};
+    const testIds = Array.isArray(p.test_ids) ? p.test_ids : [];
+    if (!testIds.length) {
+      Toast.show('No tests found on this record. Use "Open in Full Add Patient Form".', 'warning');
+      return;
+    }
+
+    const amt = parseFloat(document.getElementById('edit-amount-paid')?.value) || 0;
+    if (amt <= 0) {
+      Toast.show('Enter a valid Amount Paid greater than ₹0', 'warning');
+      return;
+    }
+
+    if (!editCfState.draftId) {
+      editCfState.draftId = p.registration_draft_id || ('draft_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+      p.registration_draft_id = editCfState.draftId;
+    }
+
+    const stage = document.getElementById('edit-cf-qr-stage');
+    if (stage) {
+      stage.innerHTML = `<div style="padding:18px;text-align:center;font-size:12px;color:var(--color-ink-muted)"><span class="btn-loading-spinner" style="display:inline-block;margin-right:6px;"></span>Creating Cashfree UPI QR...</div>`;
+    }
+
+    try {
+      const mobile = (document.getElementById('edit-mobile')?.value || p.mobile || '').trim();
+      const attempt = await API.post('/api/payments/cashfree/order', {
+        registration_draft_id: editCfState.draftId,
+        test_ids: testIds,
+        discount_amount: Number(parseFloat(p.discount_amount || 0).toFixed(2)),
+        amount_paid: Number(amt.toFixed(2)),
+        customer_phone: /^[6-9]\d{9}$/.test(mobile) ? mobile : null,
+        force_new_if_amount_changed: true,
+      }, { silent: true });
+
+      editCfState.attempt = attempt;
+      if (attempt.status === 'SUCCESS') {
+        applyVerifiedEditPayment(attempt);
+        return;
+      }
+
+      if (typeof window.Cashfree !== 'function') {
+        if (stage) stage.innerHTML = `<div style="color:var(--color-error);font-size:12px;">Cashfree SDK failed to load.</div>`;
+        return;
+      }
+
+      stopEditCashfree();
+      if (stage) {
+        stage.innerHTML = `
+          <div style="text-align:center;padding:12px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:8px;">
+            <div style="font-size:11px;color:var(--color-ink-faint);font-family:var(--font-mono);margin-bottom:8px;">Order: ${escapeHtml(attempt.cashfree_order_id)}</div>
+            <div id="edit-cf-qr-mount" style="min-height:220px;display:flex;align-items:center;justify-content:center;"></div>
+            <div style="margin-top:10px;display:flex;justify-content:center;gap:8px;">
+              <button type="button" class="btn btn-sm btn-secondary" id="edit-cf-poll-check-btn">Check Payment Status</button>
+            </div>
+          </div>
+        `;
+      }
+      document.getElementById('edit-cf-poll-check-btn')?.addEventListener('click', () => checkEditCashfreeStatus(true));
+
+      const sdk = window.Cashfree({ mode: attempt.cashfree_env === 'production' ? 'production' : 'sandbox' });
+      const upiComp = sdk.create('upiQr', {
+        values: {
+          paymentSessionId: attempt.payment_session_id,
+          returnUrl: window.location.href,
+        },
+        style: { base: { fontSize: '14px' } },
+      });
+      editCfState.upiQrComponent = upiComp;
+      upiComp.mount('#edit-cf-qr-mount');
+      upiComp.on('change', (ev) => {
+        if (ev && ev.complete) checkEditCashfreeStatus(false);
+      });
+
+      editCfState.pollTimer = setInterval(() => checkEditCashfreeStatus(false), 3000);
+    } catch (err) {
+      if (stage) {
+        stage.innerHTML = `<div style="color:var(--color-error);font-size:12px;padding:8px;">${escapeHtml(err.message || 'Failed to generate Cashfree UPI QR')}</div>`;
+      }
+    }
+  }
+
+  async function openEditFixModal(recordId) {
     const record = failedRecords.find(r => r.id === recordId);
     if (!record) return;
 
+    stopEditCashfree();
+    editCfState = { attempt: null, draftId: null, pollTimer: null, upiQrComponent: null };
     currentEditingRecord = record;
     const p = record.patient_data || record.payload || {};
+    editCfState.draftId = p.registration_draft_id || null;
 
     document.getElementById('edit-record-id').value = recordId;
     document.getElementById('edit-is-local').value = record.isLocal ? 'true' : 'false';
@@ -778,7 +1015,25 @@
     document.getElementById('edit-age').value = p.age ?? record.age ?? '';
     document.getElementById('edit-gender').value = (p.gender || record.gender || 'male').toLowerCase();
     document.getElementById('edit-sample-date').value = p.sample_date ? p.sample_date.slice(0, 10) : new Date().toISOString().slice(0, 10);
-    document.getElementById('edit-payment-mode').value = p.payment_mode || 'cash';
+
+    const modeEl = document.getElementById('edit-payment-mode');
+    const amtEl = document.getElementById('edit-amount-paid');
+    let normMode = String(p.payment_mode || 'cash').toLowerCase();
+    if (normMode === 'upi') normMode = 'qr';
+    if (normMode !== 'cash' && normMode !== 'qr') normMode = 'cash';
+    if (modeEl) {
+      modeEl.disabled = false;
+      modeEl.value = normMode;
+    }
+    const netPayable = Math.max(0, (parseFloat(p.total_amount || 0) || 0) - (parseFloat(p.discount_amount || 0) || 0));
+    if (amtEl) {
+      amtEl.readOnly = false;
+      amtEl.value = p.amount_paid != null ? p.amount_paid : netPayable;
+    }
+    const summaryEl = document.getElementById('edit-bill-summary');
+    if (summaryEl) {
+      summaryEl.textContent = netPayable > 0 ? `(Net: ${formatINR(netPayable)})` : '';
+    }
 
     // Highlight any known validation errors
     const reasonLower = (record.failure_reason || '').toLowerCase();
@@ -786,11 +1041,44 @@
     document.getElementById('fg-edit-name').classList.toggle('has-error', reasonLower.includes('name'));
     document.getElementById('fg-edit-age').classList.toggle('has-error', reasonLower.includes('age'));
 
+    if (modeEl && !modeEl._cfBound) {
+      modeEl._cfBound = true;
+      modeEl.addEventListener('change', () => renderEditCashfreePrompt());
+    }
+    if (amtEl && !amtEl._cfBound) {
+      amtEl._cfBound = true;
+      amtEl.addEventListener('input', () => {
+        if (modeEl && modeEl.value === 'qr' && !(editCfState.attempt && editCfState.attempt.status === 'SUCCESS')) {
+          renderEditCashfreePrompt();
+        }
+      });
+    }
+
     const modal = document.getElementById('edit-fix-modal');
     modal.style.display = 'flex';
+    renderEditCashfreePrompt();
+
+    // Auto-detect & lock already verified Cashfree UPI payments
+    try {
+      let verifiedAtt = null;
+      if (p.payment_attempt_id) {
+        const st = await API.get(`/api/payments/${p.payment_attempt_id}/status?reconcile=true`, { silent: true });
+        if (st && st.status === 'SUCCESS') verifiedAtt = st;
+      } else if (p.registration_draft_id) {
+        const dst = await API.get(`/api/payments/draft/${encodeURIComponent(p.registration_draft_id)}/active?reconcile=true`, { silent: true });
+        if (dst && dst.successful_attempt) verifiedAtt = dst.successful_attempt;
+        else if (dst && dst.active_attempt) editCfState.attempt = dst.active_attempt;
+      }
+      if (verifiedAtt && currentEditingRecord && currentEditingRecord.id === recordId) {
+        applyVerifiedEditPayment(verifiedAtt);
+      } else if (editCfState.attempt && currentEditingRecord && currentEditingRecord.id === recordId) {
+        renderEditCashfreePrompt();
+      }
+    } catch (_) {}
   }
 
   function closeEditModal() {
+    stopEditCashfree();
     const modal = document.getElementById('edit-fix-modal');
     modal.style.display = 'none';
     currentEditingRecord = null;
@@ -807,7 +1095,8 @@
     const age = parseInt(document.getElementById('edit-age').value, 10);
     const gender = document.getElementById('edit-gender').value;
     const sampleDate = document.getElementById('edit-sample-date').value;
-    const paymentMode = document.getElementById('edit-payment-mode').value;
+    let paymentMode = document.getElementById('edit-payment-mode').value;
+    let amountPaid = parseFloat(document.getElementById('edit-amount-paid').value) || 0;
 
     if (!name) {
       Toast.show('Patient name is required', 'warning');
@@ -822,6 +1111,14 @@
       return;
     }
 
+    if (paymentMode === 'qr' && amountPaid > 0 && !(editCfState.attempt && editCfState.attempt.status === 'SUCCESS')) {
+      const checked = await checkEditCashfreeStatus(false);
+      if (!checked || checked.status !== 'SUCCESS') {
+        Toast.show('Please complete Cashfree UPI QR payment first, or switch Payment Mode to Cash.', 'warning', 5000);
+        return;
+      }
+    }
+
     const saveBtn = document.getElementById('edit-save-btn');
     saveBtn.disabled = true;
     saveBtn.innerHTML = `<span class="btn-loading-spinner"></span> Saving & Retrying...`;
@@ -833,20 +1130,26 @@
       pData.age = age;
       pData.gender = gender;
       pData.sample_date = sampleDate;
-      pData.payment_mode = paymentMode;
+
+      if (editCfState.attempt && editCfState.attempt.status === 'SUCCESS') {
+        paymentMode = 'qr';
+        amountPaid = Number(editCfState.attempt.amount);
+        pData.payment_attempt_id = editCfState.attempt.payment_attempt_id;
+        pData.registration_draft_id = editCfState.draftId || pData.registration_draft_id;
+      }
+      pData.payment_mode = amountPaid > 0 ? paymentMode : null;
+      pData.amount_paid = amountPaid;
 
       if (isLocal) {
-        // Update local queue item
         const localAll = await OfflineQueue.getAll(true);
         const item = localAll.find(i => i.id === currentEditingRecord.localId);
         if (item) {
           item.payload = { ...item.payload, ...pData };
           item.status = 'PENDING';
           item.failureReason = null;
-          await OfflineQueue.resolveConflict(item.id, 'force');
+          await OfflineQueue.resolveConflict(item.id, 'force', 'Admin verified failed registration recovery');
         }
       } else {
-        // Save to backend durable storage and retry
         await API.put(`/api/v1/offline-patients/${recordId}`, { patient_data: pData });
         const retryRes = await API.post(`/api/v1/offline-patients/${recordId}/retry`, { patient_data: pData });
         if (retryRes.status === 'SUCCESS') {
@@ -873,6 +1176,8 @@
   function openInFullForm() {
     if (!currentEditingRecord) return;
     const p = currentEditingRecord.patient_data || currentEditingRecord.payload || {};
+    const verifiedAtt = (editCfState.attempt && editCfState.attempt.status === 'SUCCESS') ? editCfState.attempt : null;
+    let normMode = verifiedAtt ? 'qr' : (p.payment_mode === 'upi' ? 'qr' : (p.payment_mode || 'cash'));
     localStorage.setItem('akriti_patient_draft', JSON.stringify({
       recover_id: currentEditingRecord.id,
       temp_ref_id: currentEditingRecord.temp_ref_id,
@@ -887,8 +1192,10 @@
       test_ids: p.test_ids,
       total_amount: p.total_amount,
       discount_amount: p.discount_amount,
-      amount_paid: p.amount_paid,
-      payment_mode: p.payment_mode,
+      amount_paid: verifiedAtt ? Number(verifiedAtt.amount) : p.amount_paid,
+      payment_mode: normMode,
+      registration_draft_id: editCfState.draftId || p.registration_draft_id || null,
+      payment_attempt_id: verifiedAtt ? verifiedAtt.payment_attempt_id : (p.payment_attempt_id || null),
     }));
     closeEditModal();
     Toast.show('Draft restored into Add Patient wizard', 'info', 3000);
@@ -963,9 +1270,12 @@
       danger: false,
       onConfirm: async () => {
         if (record.isLocal) {
-          await OfflineQueue.resolveConflict(record.localId, 'force');
+          await OfflineQueue.resolveConflict(record.localId, 'force', 'Admin verified duplicate registration');
         } else {
-          await API.post(`/api/v1/offline-patients/${record.id}/retry`, { force_duplicate: true });
+          await API.post(`/api/v1/offline-patients/${record.id}/retry`, {
+            force_duplicate: true,
+            duplicate_override_reason: 'Admin verified duplicate registration',
+          });
         }
         Toast.show('Force save authorized. Synchronizing...', 'info', 4000);
         setTimeout(loadFailedPatients, 800);
@@ -1032,6 +1342,24 @@
       '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
     }[tag] || tag));
   }
+
+  document.getElementById('edit-fix-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitEditFix();
+  });
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-fp-action]');
+    if (!btn) return;
+    const act = btn.getAttribute('data-fp-action');
+    const id = btn.getAttribute('data-id');
+    if (act === 'open-full') openInFullForm();
+    else if (act === 'close-edit') closeEditModal();
+    else if (act === 'reload') loadFailedPatients();
+    else if (act === 'resolve') resolveConflictDialog(id);
+    else if (act === 'retry') retryPatient(id);
+    else if (act === 'edit') openEditFixModal(id);
+    else if (act === 'delete') confirmDelete(id);
+  });
 </script>
 </body>
 </html>

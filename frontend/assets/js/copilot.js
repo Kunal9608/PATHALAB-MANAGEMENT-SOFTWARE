@@ -488,57 +488,92 @@ const Copilot = (() => {
 
     let isFirstChunk = true;
     let rawText = '';
+    let controllerStatusTimer = null;
     try {
-      const token = localStorage.getItem('akriti_token') || '';
-      // Pass up to last 5 messages from session memory
       const historyPayload = conversationHistory.slice(-5);
+      const csrfMatch = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+      const csrfToken = csrfMatch ? decodeURIComponent(csrfMatch[1]) : '';
+      const idemKey = (window.crypto && window.crypto.randomUUID)
+        ? window.crypto.randomUUID()
+        : ('ai-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
 
       const response = await fetch('/api/v1/copilot/chat', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+          'Idempotency-Key': idemKey
         },
-        body: JSON.stringify({ 
+        body: JSON.stringify({
           message: text,
-          history: historyPayload
+          history: historyPayload,
+          idempotency_key: idemKey
         })
       });
-      
+
       if (!response.ok) {
         clearInterval(loadingInterval);
-        msg.textContent = 'Error connecting to AI Copilot.';
+        let errDetail = 'Error connecting to AI Copilot.';
+        try {
+          const errJson = await response.json();
+          if (errJson && errJson.detail) errDetail = errJson.detail;
+        } catch (_e) {}
+        msg.textContent = errDetail;
         return;
       }
-      
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      
+      let sseBuffer = '';
+      let currentEvent = 'message';
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-        
-        for (const line of lines) {
+
+        sseBuffer += decoder.decode(value, { stream: true });
+        const lines = sseBuffer.split('\n');
+        sseBuffer = lines.pop() || '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.replace(/\r$/, '');
+          if (line === '') {
+            currentEvent = 'message';
+            continue;
+          }
+          if (line.startsWith('event: ')) {
+            currentEvent = line.slice(7).trim();
+            continue;
+          }
           if (line.startsWith('data: ')) {
             const data = line.slice(6).trim();
             if (data === '[DONE]') break;
-            
+
+            if (currentEvent === 'status') {
+              try {
+                const st = JSON.parse(data);
+                if (st && st.state === 'queued' && isFirstChunk) {
+                  clearInterval(loadingInterval);
+                  msg.textContent = `Queued (#${st.position || 1}, ~${st.estimated_wait_seconds || 1}s wait)...`;
+                }
+              } catch (_e) {}
+              continue;
+            }
+
             if (isFirstChunk) {
                clearInterval(loadingInterval);
                msg.innerHTML = '';
                isFirstChunk = false;
             }
-            
+
             let textToAppend = data;
             try {
               textToAppend = JSON.parse(data);
             } catch(e) {
               // Fallback to raw text if parsing fails
             }
-            
+
             rawText += textToAppend;
             msg.innerHTML = formatMarkdown(rawText);
             if (msg.querySelector('.copilot-patient-card')) {

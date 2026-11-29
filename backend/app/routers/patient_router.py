@@ -22,10 +22,16 @@ def create_patient(
     idempotency_key: Optional[str] = Depends(get_idempotency_key),
 ):
     if idempotency_key:
+        req_hash = idempotency_service.compute_request_hash(
+            payload.model_dump(mode="json"), endpoint="POST:/patients"
+        )
         return idempotency_service.with_idempotency(
             idempotency_key,
             str(current_user.id),
-            lambda: patient_service.create_patient(db, payload, current_user.id, background_tasks)
+            lambda: patient_service.create_patient(db, payload, current_user.id, background_tasks),
+            db=db,
+            operation="POST:/patients",
+            request_hash=req_hash,
         )
 
     return patient_service.create_patient(db, payload, current_user.id, background_tasks)
@@ -40,6 +46,8 @@ def list_patients(
     status: Optional[str] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    cursor: Optional[str] = None,
+    include_exact_total: bool = False,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -47,6 +55,7 @@ def list_patients(
         db, current_user,
         q=q, doctor_id=doctor_id, date_from=date_from, date_to=date_to,
         status=status, page=page, page_size=page_size,
+        cursor=cursor, include_exact_total=include_exact_total,
     )
 
 
@@ -64,6 +73,8 @@ def search_patients(
     payload: PatientSearchRequest,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    cursor: Optional[str] = None,
+    include_exact_total: bool = False,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -71,6 +82,7 @@ def search_patients(
         db, current_user,
         q=payload.q, doctor_id=payload.doctor_id, date_from=payload.date_from, date_to=payload.date_to,
         status=payload.status, page=page, page_size=page_size,
+        cursor=cursor, include_exact_total=include_exact_total,
     )
 
 
@@ -155,6 +167,19 @@ def update_patient(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    if idempotency_key:
+        op = f"PATCH:/patients/{patient_id}"
+        req_hash = idempotency_service.compute_request_hash(
+            payload.model_dump(mode="json"), endpoint=op
+        )
+        return idempotency_service.with_idempotency(
+            idempotency_key,
+            str(current_user.id),
+            lambda: patient_service.update_patient(db, patient_id, payload, current_user.id, background_tasks),
+            db=db,
+            operation=op,
+            request_hash=req_hash,
+        )
     return patient_service.update_patient(db, patient_id, payload, current_user.id, background_tasks)
 
 

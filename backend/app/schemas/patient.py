@@ -16,6 +16,7 @@ VALID_PATIENT_STATUSES = (
     "under_process",
     "partial_release",
     "report_ready",
+    "cancelled",
 )
 
 
@@ -43,7 +44,10 @@ class PatientCreate(BaseModel):
     amount_paid: float = 0.0
     discount_amount: float = 0.0
     payment_mode: Optional[str] = None
+    payment_attempt_id: Optional[uuid.UUID] = None
+    registration_draft_id: Optional[str] = None
     force_duplicate: bool = False
+    duplicate_override_reason: Optional[str] = None
 
     @field_validator("name")
     @classmethod
@@ -127,6 +131,7 @@ class PatientUpdate(BaseModel):
     status: Optional[str] = None
     processing_note: Optional[str] = None
     force_duplicate: bool = False
+    duplicate_override_reason: Optional[str] = None
     
     # Franchise Fields
     franchise_name: Optional[str] = None

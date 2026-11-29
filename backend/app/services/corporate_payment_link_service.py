@@ -1,0 +1,1153 @@
+"""
+Cashfree Payment Links Service for Corporate & Government Bulk Invoices.
+Handles:
+- Authoritative amount validation & active link reuse/rotation
+- Real-time Cashfree hosted payment link generation with locked amount
+- Automatic invoice settlement & CorporatePayment creation on payment completion
+- Webhook (PAYMENT_LINK_EVENT) + Return URL verification + Admin reconciliation & refunds
+- Dedicated Track Payments -> Corporate Ledger queries & CSV export
+"""
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import uuid
+from datetime import datetime, time, timedelta, timezone, date
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from sqlalchemy import case, func, or_
+from sqlalchemy.orm import Session, selectinload
+
+from backend.app.config import settings
+from backend.app.core.crypto_vault import decrypt_vault_text
+from backend.app.models.corporate_billing import (
+    CorporateCamp,
+    CorporateCompany,
+    CorporateInvoice,
+    CorporatePayment,
+    CorporatePaymentLink,
+    InvoiceStatusEnum,
+)
+from backend.app.models.user import User
+from backend.app.schemas.corporate_billing import CorporatePaymentLinkResponse
+from backend.app.schemas.payment import (
+    AdminCorporatePaymentItem,
+    AdminCorporatePaymentListResponse,
+    AdminCorporatePaymentSummary,
+    AdminPaymentBulkSyncResponse,
+    CashfreeRefundRequest,
+)
+from backend.app.services import audit_service, cashfree_gateway
+
+logger = logging.getLogger("akriti.corporate_payment")
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _q2(val: Any) -> Decimal:
+    return Decimal(str(val or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _extract_customer_phone(company: Optional[CorporateCompany]) -> str:
+    if not company:
+        return "9999999999"
+    raw = decrypt_vault_text(company.phone) or ""
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if len(digits) >= 10:
+        return digits[-10:]
+    return "9999999999"
+
+
+def _cashfree_env_label() -> str:
+    return "sandbox" if "sandbox" in (settings.CASHFREE_ENV or "").lower() else "production"
+
+
+def _to_link_response(
+    link_row: CorporatePaymentLink,
+    invoice: Optional[CorporateInvoice] = None,
+    company: Optional[CorporateCompany] = None,
+    *,
+    reused: bool = False,
+    message: Optional[str] = None,
+) -> CorporatePaymentLinkResponse:
+    inv = invoice or link_row.invoice
+    comp = company or link_row.company or (inv.company if inv else None)
+    return CorporatePaymentLinkResponse(
+        id=link_row.id,
+        invoice_id=link_row.invoice_id,
+        invoice_number=inv.invoice_number if inv else None,
+        invoice_status=inv.status if inv else None,
+        invoice_grand_total=_q2(inv.grand_total) if inv else None,
+        invoice_outstanding_amount=_q2(inv.outstanding_amount) if inv else None,
+        company_id=link_row.company_id,
+        company_name=comp.company_name if comp else None,
+        recipient_email=link_row.recipient_email,
+        cashfree_env=_cashfree_env_label(),
+        link_id=link_row.link_id,
+        cf_link_id=link_row.cf_link_id,
+        link_url=link_row.link_url,
+        amount=_q2(link_row.amount),
+        amount_paid=_q2(link_row.amount_paid),
+        currency=link_row.currency or "INR",
+        status=link_row.status,
+        gateway_status=link_row.gateway_status,
+        cashfree_order_id=link_row.cashfree_order_id,
+        cf_payment_id=link_row.cf_payment_id,
+        bank_reference=link_row.bank_reference,
+        payment_method=link_row.payment_method,
+        corporate_payment_id=link_row.corporate_payment_id,
+        refund_id=link_row.refund_id,
+        refund_status=link_row.refund_status,
+        refund_amount=_q2(link_row.refund_amount) if link_row.refund_amount is not None else None,
+        refund_reason=link_row.refund_reason,
+        expires_at=link_row.expires_at,
+        paid_at=link_row.paid_at,
+        last_verified_at=link_row.last_verified_at,
+        created_at=link_row.created_at,
+        reused=reused,
+        message=message,
+    )
+
+
+def _apply_corporate_link_payment_locked(
+    db: Session,
+    link_row: CorporatePaymentLink,
+    *,
+    actor_user_id: Optional[uuid.UUID] = None,
+    source: str = "reconcile",
+) -> Optional[CorporatePayment]:
+    """Idempotently credit a PAID Cashfree payment link onto its CorporateInvoice."""
+    if link_row.status not in ("PAID", "PARTIALLY_PAID") or link_row.corporate_payment_id is not None:
+        return link_row.corporate_payment
+
+    invoice = (
+        db.query(CorporateInvoice)
+        .filter(CorporateInvoice.id == link_row.invoice_id)
+        .with_for_update()
+        .first()
+    )
+    if not invoice or invoice.status == InvoiceStatusEnum.cancelled.value:
+        return None
+
+    outstanding = _q2(invoice.outstanding_amount)
+    if outstanding <= Decimal("0.00"):
+        return None
+
+    gw_paid = _q2(link_row.amount_paid if _q2(link_row.amount_paid) > Decimal("0.00") else link_row.amount)
+    if gw_paid <= Decimal("0.00"):
+        return None
+
+    credit_amt = min(outstanding, gw_paid)
+    paid_dt = link_row.paid_at or datetime.now(timezone.utc)
+    pay_date_ist = paid_dt.astimezone(IST).date() if paid_dt.tzinfo else date.today()
+    tx_ref = link_row.cf_payment_id or link_row.cashfree_order_id or link_row.link_id
+
+    note_parts = [f"Cashfree Payment Link ({link_row.link_id})"]
+    if link_row.bank_reference:
+        note_parts.append(f"UTR: {link_row.bank_reference}")
+    if gw_paid > outstanding:
+        note_parts.append(f"Gateway paid INR {gw_paid} (excess INR {_q2(gw_paid - outstanding)})")
+    note_parts.append(f"Synced via {source}")
+
+    corp_payment = CorporatePayment(
+        invoice_id=invoice.id,
+        amount=credit_amt,
+        payment_date=pay_date_ist,
+        payment_mode="upi",
+        transaction_reference=str(tx_ref)[:100],
+        bank_name=(link_row.payment_method or "Cashfree Gateway")[:100],
+        notes=" | ".join(note_parts),
+        recorded_by=actor_user_id or link_row.created_by or invoice.created_by,
+    )
+    db.add(corp_payment)
+    db.flush()
+
+    new_paid = _q2(_q2(invoice.paid_amount) + credit_amt)
+    new_outstanding = max(Decimal("0.00"), _q2(_q2(invoice.grand_total) - new_paid))
+    invoice.paid_amount = new_paid
+    invoice.outstanding_amount = new_outstanding
+    invoice.status = (
+        InvoiceStatusEnum.paid.value
+        if new_outstanding == Decimal("0.00")
+        else InvoiceStatusEnum.partially_paid.value
+    )
+    invoice.updated_at = datetime.now(timezone.utc)
+
+    link_row.corporate_payment_id = corp_payment.id
+    link_row.updated_at = datetime.now(timezone.utc)
+
+    audit_service.log_synchronous(
+        db,
+        "corporate_invoice.cashfree_payment_received",
+        actor_user_id=actor_user_id or link_row.created_by or invoice.created_by,
+        entity_type="corporate_invoice",
+        entity_id=invoice.id,
+        after={
+            "invoice_number": invoice.invoice_number,
+            "link_id": link_row.link_id,
+            "cashfree_order_id": link_row.cashfree_order_id,
+            "cf_payment_id": link_row.cf_payment_id,
+            "bank_reference": link_row.bank_reference,
+            "amount_credited": str(credit_amt),
+            "new_outstanding": str(new_outstanding),
+            "invoice_status": invoice.status,
+            "source": source,
+        },
+    )
+    from backend.app.services import corporate_email_service
+    corporate_email_service.queue_corporate_payment_receipt_email(
+        db,
+        invoice_id=invoice.id,
+        payment_id=corp_payment.id,
+        recipient_override=link_row.recipient_email,
+        link_id=link_row.link_id,
+        cashfree_order_id=link_row.cashfree_order_id,
+        cf_payment_id=link_row.cf_payment_id,
+        bank_reference=link_row.bank_reference,
+        payment_method=link_row.payment_method,
+        actor_user_id=actor_user_id or link_row.created_by or invoice.created_by,
+    )
+    return corp_payment
+
+
+def _hydrate_link_order_payment_details(link_row: CorporatePaymentLink) -> None:
+    """Query Cashfree link orders + order payments to capture cf_payment_id & UTR bank reference."""
+    try:
+        orders = cashfree_gateway.get_payment_link_orders(link_row.link_id)
+    except cashfree_gateway.CashfreeGatewayError:
+        return
+
+    if not orders:
+        return
+
+    paid_order = next(
+        (o for o in orders if str(o.get("order_status") or "").upper() == "PAID"),
+        orders[0],
+    )
+    order_id = str(paid_order.get("order_id") or "").strip()
+    if order_id:
+        link_row.cashfree_order_id = order_id
+
+    if order_id:
+        try:
+            payments = cashfree_gateway.get_order_payments(order_id)
+        except cashfree_gateway.CashfreeGatewayError:
+            payments = []
+
+        success_tx = next(
+            (p for p in payments if str(p.get("payment_status") or "").upper() == "SUCCESS"),
+            None,
+        )
+        if success_tx:
+            link_row.cf_payment_id = str(success_tx.get("cf_payment_id") or link_row.cf_payment_id or "") or None
+            link_row.bank_reference = str(success_tx.get("bank_reference") or link_row.bank_reference or "") or None
+            link_row.payment_method = str(
+                success_tx.get("payment_group") or link_row.payment_method or "cashfree"
+            )[:40]
+            raw_pt = success_tx.get("payment_time")
+            if raw_pt and not link_row.paid_at:
+                try:
+                    link_row.paid_at = datetime.fromisoformat(str(raw_pt).replace("Z", "+00:00"))
+                except ValueError:
+                    pass
+            if _q2(link_row.amount_paid) <= Decimal("0.00"):
+                link_row.amount_paid = _q2(success_tx.get("payment_amount") or link_row.amount)
+
+
+def reconcile_corporate_link_locked(
+    db: Session,
+    link_row: CorporatePaymentLink,
+    *,
+    actor_user_id: Optional[uuid.UUID] = None,
+) -> CorporatePaymentLink:
+    """Pull authoritative payment link / refund truth from Cashfree and apply invoice credit if paid."""
+    if not settings.cashfree_configured:
+        return link_row
+
+    now = datetime.now(timezone.utc)
+
+    if link_row.status == "REFUND_PENDING" and link_row.cashfree_order_id:
+        try:
+            refunds = cashfree_gateway.get_refunds(link_row.cashfree_order_id)
+        except cashfree_gateway.CashfreeGatewayError:
+            link_row.last_verified_at = now
+            return link_row
+        link_row.last_verified_at = now
+        matched = next(
+            (
+                r for r in refunds
+                if (link_row.refund_id and r.get("refund_id") == link_row.refund_id)
+                or (link_row.cf_refund_id and str(r.get("cf_refund_id") or "") == str(link_row.cf_refund_id))
+            ),
+            refunds[0] if refunds else None,
+        )
+        if matched:
+            r_status = str(matched.get("refund_status") or "").upper()
+            link_row.refund_status = r_status or link_row.refund_status
+            link_row.cf_refund_id = str(matched.get("cf_refund_id") or link_row.cf_refund_id or "") or None
+            if r_status == "SUCCESS":
+                link_row.status = "REFUNDED"
+        return link_row
+
+    if link_row.status not in ("ACTIVE", "PARTIALLY_PAID", "PAID"):
+        return link_row
+
+    if link_row.status == "PAID" and link_row.cf_payment_id and link_row.corporate_payment_id:
+        return link_row
+
+    try:
+        gw_link = cashfree_gateway.get_payment_link(link_row.link_id)
+    except cashfree_gateway.CashfreeGatewayError as exc:
+        logger.warning("Corporate link reconcile deferred for %s: %s", link_row.link_id, exc.message)
+        link_row.last_verified_at = now
+        return link_row
+
+    link_row.last_verified_at = now
+    gw_status = str(gw_link.get("link_status") or "").upper()
+    if gw_status:
+        link_row.gateway_status = gw_status
+
+    if gw_link.get("cf_link_id"):
+        link_row.cf_link_id = str(gw_link.get("cf_link_id"))
+
+    gw_amt_paid = _q2(gw_link.get("link_amount_paid") or 0)
+    if gw_amt_paid > Decimal("0.00"):
+        link_row.amount_paid = gw_amt_paid
+
+    if gw_status == "PAID" or gw_amt_paid > Decimal("0.00"):
+        _hydrate_link_order_payment_details(link_row)
+        link_row.status = "PAID" if (gw_status == "PAID" or gw_amt_paid >= _q2(link_row.amount)) else "PARTIALLY_PAID"
+        if not link_row.paid_at:
+            link_row.paid_at = now
+        _apply_corporate_link_payment_locked(db, link_row, actor_user_id=actor_user_id, source="gateway_reconcile")
+    elif gw_status in ("EXPIRED", "CANCELLED", "TERMINATED"):
+        link_row.status = "EXPIRED" if gw_status == "EXPIRED" else "CANCELLED"
+
+    return link_row
+
+
+def get_latest_active_link_for_invoice(
+    db: Session,
+    invoice_id: uuid.UUID,
+    *,
+    reconcile: bool = False,
+    actor_user_id: Optional[uuid.UUID] = None,
+) -> Optional[CorporatePaymentLink]:
+    link_row = (
+        db.query(CorporatePaymentLink)
+        .filter(
+            CorporatePaymentLink.invoice_id == invoice_id,
+            CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID")),
+        )
+        .order_by(CorporatePaymentLink.created_at.desc())
+        .first()
+    )
+    if not link_row:
+        return None
+    if reconcile and settings.cashfree_configured:
+        reconcile_corporate_link_locked(db, link_row, actor_user_id=actor_user_id)
+        db.commit()
+        from backend.app.services import corporate_email_service
+        corporate_email_service.flush_corporate_payment_receipt_emails(db)
+        db.refresh(link_row)
+        if link_row.status not in ("ACTIVE", "PARTIALLY_PAID"):
+            return None
+    now = datetime.now(timezone.utc)
+    if link_row.expires_at and link_row.expires_at <= now:
+        return None
+    return link_row
+
+
+def create_or_reuse_corporate_payment_link(
+    db: Session,
+    invoice_id: uuid.UUID,
+    *,
+    amount: Optional[Decimal] = None,
+    recipient_email: Optional[str] = None,
+    current_user: User,
+) -> CorporatePaymentLinkResponse:
+    """
+    Create or reuse an active Cashfree Payment Link locked to a specific Corporate Invoice payable amount.
+    Prevents duplicate active links when amount and validity match.
+    """
+    if not settings.cashfree_configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Cashfree payment gateway is not configured in .env.",
+        )
+
+    invoice = (
+        db.query(CorporateInvoice)
+        .options(selectinload(CorporateInvoice.company), selectinload(CorporateInvoice.camp))
+        .filter(CorporateInvoice.id == invoice_id)
+        .with_for_update()
+        .first()
+    )
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Corporate invoice not found")
+
+    if invoice.status == InvoiceStatusEnum.draft.value:
+        raise HTTPException(status_code=400, detail="Issue the draft invoice before generating a Cashfree payment link.")
+    if invoice.status == InvoiceStatusEnum.cancelled.value:
+        raise HTTPException(status_code=400, detail="Cannot create a payment link for a cancelled invoice.")
+
+    # Check any active links first against Cashfree so recently-completed payments credit immediately
+    existing_links = (
+        db.query(CorporatePaymentLink)
+        .filter(
+            CorporatePaymentLink.invoice_id == invoice.id,
+            CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID")),
+        )
+        .order_by(CorporatePaymentLink.created_at.desc())
+        .with_for_update()
+        .all()
+    )
+    for ex in existing_links:
+        reconcile_corporate_link_locked(db, ex, actor_user_id=current_user.id)
+
+    db.flush()
+    db.refresh(invoice)
+    outstanding = _q2(invoice.outstanding_amount)
+    if outstanding <= Decimal("0.00") or invoice.status == InvoiceStatusEnum.paid.value:
+        db.commit()
+        from backend.app.services import corporate_email_service
+        corporate_email_service.flush_corporate_payment_receipt_emails(db)
+        raise HTTPException(status_code=409, detail="This corporate invoice has already been paid in full.")
+
+    target_amt = _q2(amount) if amount is not None else outstanding
+    if target_amt <= Decimal("0.00") or target_amt > outstanding:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Payment link amount must be between ₹0.01 and outstanding balance ₹{outstanding}.",
+        )
+
+    now = datetime.now(timezone.utc)
+    reusable = next(
+        (
+            ex for ex in existing_links
+            if ex.status == "ACTIVE"
+            and _q2(ex.amount) == target_amt
+            and (not ex.expires_at or ex.expires_at > now + timedelta(minutes=10))
+        ),
+        None,
+    )
+    if reusable:
+        if recipient_email and reusable.recipient_email != recipient_email:
+            reusable.recipient_email = recipient_email
+        db.commit()
+        from backend.app.services import corporate_email_service
+        corporate_email_service.flush_corporate_payment_receipt_emails(db)
+        db.refresh(reusable)
+        return _to_link_response(
+            reusable,
+            invoice=invoice,
+            company=invoice.company,
+            reused=True,
+            message="Reused active Cashfree payment link.",
+        )
+
+    # Rotate older active links if the admin changed the requested amount
+    for ex in existing_links:
+        if ex.status == "ACTIVE":
+            try:
+                cashfree_gateway.cancel_payment_link(
+                    ex.link_id,
+                    idempotency_key=f"cbl-cancel-{ex.id}-{uuid.uuid4().hex[:6]}",
+                )
+            except cashfree_gateway.CashfreeGatewayError:
+                pass
+            ex.status = "CANCELLED"
+            ex.gateway_status = "CANCELLED"
+
+    comp = invoice.company
+    cust_email = (recipient_email or (comp.email if comp else None) or settings.MAIL_FROM or "accounts@akritidc.in").strip()
+    cust_name = (comp.contact_person if comp and comp.contact_person else None) or (comp.company_name if comp else "Corporate Client")
+    cust_phone = _extract_customer_phone(comp)
+
+    link_id = f"CBL_{invoice.id.hex[:8].upper()}_{uuid.uuid4().hex[:8].upper()}"
+
+    # Valid expiry up to due date (min 7 days, max 30 days)
+    min_exp = now + timedelta(days=7)
+    max_exp = now + timedelta(days=30)
+    if invoice.due_date:
+        due_dt_utc = datetime.combine(invoice.due_date, time(23, 59, 0), tzinfo=IST).astimezone(timezone.utc)
+        exp_dt = max(min_exp, min(max_exp, due_dt_utc))
+    else:
+        exp_dt = min_exp
+    expiry_iso = exp_dt.astimezone(IST).strftime("%Y-%m-%dT%H:%M:%S+05:30")
+
+    base_url = (settings.APP_PUBLIC_BASE_URL or "http://localhost:8000").strip().rstrip("/")
+    return_url = f"{base_url}/admin/corporate-payment-status?link_id={link_id}"
+    notify_url = (settings.CASHFREE_WEBHOOK_URL or "").strip() or None
+
+    purpose = f"Invoice {invoice.invoice_number or 'Corporate Bill'} - {comp.company_name if comp else 'Akriti PathLab'}"
+    try:
+        gw_res = cashfree_gateway.create_payment_link(
+            link_id=link_id,
+            link_amount=float(target_amt),
+            currency="INR",
+            customer_name=cust_name,
+            customer_email=cust_email,
+            customer_phone=cust_phone,
+            link_purpose=purpose,
+            expiry_iso=expiry_iso,
+            return_url=return_url,
+            notify_url=notify_url,
+            idempotency_key=f"cbl-create-{link_id}",
+        )
+    except cashfree_gateway.CashfreeGatewayError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=f"Cashfree Payment Link failed: {exc.message}")
+
+    link_url = str(gw_res.get("link_url") or "").strip()
+    if not link_url:
+        db.rollback()
+        raise HTTPException(status_code=502, detail="Cashfree did not return a payment link URL.")
+
+    link_row = CorporatePaymentLink(
+        invoice_id=invoice.id,
+        company_id=invoice.company_id,
+        created_by=current_user.id,
+        provider="cashfree",
+        link_id=link_id,
+        cf_link_id=str(gw_res.get("cf_link_id") or "") or None,
+        link_url=link_url,
+        amount=target_amt,
+        amount_paid=Decimal("0.00"),
+        currency=str(gw_res.get("link_currency") or "INR"),
+        status=str(gw_res.get("link_status") or "ACTIVE").upper(),
+        gateway_status=str(gw_res.get("link_status") or "ACTIVE").upper(),
+        recipient_email=cust_email,
+        expires_at=exp_dt,
+        last_verified_at=now,
+    )
+    db.add(link_row)
+    db.flush()
+
+    audit_service.log(
+        db,
+        "corporate_invoice.payment_link_created",
+        actor_user_id=current_user.id,
+        entity_type="corporate_payment_link",
+        entity_id=link_row.id,
+        after={
+            "invoice_id": str(invoice.id),
+            "invoice_number": invoice.invoice_number,
+            "link_id": link_id,
+            "amount": str(target_amt),
+            "recipient_email": cust_email,
+        },
+    )
+    db.commit()
+    db.refresh(link_row)
+    return _to_link_response(
+        link_row,
+        invoice=invoice,
+        company=comp,
+        reused=False,
+        message="Live Cashfree payment link created.",
+    )
+
+
+def reconcile_corporate_link_by_id(
+    db: Session,
+    link_record_id: uuid.UUID,
+    current_admin: User,
+) -> CorporatePaymentLinkResponse:
+    link_row = (
+        db.query(CorporatePaymentLink)
+        .options(selectinload(CorporatePaymentLink.invoice), selectinload(CorporatePaymentLink.company))
+        .filter(CorporatePaymentLink.id == link_record_id)
+        .with_for_update()
+        .first()
+    )
+    if not link_row:
+        raise HTTPException(status_code=404, detail="Corporate payment link not found")
+    reconcile_corporate_link_locked(db, link_row, actor_user_id=current_admin.id)
+    db.commit()
+    from backend.app.services import corporate_email_service
+    corporate_email_service.flush_corporate_payment_receipt_emails(db)
+    db.refresh(link_row)
+    return _to_link_response(link_row, reused=True)
+
+
+def cancel_corporate_payment_link(
+    db: Session,
+    link_record_id: uuid.UUID,
+    current_admin: User,
+) -> CorporatePaymentLinkResponse:
+    link_row = (
+        db.query(CorporatePaymentLink)
+        .options(selectinload(CorporatePaymentLink.invoice), selectinload(CorporatePaymentLink.company))
+        .filter(CorporatePaymentLink.id == link_record_id)
+        .with_for_update()
+        .first()
+    )
+    if not link_row:
+        raise HTTPException(status_code=404, detail="Corporate payment link not found")
+
+    if link_row.status == "PAID":
+        raise HTTPException(status_code=409, detail="Cannot cancel a payment link that has already been paid.")
+
+    if link_row.status in ("ACTIVE", "PARTIALLY_PAID"):
+        if settings.cashfree_configured:
+            reconcile_corporate_link_locked(db, link_row, actor_user_id=current_admin.id)
+            if link_row.status == "PAID":
+                db.commit()
+                from backend.app.services import corporate_email_service
+                corporate_email_service.flush_corporate_payment_receipt_emails(db)
+                db.refresh(link_row)
+                return _to_link_response(link_row, reused=True, message="Payment was already completed on Cashfree.")
+            try:
+                cashfree_gateway.cancel_payment_link(
+                    link_row.link_id,
+                    idempotency_key=f"cbl-cancel-{link_row.id}-{uuid.uuid4().hex[:6]}",
+                )
+            except cashfree_gateway.CashfreeGatewayError as exc:
+                db.commit()
+                raise HTTPException(status_code=409, detail=f"Unable to cancel Cashfree payment link: {exc.message}")
+        link_row.status = "CANCELLED"
+        link_row.gateway_status = "CANCELLED"
+        audit_service.log(
+            db,
+            "corporate_invoice.payment_link_cancelled",
+            actor_user_id=current_admin.id,
+            entity_type="corporate_payment_link",
+            entity_id=link_row.id,
+            after={"link_id": link_row.link_id},
+        )
+        db.commit()
+    return _to_link_response(link_row, reused=True, message="Cashfree payment link cancelled.")
+
+
+def public_verify_corporate_payment_link(db: Session, link_id: str) -> Dict[str, Any]:
+    """
+    Public verification endpoint for the Cashfree return_url landing page (/corporate-payment-status).
+    Verifies directly with Cashfree APIs — never trusts URL query params other than looking up link_id.
+    """
+    clean_id = (link_id or "").strip()
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Missing link_id")
+
+    link_row = (
+        db.query(CorporatePaymentLink)
+        .options(selectinload(CorporatePaymentLink.invoice), selectinload(CorporatePaymentLink.company))
+        .filter(CorporatePaymentLink.link_id == clean_id)
+        .with_for_update()
+        .first()
+    )
+    if not link_row:
+        raise HTTPException(status_code=404, detail="Payment link record not found")
+
+    if link_row.status in ("ACTIVE", "PARTIALLY_PAID") or not link_row.corporate_payment_id:
+        if settings.cashfree_configured:
+            reconcile_corporate_link_locked(db, link_row, actor_user_id=link_row.created_by)
+            db.commit()
+            from backend.app.services import corporate_email_service
+            corporate_email_service.flush_corporate_payment_receipt_emails(db)
+            db.refresh(link_row)
+
+    inv = link_row.invoice
+    comp = link_row.company
+    return {
+        "link_id": link_row.link_id,
+        "status": link_row.status,
+        "amount": float(_q2(link_row.amount)),
+        "amount_paid": float(_q2(link_row.amount_paid)),
+        "currency": link_row.currency or "INR",
+        "invoice_number": inv.invoice_number if inv else None,
+        "invoice_status": inv.status if inv else None,
+        "invoice_outstanding_amount": float(_q2(inv.outstanding_amount)) if inv else None,
+        "company_name": comp.company_name if comp else None,
+        "cf_payment_id": link_row.cf_payment_id,
+        "bank_reference": link_row.bank_reference,
+        "cashfree_order_id": link_row.cashfree_order_id,
+        "paid_at": link_row.paid_at.isoformat() if link_row.paid_at else None,
+        "link_url": link_row.link_url,
+    }
+
+
+def process_corporate_link_webhook_event(db: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Process Cashfree PAYMENT_LINK_EVENT webhook idempotently and credit linked invoice."""
+    data = payload.get("data") or {}
+    link_id = str(data.get("link_id") or "").strip()
+    cf_link_id = str(data.get("cf_link_id") or "").strip() or None
+    link_status = str(data.get("link_status") or "").upper()
+    order = data.get("order") or {}
+    order_id = str(order.get("order_id") or "").strip() or None
+    txn_id = str(order.get("transaction_id") or "").strip() or None
+
+    if not link_id and not cf_link_id:
+        return {"status": "ignored_missing_link_id"}
+
+    q = db.query(CorporatePaymentLink).with_for_update()
+    if link_id:
+        link_row = q.filter(CorporatePaymentLink.link_id == link_id).first()
+    else:
+        link_row = q.filter(CorporatePaymentLink.cf_link_id == cf_link_id).first()
+
+    if not link_row:
+        return {"status": "unmatched", "link_id": link_id}
+
+    now = datetime.now(timezone.utc)
+    link_row.last_verified_at = now
+    if cf_link_id:
+        link_row.cf_link_id = cf_link_id
+    if link_status:
+        link_row.gateway_status = link_status
+    if order_id:
+        link_row.cashfree_order_id = order_id
+    if txn_id and not link_row.cf_payment_id:
+        link_row.cf_payment_id = txn_id
+
+    amt_paid = _q2(data.get("link_amount_paid") or order.get("order_amount") or 0)
+    if amt_paid > Decimal("0.00"):
+        link_row.amount_paid = amt_paid
+
+    if link_status in ("PAID", "PARTIALLY_PAID") or str(order.get("transaction_status") or "").upper() == "SUCCESS":
+        if settings.cashfree_configured and (not link_row.bank_reference or not link_row.cf_payment_id):
+            _hydrate_link_order_payment_details(link_row)
+        link_row.status = "PAID" if (link_status == "PAID" or amt_paid >= _q2(link_row.amount)) else "PARTIALLY_PAID"
+        if not link_row.paid_at:
+            link_row.paid_at = now
+        _apply_corporate_link_payment_locked(db, link_row, actor_user_id=link_row.created_by, source="webhook")
+    elif link_status in ("EXPIRED", "CANCELLED", "TERMINATED") and link_row.status != "PAID":
+        link_row.status = "EXPIRED" if link_status == "EXPIRED" else "CANCELLED"
+
+    db.commit()
+    from backend.app.services import corporate_email_service
+    corporate_email_service.flush_corporate_payment_receipt_emails(db)
+    db.refresh(link_row)
+    return {"status": "processed", "link_id": link_row.link_id, "link_status": link_row.status}
+
+
+def initiate_corporate_refund(
+    db: Session,
+    link_record_id: uuid.UUID,
+    payload: CashfreeRefundRequest,
+    current_admin: User,
+) -> CorporatePaymentLinkResponse:
+    """Admin-only refund for a PAID Corporate Cashfree payment link."""
+    link_row = (
+        db.query(CorporatePaymentLink)
+        .options(selectinload(CorporatePaymentLink.invoice), selectinload(CorporatePaymentLink.company))
+        .filter(CorporatePaymentLink.id == link_record_id)
+        .with_for_update()
+        .first()
+    )
+    if not link_row:
+        raise HTTPException(status_code=404, detail="Corporate payment link record not found")
+
+    if link_row.status in ("REFUND_PENDING", "REFUNDED"):
+        raise HTTPException(status_code=409, detail=f"Refund already in state {link_row.status}")
+    if link_row.status != "PAID":
+        raise HTTPException(status_code=409, detail="Only PAID corporate payment links can be refunded")
+
+    if not link_row.cashfree_order_id and settings.cashfree_configured:
+        _hydrate_link_order_payment_details(link_row)
+
+    if not link_row.cashfree_order_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Cashfree order_id not yet synced for this payment link. Click Sync first before refunding.",
+        )
+
+    base_amt = _q2(link_row.amount_paid if _q2(link_row.amount_paid) > Decimal("0.00") else link_row.amount)
+    refund_amt = _q2(payload.refund_amount if payload.refund_amount is not None else base_amt)
+    if refund_amt <= Decimal("0.00") or refund_amt > base_amt:
+        raise HTTPException(status_code=400, detail="Refund amount must be > 0 and <= paid amount")
+
+    refund_id = f"CREF_{link_row.link_id[-10:]}_{uuid.uuid4().hex[:6].upper()}"
+    try:
+        gw_ref = cashfree_gateway.create_refund(
+            order_id=link_row.cashfree_order_id,
+            refund_id=refund_id,
+            refund_amount=float(refund_amt),
+            refund_note=payload.refund_reason,
+            idempotency_key=f"cref-{link_row.id}",
+        )
+    except cashfree_gateway.CashfreeGatewayError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    link_row.refund_id = refund_id
+    link_row.cf_refund_id = str(gw_ref.get("cf_refund_id") or "") or None
+    link_row.refund_amount = refund_amt
+    link_row.refund_reason = payload.refund_reason
+    gw_ref_status = str(gw_ref.get("refund_status") or "PENDING").upper()
+    link_row.refund_status = gw_ref_status
+    link_row.status = "REFUNDED" if gw_ref_status == "SUCCESS" else "REFUND_PENDING"
+
+    # Rebalance linked invoice amounts cleanly when refund is initiated
+    invoice = (
+        db.query(CorporateInvoice)
+        .filter(CorporateInvoice.id == link_row.invoice_id)
+        .with_for_update()
+        .first()
+    )
+    if invoice and invoice.status != InvoiceStatusEnum.cancelled.value:
+        prev_paid = _q2(invoice.paid_amount)
+        deduct = min(prev_paid, refund_amt)
+        new_paid = max(Decimal("0.00"), _q2(prev_paid - deduct))
+        new_out = max(Decimal("0.00"), _q2(_q2(invoice.grand_total) - new_paid))
+        invoice.paid_amount = new_paid
+        invoice.outstanding_amount = new_out
+        if new_paid == Decimal("0.00"):
+            invoice.status = InvoiceStatusEnum.issued.value
+        elif new_out > Decimal("0.00"):
+            invoice.status = InvoiceStatusEnum.partially_paid.value
+        invoice.updated_at = datetime.now(timezone.utc)
+
+    audit_service.log_synchronous(
+        db,
+        "corporate_invoice.cashfree_refund_initiated",
+        actor_user_id=current_admin.id,
+        entity_type="corporate_payment_link",
+        entity_id=link_row.id,
+        after={
+            "invoice_id": str(link_row.invoice_id),
+            "link_id": link_row.link_id,
+            "order_id": link_row.cashfree_order_id,
+            "refund_id": refund_id,
+            "refund_amount": str(refund_amt),
+            "refund_status": link_row.refund_status,
+            "reason": payload.refund_reason,
+        },
+    )
+    db.commit()
+    db.refresh(link_row)
+    return _to_link_response(link_row, reused=True, message=f"Refund {link_row.refund_status} initiated.")
+
+
+# ── Admin Track Payments: Corporate Section ───────────────────────────────────
+
+
+def _to_admin_corp_item(
+    link_row: CorporatePaymentLink,
+    invoice: Optional[CorporateInvoice],
+    company: Optional[CorporateCompany],
+    camp: Optional[CorporateCamp],
+    creator: Optional[User],
+) -> AdminCorporatePaymentItem:
+    return AdminCorporatePaymentItem(
+        id=link_row.id,
+        invoice_id=link_row.invoice_id,
+        invoice_number=invoice.invoice_number if invoice else None,
+        invoice_status=invoice.status if invoice else None,
+        invoice_grand_total=_q2(invoice.grand_total) if invoice else Decimal("0.00"),
+        invoice_outstanding_amount=_q2(invoice.outstanding_amount) if invoice else Decimal("0.00"),
+        company_id=link_row.company_id,
+        company_name=company.company_name if company else None,
+        camp_name=camp.camp_name if camp else None,
+        recipient_email=link_row.recipient_email,
+        created_by_name=creator.name if creator else None,
+        cashfree_env=_cashfree_env_label(),
+        link_id=link_row.link_id,
+        cf_link_id=link_row.cf_link_id,
+        link_url=link_row.link_url,
+        amount=_q2(link_row.amount),
+        amount_paid=_q2(link_row.amount_paid),
+        currency=link_row.currency or "INR",
+        status=link_row.status,
+        gateway_status=link_row.gateway_status,
+        cashfree_order_id=link_row.cashfree_order_id,
+        cf_payment_id=link_row.cf_payment_id,
+        bank_reference=link_row.bank_reference,
+        payment_method=link_row.payment_method,
+        corporate_payment_id=link_row.corporate_payment_id,
+        refund_id=link_row.refund_id,
+        cf_refund_id=link_row.cf_refund_id,
+        refund_status=link_row.refund_status,
+        refund_amount=_q2(link_row.refund_amount) if link_row.refund_amount is not None else None,
+        refund_reason=link_row.refund_reason,
+        expires_at=link_row.expires_at,
+        paid_at=link_row.paid_at,
+        last_verified_at=link_row.last_verified_at,
+        created_at=link_row.created_at,
+    )
+
+
+def _apply_admin_corp_filters(
+    query,
+    *,
+    q: Optional[str] = None,
+    status: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+):
+    status_norm = (status or "").strip().upper()
+    if status_norm and status_norm != "ALL":
+        if status_norm in ("REFUND_ALL", "REFUNDS"):
+            query = query.filter(CorporatePaymentLink.status.in_(("REFUND_PENDING", "REFUNDED")))
+        elif status_norm == "FAILED_ALL":
+            query = query.filter(CorporatePaymentLink.status.in_(("EXPIRED", "CANCELLED")))
+        elif status_norm == "ACTIVE_ALL":
+            query = query.filter(CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID")))
+        else:
+            query = query.filter(CorporatePaymentLink.status == status_norm)
+
+    ts_expr = func.coalesce(CorporatePaymentLink.paid_at, CorporatePaymentLink.created_at)
+    if from_date:
+        try:
+            d_from = datetime.strptime(from_date.strip(), "%Y-%m-%d").date()
+            start_dt = datetime.combine(d_from, time.min, tzinfo=IST).astimezone(timezone.utc)
+            query = query.filter(ts_expr >= start_dt)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid from_date format; expected YYYY-MM-DD")
+
+    if to_date:
+        try:
+            d_to = datetime.strptime(to_date.strip(), "%Y-%m-%d").date()
+            end_dt = datetime.combine(d_to, time.max, tzinfo=IST).astimezone(timezone.utc)
+            query = query.filter(ts_expr <= end_dt)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid to_date format; expected YYYY-MM-DD")
+
+    search = (q or "").strip()
+    if search:
+        pat = f"%{search}%"
+        query = query.filter(
+            or_(
+                CorporatePaymentLink.link_id.ilike(pat),
+                CorporatePaymentLink.cf_link_id.ilike(pat),
+                CorporatePaymentLink.cashfree_order_id.ilike(pat),
+                CorporatePaymentLink.cf_payment_id.ilike(pat),
+                CorporatePaymentLink.bank_reference.ilike(pat),
+                CorporatePaymentLink.recipient_email.ilike(pat),
+                CorporateInvoice.invoice_number.ilike(pat),
+                CorporateCompany.company_name.ilike(pat),
+            )
+        )
+    return query
+
+
+def _compute_admin_corp_summary(db: Session) -> AdminCorporatePaymentSummary:
+    now_ist = datetime.now(IST)
+    today_start_utc = datetime.combine(now_ist.date(), time.min, tzinfo=IST).astimezone(timezone.utc)
+    collected_statuses = ("PAID", "REFUND_PENDING", "REFUNDED")
+
+    row = (
+        db.query(
+            func.count(CorporatePaymentLink.id).label("total_links"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            CorporatePaymentLink.status.in_(collected_statuses),
+                            func.coalesce(CorporatePaymentLink.amount_paid, CorporatePaymentLink.amount),
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("total_collected"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            (CorporatePaymentLink.status.in_(collected_statuses))
+                            & (func.coalesce(CorporatePaymentLink.paid_at, CorporatePaymentLink.created_at) >= today_start_utc),
+                            func.coalesce(CorporatePaymentLink.amount_paid, CorporatePaymentLink.amount),
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("today_collected"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID")), CorporatePaymentLink.amount),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("active_pending_amount"),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            CorporatePaymentLink.status.in_(("REFUND_PENDING", "REFUNDED")),
+                            func.coalesce(CorporatePaymentLink.refund_amount, CorporatePaymentLink.amount),
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ).label("refunded_total"),
+            func.coalesce(func.sum(case((CorporatePaymentLink.status == "PAID", 1), else_=0)), 0).label("paid_count"),
+            func.coalesce(
+                func.sum(case((CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID")), 1), else_=0)), 0
+            ).label("active_count"),
+            func.coalesce(
+                func.sum(case((CorporatePaymentLink.status.in_(("EXPIRED", "CANCELLED")), 1), else_=0)), 0
+            ).label("expired_count"),
+            func.coalesce(
+                func.sum(case((CorporatePaymentLink.status.in_(("REFUND_PENDING", "REFUNDED")), 1), else_=0)), 0
+            ).label("refunded_count"),
+        )
+        .one()
+    )
+
+    return AdminCorporatePaymentSummary(
+        cashfree_configured=bool(settings.cashfree_configured),
+        cashfree_env=_cashfree_env_label(),
+        total_collected=_q2(row.total_collected),
+        today_collected=_q2(row.today_collected),
+        active_pending_amount=_q2(row.active_pending_amount),
+        refunded_total=_q2(row.refunded_total),
+        total_links=int(row.total_links or 0),
+        paid_count=int(row.paid_count or 0),
+        active_count=int(row.active_count or 0),
+        expired_count=int(row.expired_count or 0),
+        refunded_count=int(row.refunded_count or 0),
+    )
+
+
+def list_admin_corporate_payments(
+    db: Session,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+    q: Optional[str] = None,
+    status: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+) -> AdminCorporatePaymentListResponse:
+    base_q = (
+        db.query(CorporatePaymentLink, CorporateInvoice, CorporateCompany, CorporateCamp, User)
+        .outerjoin(CorporateInvoice, CorporatePaymentLink.invoice_id == CorporateInvoice.id)
+        .outerjoin(CorporateCompany, CorporatePaymentLink.company_id == CorporateCompany.id)
+        .outerjoin(CorporateCamp, CorporateInvoice.camp_id == CorporateCamp.id)
+        .outerjoin(User, CorporatePaymentLink.created_by == User.id)
+    )
+    filtered = _apply_admin_corp_filters(base_q, q=q, status=status, from_date=from_date, to_date=to_date)
+    total = filtered.count()
+    offset = max(0, (page - 1) * page_size)
+    rows = (
+        filtered.order_by(
+            func.coalesce(CorporatePaymentLink.paid_at, CorporatePaymentLink.created_at).desc(),
+            CorporatePaymentLink.created_at.desc(),
+        )
+        .offset(offset)
+        .limit(page_size)
+        .all()
+    )
+    items = [_to_admin_corp_item(l, inv, comp, camp, usr) for l, inv, comp, camp, usr in rows]
+    summary = _compute_admin_corp_summary(db)
+    return AdminCorporatePaymentListResponse(
+        items=items,
+        total=total,
+        page=page,
+        page_size=page_size,
+        summary=summary,
+    )
+
+
+def sync_pending_corporate_payments(
+    db: Session,
+    current_admin: User,
+    *,
+    limit: int = 15,
+) -> AdminPaymentBulkSyncResponse:
+    if not settings.cashfree_configured:
+        return AdminPaymentBulkSyncResponse(
+            checked=0,
+            updated=0,
+            message="Cashfree gateway is not configured.",
+        )
+
+    pending_links = (
+        db.query(CorporatePaymentLink)
+        .filter(CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID", "REFUND_PENDING")))
+        .order_by(CorporatePaymentLink.created_at.desc())
+        .limit(max(1, min(limit, 30)))
+        .with_for_update()
+        .all()
+    )
+    updated = 0
+    for lnk in pending_links:
+        before = (lnk.status, lnk.refund_status, lnk.corporate_payment_id)
+        reconcile_corporate_link_locked(db, lnk, actor_user_id=current_admin.id)
+        after = (lnk.status, lnk.refund_status, lnk.corporate_payment_id)
+        if after != before:
+            updated += 1
+    db.commit()
+    from backend.app.services import corporate_email_service
+    corporate_email_service.flush_corporate_payment_receipt_emails(db)
+    return AdminPaymentBulkSyncResponse(
+        checked=len(pending_links),
+        updated=updated,
+        message=f"Synced {len(pending_links)} corporate payment link(s); {updated} updated.",
+    )
+
+
+def export_admin_corporate_payments_csv(
+    db: Session,
+    *,
+    q: Optional[str] = None,
+    status: Optional[str] = None,
+    from_date: Optional[str] = None,
+    to_date: Optional[str] = None,
+) -> str:
+    base_q = (
+        db.query(CorporatePaymentLink, CorporateInvoice, CorporateCompany, CorporateCamp, User)
+        .outerjoin(CorporateInvoice, CorporatePaymentLink.invoice_id == CorporateInvoice.id)
+        .outerjoin(CorporateCompany, CorporatePaymentLink.company_id == CorporateCompany.id)
+        .outerjoin(CorporateCamp, CorporateInvoice.camp_id == CorporateCamp.id)
+        .outerjoin(User, CorporatePaymentLink.created_by == User.id)
+    )
+    filtered = _apply_admin_corp_filters(base_q, q=q, status=status, from_date=from_date, to_date=to_date)
+    rows = (
+        filtered.order_by(
+            func.coalesce(CorporatePaymentLink.paid_at, CorporatePaymentLink.created_at).desc(),
+            CorporatePaymentLink.created_at.desc(),
+        )
+        .limit(2000)
+        .all()
+    )
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "Date (IST)",
+        "Company",
+        "Invoice Number",
+        "Invoice Status",
+        "Link Amount (INR)",
+        "Paid Amount (INR)",
+        "Link Status",
+        "Cashfree Txn ID",
+        "Order Ref",
+        "Bank / UTR Ref",
+        "Payment Link ID",
+        "Recipient Email",
+        "Created By",
+    ])
+
+    def _safe(v: Any) -> str:
+        s = "" if v is None else str(v)
+        return ("'" + s) if s.startswith(("=", "+", "-", "@")) else s
+
+    for lnk, inv, comp, camp, usr in rows:
+        it = _to_admin_corp_item(lnk, inv, comp, camp, usr)
+        ts = it.paid_at or it.created_at
+        ts_str = ts.astimezone(IST).strftime("%Y-%m-%d %H:%M:%S") if ts and ts.tzinfo else (ts.strftime("%Y-%m-%d %H:%M:%S") if ts else "")
+        writer.writerow([
+            _safe(ts_str),
+            _safe(it.company_name or ""),
+            _safe(it.invoice_number or ""),
+            _safe(it.invoice_status or ""),
+            f"{it.amount:.2f}",
+            f"{it.amount_paid:.2f}",
+            _safe(it.status),
+            _safe(it.cf_payment_id or ""),
+            _safe(it.cashfree_order_id or ""),
+            _safe(it.bank_reference or ""),
+            _safe(it.link_id),
+            _safe(it.recipient_email or ""),
+            _safe(it.created_by_name or ""),
+        ])
+    return buf.getvalue()

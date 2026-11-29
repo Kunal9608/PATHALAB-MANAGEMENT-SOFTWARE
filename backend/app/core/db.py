@@ -166,6 +166,22 @@ def get_pool_status() -> dict:
     }
 
 
+def set_db_rls_context(db, current_user) -> None:
+    """Bind current authenticated user identity and role into transaction-local PostgreSQL GUCs."""
+    if current_user is None or is_sqlite:
+        return
+    try:
+        from sqlalchemy import text as _rls_text
+        uid = str(getattr(current_user, "id", "") or "")
+        role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", "")) or ""
+        scope_val = getattr(getattr(current_user, "view_scope", None), "value", getattr(current_user, "view_scope", "own")) or "own"
+        db.execute(_rls_text("SELECT set_config('app.current_user_id', :uid, true)"), {"uid": uid})
+        db.execute(_rls_text("SELECT set_config('app.current_role', :r, true)"), {"r": str(role_val)})
+        db.execute(_rls_text("SELECT set_config('app.current_view_scope', :s, true)"), {"s": str(scope_val)})
+    except Exception:
+        pass
+
+
 def get_db():
     """FastAPI dependency — yields a DB session and ensures it's closed."""
     db = SessionLocal()
@@ -195,7 +211,8 @@ def init_db():
         user, face_embedding, attendance_event, patient, patient_test,
         test, test_price_history, doctor, franchise, report, expense,
         login_history, active_session, audit_log, otp_request,
-        test_parameter, patient_test_result, cached_patient_registration
+        test_parameter, patient_test_result, cached_patient_registration,
+        admin_vault_item, copilot_message, corporate_billing, reliability, payment
     )
     Base.metadata.create_all(bind=engine)
     if not is_sqlite:

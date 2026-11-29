@@ -1,0 +1,203 @@
+"""
+Durable Transactional PostgreSQL Background Job Queue (`background_jobs`).
+
+Uses `SELECT ... FOR UPDATE SKIP LOCKED` to claim jobs safely across multiple
+workers/replicas, with exponential retry backoff and dead-letter handling.
+Zero volatile in-memory job loss on worker restart.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, Optional
+
+from sqlalchemy.orm import Session
+
+from backend.app.core.db import SessionLocal
+from backend.app.models.reliability import BackgroundJob
+
+logger = logging.getLogger("akriti.jobs")
+
+_WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
+_job_handlers: Dict[str, Callable[[Dict[str, Any]], None]] = {}
+_worker_stop = threading.Event()
+_worker_thread: Optional[threading.Thread] = None
+
+
+def register_job_handler(job_type: str, handler: Callable[[Dict[str, Any]], None]) -> None:
+    _job_handlers[job_type] = handler
+
+
+def enqueue_job(
+    db: Session,
+    job_type: str,
+    payload: Dict[str, Any],
+    *,
+    idempotency_key: Optional[str] = None,
+    max_attempts: int = 5,
+) -> Optional[BackgroundJob]:
+    """
+    Enqueue a durable background job inside caller's active transaction.
+    If idempotency_key already exists, skips duplicate enqueue silently.
+    """
+    if idempotency_key:
+        existing = (
+            db.query(BackgroundJob)
+            .filter(BackgroundJob.idempotency_key == idempotency_key)
+            .first()
+        )
+        if existing:
+            return existing
+
+    job = BackgroundJob(
+        id=uuid.uuid4(),
+        job_type=job_type,
+        idempotency_key=idempotency_key,
+        payload=payload or {},
+        status="pending",
+        attempts=0,
+        max_attempts=max_attempts,
+        next_retry_at=datetime.now(timezone.utc),
+    )
+    db.add(job)
+    db.flush()
+    return job
+
+
+def _default_notify_report_ready(payload: Dict[str, Any]) -> None:
+    from backend.app.core.storage import download_file_object
+    from backend.app.services import notification_service
+
+    file_bytes = None
+    file_path = payload.get("file_path")
+    if file_path:
+        try:
+            file_bytes = download_file_object(file_path)
+        except Exception as exc:
+            logger.warning(f"Report job could not load attachment '{file_path}': {exc}")
+
+    ctx = {
+        "patient_name": payload.get("patient_name"),
+        "patient_code": payload.get("patient_code"),
+        "age": payload.get("age"),
+        "registered_date": payload.get("registered_date"),
+        "attachment_bytes": file_bytes,
+        "attachment_name": payload.get("attachment_name"),
+        "mobile": payload.get("mobile"),
+        "report_id": payload.get("report_id"),
+    }
+    notification_service.notify("report_ready", payload.get("recipient", "lab@akriti.com"), ctx)
+
+
+register_job_handler("notify_report_ready", _default_notify_report_ready)
+
+
+def _default_notify_generic(payload: Dict[str, Any]) -> None:
+    from backend.app.services import notification_service
+    event_type = payload.get("event_type", "welcome")
+    recipient = payload.get("recipient", "")
+    ctx = payload.get("context", {})
+    if recipient:
+        notification_service.notify(event_type, recipient, ctx)
+
+
+register_job_handler("notify_generic", _default_notify_generic)
+
+
+def process_pending_jobs(batch_size: int = 20) -> int:
+    """
+    Atomically claim pending jobs (`SKIP LOCKED`), run outside lock, and update state.
+    Returns count of processed jobs in this batch.
+    """
+    processed = 0
+    now = datetime.now(timezone.utc)
+    claimed: list[tuple[uuid.UUID, str, Dict[str, Any], int, int]] = []
+
+    with SessionLocal() as db:
+        q = (
+            db.query(BackgroundJob)
+            .filter(
+                BackgroundJob.status == "pending",
+                BackgroundJob.next_retry_at <= now,
+            )
+            .order_by(BackgroundJob.created_at.asc())
+        )
+        try:
+            rows = q.with_for_update(skip_locked=True).limit(batch_size).all()
+        except Exception:
+            rows = q.limit(batch_size).all()
+
+        for row in rows:
+            row.status = "running"
+            row.locked_at = now
+            row.locked_by = _WORKER_ID
+            claimed.append((row.id, row.job_type, dict(row.payload or {}), row.attempts, row.max_attempts))
+        db.commit()
+
+    for job_id, job_type, payload, attempts, max_attempts in claimed:
+        handler = _job_handlers.get(job_type)
+        err_msg = None
+        success = False
+        if handler is None:
+            err_msg = f"No registered handler for job_type={job_type}"
+        else:
+            try:
+                handler(payload)
+                success = True
+            except Exception as exc:
+                err_msg = str(exc)[:500]
+
+        with SessionLocal() as db:
+            job = db.query(BackgroundJob).filter(BackgroundJob.id == job_id).first()
+            if job:
+                if success:
+                    job.status = "completed"
+                    job.completed_at = datetime.now(timezone.utc)
+                    job.locked_at = None
+                    job.last_error = None
+                else:
+                    next_attempts = (attempts or 0) + 1
+                    job.attempts = next_attempts
+                    job.locked_at = None
+                    job.last_error = err_msg
+                    if next_attempts >= max_attempts:
+                        job.status = "dead_letter"
+                    else:
+                        backoff = min(600, 2 ** next_attempts)
+                        job.status = "pending"
+                        job.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=backoff)
+                db.commit()
+        processed += 1
+
+    return processed
+
+
+def _worker_loop() -> None:
+    while not _worker_stop.is_set():
+        try:
+            cnt = process_pending_jobs(batch_size=25)
+            if cnt == 0:
+                _worker_stop.wait(2.0)
+        except Exception as exc:
+            logger.warning(f"Background jobs worker loop warning: {exc}")
+            _worker_stop.wait(5.0)
+
+
+def start_jobs_worker() -> None:
+    global _worker_thread
+    if _worker_thread and _worker_thread.is_alive():
+        return
+    _worker_stop.clear()
+    _worker_thread = threading.Thread(target=_worker_loop, name="akriti-jobs-worker", daemon=True)
+    _worker_thread.start()
+
+
+def stop_jobs_worker(timeout: float = 2.0) -> None:
+    _worker_stop.set()
+    if _worker_thread and _worker_thread.is_alive():
+        _worker_thread.join(timeout=timeout)

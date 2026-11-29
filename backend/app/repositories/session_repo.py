@@ -10,8 +10,10 @@ from backend.app.models.login_history import LoginHistory
 
 
 def create_session(db: Session, user_id: uuid.UUID, refresh_token_hash: str,
-                   device_label: Optional[str] = None, ip_address: Optional[str] = None) -> ActiveSession:
+                   device_label: Optional[str] = None, ip_address: Optional[str] = None,
+                   session_id: Optional[uuid.UUID] = None) -> ActiveSession:
     session = ActiveSession(
+        id=session_id or uuid.uuid4(),
         user_id=user_id,
         refresh_token_hash=refresh_token_hash,
         device_label=device_label,

@@ -41,20 +41,22 @@
     }
     .section-tab-btn:hover { color: var(--color-ink); }
     .section-tab-btn.active {
-      background: var(--color-primary);
-      color: #fff;
+      background: var(--primary-action);
+      color: var(--on-primary, #ffffff);
+      font-weight: 700;
     }
     .section-tab-count {
       font-size: 11px;
       padding: 1px 7px;
       border-radius: 999px;
-      background: rgba(255,255,255,0.18);
+      background: rgba(0, 0, 0, 0.14);
       color: inherit;
       font-variant-numeric: tabular-nums;
     }
     .section-tab-btn:not(.active) .section-tab-count {
-      background: var(--color-surface-raised);
+      background: var(--surface-elevated);
       border: 1px solid var(--color-border);
+      color: var(--color-ink-muted);
     }
     .pay-kpi-grid {
       display: grid;
@@ -70,11 +72,12 @@
       display: flex;
       flex-direction: column;
       gap: 6px;
-      transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+      transition: border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
     }
     .pay-kpi-card:hover {
-      border-color: var(--color-border-strong);
+      border-color: var(--color-primary);
       box-shadow: var(--shadow-sm);
+      transform: translateY(-1px);
     }
     .pay-kpi-top {
       display: flex;
@@ -117,19 +120,19 @@
       font-size: 12px;
       font-weight: 600;
       border: 1px solid var(--color-border);
-      background: var(--color-surface-raised);
+      background: var(--surface-elevated);
       color: var(--color-ink-muted);
       white-space: nowrap;
     }
     .env-pill.live {
-      background: var(--color-success-bg);
+      background: var(--color-success-tint);
       color: var(--color-success);
-      border-color: color-mix(in srgb, var(--color-success) 35%, transparent);
+      border-color: rgba(16, 185, 129, 0.35);
     }
     .env-pill.sandbox {
-      background: var(--color-info-bg);
+      background: var(--color-info-tint);
       color: var(--color-info);
-      border-color: color-mix(in srgb, var(--color-info) 35%, transparent);
+      border-color: rgba(56, 189, 248, 0.35);
     }
     .env-pill-dot {
       width: 7px;
@@ -160,7 +163,7 @@
       padding: 6px 12px;
       border-radius: 999px;
       border: 1px solid var(--color-border);
-      background: var(--color-surface-raised);
+      background: var(--surface-elevated);
       color: var(--color-ink-muted);
       font-size: 12px;
       font-weight: 600;
@@ -169,12 +172,13 @@
     }
     .status-chip:hover {
       color: var(--color-ink);
-      border-color: var(--color-border-strong);
+      border-color: var(--color-primary);
     }
     .status-chip.active {
-      background: var(--color-primary);
-      color: #fff;
-      border-color: var(--color-primary);
+      background: var(--primary-action);
+      color: var(--on-primary, #ffffff);
+      border-color: var(--primary-action);
+      font-weight: 700;
     }
     .status-chip-count {
       font-variant-numeric: tabular-nums;
@@ -267,7 +271,7 @@
       padding: 2px 5px;
       border-radius: 4px;
       border: 1px solid var(--color-border);
-      background: var(--color-surface-raised);
+      background: var(--surface-elevated);
       color: var(--color-ink-muted);
       font-size: 10px;
       font-weight: 600;
@@ -277,7 +281,7 @@
     }
     .copy-mini:hover {
       color: var(--color-ink);
-      border-color: var(--color-border-strong);
+      border-color: var(--color-primary);
     }
 
     .source-tag {
@@ -288,19 +292,19 @@
       font-size: 10px;
       font-weight: 600;
       letter-spacing: 0.02em;
-      background: var(--color-surface-raised);
+      background: var(--surface-elevated);
       color: var(--color-ink-muted);
       border: 1px solid var(--color-border);
     }
     .source-tag.draft {
-      background: var(--color-warning-bg);
+      background: var(--color-warning-tint);
       color: var(--color-warning);
-      border-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
+      border-color: rgba(245, 158, 11, 0.3);
     }
     .source-tag.due {
-      background: var(--color-info-bg);
+      background: var(--color-info-tint);
       color: var(--color-info);
-      border-color: color-mix(in srgb, var(--color-info) 30%, transparent);
+      border-color: rgba(56, 189, 248, 0.3);
     }
 
     .pay-actions-cell {
@@ -319,7 +323,7 @@
       .detail-grid { grid-template-columns: 1fr; }
     }
     .detail-box {
-      background: var(--color-surface-raised);
+      background: var(--surface-elevated);
       border: 1px solid var(--color-border);
       border-radius: var(--radius-md);
       padding: 10px 12px;
@@ -340,7 +344,7 @@
     }
 
     .refund-summary-card {
-      background: var(--color-surface-raised);
+      background: var(--surface-elevated);
       border: 1px solid var(--color-border);
       border-radius: var(--radius-md);
       padding: 12px 14px;
@@ -362,16 +366,18 @@
       padding: 8px 12px;
       border-radius: var(--radius-md);
       border: 1px solid var(--color-border);
-      background: var(--color-surface-raised);
+      background: var(--surface-elevated);
       color: var(--color-ink-muted);
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
+      transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
     }
     .refund-mode-btn.active {
-      border-color: var(--color-primary);
-      background: color-mix(in srgb, var(--color-primary) 12%, transparent);
-      color: var(--color-primary);
+      border-color: var(--primary-action);
+      background: var(--accent-volt-tint);
+      color: var(--primary-action);
+      font-weight: 700;
     }
     .reason-presets {
       display: flex;
@@ -383,7 +389,7 @@
       padding: 4px 9px;
       border-radius: 999px;
       border: 1px solid var(--color-border);
-      background: var(--color-surface-raised);
+      background: var(--surface-elevated);
       color: var(--color-ink-muted);
       font-size: 11px;
       font-weight: 600;
@@ -391,11 +397,11 @@
     }
     .reason-preset-btn:hover {
       color: var(--color-ink);
-      border-color: var(--color-border-strong);
+      border-color: var(--color-primary);
     }
     .refund-warn {
-      background: var(--color-warning-bg);
-      border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
+      background: var(--color-warning-tint);
+      border: 1px solid rgba(245, 158, 11, 0.35);
       color: var(--color-warning);
       border-radius: var(--radius-md);
       padding: 10px 12px;

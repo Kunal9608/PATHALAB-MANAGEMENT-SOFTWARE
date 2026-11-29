@@ -208,8 +208,7 @@ anti pathlab/
 │   ├── index.html                                 # Dark/Light Login, OTP & Password Reset
 │   ├── manifest.json & service-worker.js          # PWA lifecycle (`akriti-v13`)
 │   └── offline.html & 404.html
-├── WHATSAPP/service/                              # Isolated Node.js 20 + Baileys WhatsApp microservice & auth tests
-├── tests/                                         # Pytest + Node test suites (Cashfree, AI Lua limiter, RLS, upload/PDF malware, scale/integrity, offline queue)
+├── WHATSAPP/service/                              # Isolated Node.js 20 + Baileys WhatsApp microservice
 ├── Dockerfile                                     # Python 3.11-slim + Node 20 LTS + non-root `appuser`
 ├── docker-compose.yml                             # db (pgvector/pg16), redis (AOF), whatsapp, web
 ├── requirements.txt                               # Complete pinned/bounded Python dependencies
@@ -273,22 +272,15 @@ curl http://localhost:8000/health
 
 ---
 
-## 🧪 Automated Verification Suites
-
-All tests execute strictly against isolated local Docker infrastructure (`127.0.0.1:5433/akriti_test` and `127.0.0.1:6380/1`) with external WhatsApp & Email dispatch disabled:
+## 🔍 Production Health & Syntax Checks
 
 ```powershell
-# Full Python suite (Cashfree orders/webhooks/refunds, AI 100/60s Lua limiter, RLS, PDF/malware defense, scale/integrity)
-python -m pytest tests/ -v --tb=short
+# Verify FastAPI & WhatsApp container health
+curl http://localhost:8000/health
+curl http://localhost:8005/health
 
-# Client offline queue & storage isolation tests
-node tests\test_offline_queue_js.mjs
-
-# WhatsApp internal microservice timing-safe Bearer auth tests
-Push-Location WHATSAPP\service ; npm test ; Pop-Location
-
-# Frontend ES syntax verification
-Get-ChildItem -Path frontend\assets\js\*.js | ForEach-Object { node --check $_.FullName }
+# Verify frontend & WhatsApp JS syntax
+Get-ChildItem -Path frontend\assets\js\*.js, WHATSAPP\service\src\*.js | ForEach-Object { node --check $_.FullName }
 node --check frontend\service-worker.js
 ```
 

@@ -240,6 +240,27 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
                     },
                 )
 
+        if req_payment_attempt_id is None and reg_draft_id is not None and payload.payment_mode == "qr":
+            draft_attempts = (
+                db.query(_PaymentAttempt)
+                .filter(
+                    _PaymentAttempt.clinic_id == clinic_id,
+                    _PaymentAttempt.registration_draft_id == reg_draft_id,
+                )
+                .order_by(_PaymentAttempt.created_at.desc())
+                .with_for_update()
+                .all()
+            )
+            for att in draft_attempts:
+                if att.status in ("CREATED", "PENDING") and _cfg.cashfree_configured:
+                    _pay_svc._reconcile_locked_attempt(db, att, actor_user_id=current_user_id)
+            auto_success = next(
+                (a for a in draft_attempts if a.status == "SUCCESS" and not a.overpayment_flag and a.patient_id is None),
+                None,
+            )
+            if auto_success is not None:
+                req_payment_attempt_id = auto_success.id
+
         if req_payment_attempt_id is not None:
             verified_payment_attempt = (
                 db.query(_PaymentAttempt)
@@ -304,6 +325,14 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
         verified_payment_attempt.patient_id = patient.id
         verified_payment_attempt.invoice_ref = patient_code
         db.flush()
+        from backend.app.services import offline_patient_service as _off_svc
+        _off_svc.resolve_paid_cached_registrations(
+            db,
+            current_user_id,
+            patient,
+            verified_payment_attempt.id,
+            reg_draft_id or verified_payment_attempt.registration_draft_id,
+        )
 
     # Insert patient_tests with price snapshot
     for test_id in payload.test_ids:

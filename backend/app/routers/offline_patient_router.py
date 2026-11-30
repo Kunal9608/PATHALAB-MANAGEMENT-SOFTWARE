@@ -71,6 +71,21 @@ def list_failed_cached_patients(
     )
 
 
+@router.get("/recoverable-paid")
+def list_recoverable_paid(
+    reconcile: bool = Query(True),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Returns owner-scoped registrations where Cashfree UPI payment succeeded,
+    but patient creation failed or was interrupted (Back / Refresh / Network Drop).
+    """
+    return offline_patient_service.list_recoverable_paid_registrations(
+        db, current_user, reconcile=reconcile
+    )
+
+
 @router.get("/{record_id}")
 def get_failed_cached_patient(
     record_id: str,

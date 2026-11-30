@@ -195,6 +195,8 @@
         </div>
       </div>
 
+      <div id="paid-recovery-banner-host" style="display:none;margin-bottom:16px"></div>
+
       <form id="patient-main-form" novalidate>
         <!-- Returning patient suggestion -->
         <div id="returning-patient-suggestion" style="display:none;margin-bottom:16px"></div>
@@ -385,12 +387,27 @@
   if (draftRaw) {
     try { recoverDraft = JSON.parse(draftRaw); } catch (_) {}
   }
-  const activeRecoverId = recoverId || (recoverDraft && recoverDraft.recover_id);
+  const hasResumableDraft = Boolean(
+    recoverDraft && (
+      recoverDraft.name ||
+      recoverDraft.mobile ||
+      (Array.isArray(recoverDraft.test_ids) && recoverDraft.test_ids.length > 0) ||
+      recoverDraft.registration_draft_id ||
+      recoverDraft.payment_attempt_id
+    )
+  );
+  let activeRecoverId = recoverId || (recoverDraft && recoverDraft.recover_id) || null;
+  let activeRecoverMeta = activeRecoverId ? {
+    recover_id: activeRecoverId,
+    temp_ref_id: recoverRef || (recoverDraft && recoverDraft.temp_ref_id) || undefined,
+    is_local: Boolean(recoverDraft && recoverDraft.is_local),
+    failure_reason: (recoverDraft && recoverDraft.failure_reason) || undefined,
+  } : null;
 
   if (!editId) {
-    if (activeRecoverId && recoverDraft && recoverDraft.registration_draft_id) {
+    if (hasResumableDraft && recoverDraft && recoverDraft.registration_draft_id) {
       PatientForm.setRegistrationDraftId?.(recoverDraft.registration_draft_id);
-    } else {
+    } else if (!hasResumableDraft) {
       PatientForm.resetRegistrationDraftId?.();
     }
   }
@@ -401,45 +418,98 @@
   PatientForm.renderPopularChips('popular-test-chips');
   PatientForm.renderDoctorDropdown('patient-doctor');
   PatientForm.initGenderSelector();
+
+  function applyDraftToForm(d) {
+    if (!d) return;
+    if (d.registration_draft_id) {
+      PatientForm.setRegistrationDraftId?.(d.registration_draft_id);
+    }
+    if (d.name != null) document.getElementById('patient-name').value = d.name;
+    if (d.mobile != null) document.getElementById('patient-mobile').value = d.mobile;
+    if (d.age != null && d.age !== '' && !Number.isNaN(Number(d.age))) document.getElementById('patient-age').value = d.age;
+    if (d.gender) PatientForm.setGender(d.gender);
+    if (d.doctor_id) PatientForm.setDoctor(d.doctor_id);
+    if (d.sample_date) document.getElementById('patient-sample-date').value = String(d.sample_date).substring(0, 10);
+    if (d.discount_amount != null && !Number.isNaN(Number(d.discount_amount))) {
+      document.getElementById('discount-amount').value = d.discount_amount;
+    }
+    if (d.amount_paid != null && !Number.isNaN(Number(d.amount_paid))) {
+      document.getElementById('amount-paid').value = d.amount_paid;
+    }
+    if (d.payment_mode) {
+      document.getElementById('payment-mode').value = d.payment_mode === 'upi' ? 'qr' : d.payment_mode;
+    }
+    if (Array.isArray(d.test_ids) && d.test_ids.length > 0) {
+      const idSet = new Set(d.test_ids.map(String));
+      const tests = (allTests || []).filter(t => idSet.has(String(t.id)));
+      PatientForm.setSelectedTests(tests);
+      PatientForm.updateTotal();
+      PatientForm.renderSelectedChips();
+      PatientForm.renderTestPicker('test-picker-container', 'test-search-input');
+      PatientForm.renderPopularChips('popular-test-chips');
+    }
+    updateNetPayable();
+  }
+
+  let initialStep = 1;
+  if (!editId && recoverDraft && (activeRecoverId || hasResumableDraft)) {
+    applyDraftToForm(recoverDraft);
+    const savedStep = parseInt(recoverDraft.current_step, 10);
+    if (savedStep >= 1 && savedStep <= 3) initialStep = savedStep;
+    if (!activeRecoverId && (recoverDraft.name || recoverDraft.mobile || (recoverDraft.test_ids && recoverDraft.test_ids.length))) {
+      Toast.show('Draft restored from your last session', 'info', 3000);
+    }
+  }
+
   PatientForm.initPaymentMode(editId);
   PatientForm.initReturningPatientLookup();
 
-  // Load draft if exists
-  const savedDraft = draftRaw;
-  if (savedDraft && !editId && !activeRecoverId) {
-    try {
-      const draft = JSON.parse(savedDraft);
-      if (draft.name) document.getElementById('patient-name').value = draft.name;
-      if (draft.mobile) document.getElementById('patient-mobile').value = draft.mobile;
-      if (draft.age) document.getElementById('patient-age').value = draft.age;
-      if (draft.gender) PatientForm.setGender(draft.gender);
-      if (draft.doctor_id) PatientForm.setDoctor(draft.doctor_id);
-      if (draft.sample_date) document.getElementById('patient-sample-date').value = draft.sample_date;
-      if (draft.amount_paid) document.getElementById('amount-paid').value = draft.amount_paid;
-      if (draft.payment_mode) document.getElementById('payment-mode').value = draft.payment_mode === 'upi' ? 'qr' : draft.payment_mode;
-      if (draft.test_ids && draft.test_ids.length > 0) {
-        const tests = allTests.filter(t => draft.test_ids.includes(t.id));
-        PatientForm.setSelectedTests(tests);
-        PatientForm.updateTotal();
-        PatientForm.renderSelectedChips();
-        PatientForm.renderTestPicker('test-picker-container', 'test-search-input');
-      }
-      Toast.show('Draft restored from your last session', 'info', 3000);
-    } catch (_) {}
-  }
-
-  // Setup draft auto-save timer (auto-stops on SPA navigation)
   let draftSaveTimer = null;
+  let draftInputDebounce = null;
+  let _draftExplicitlyCleared = false;
   function saveDraft() {
     if (!document.getElementById('patient-main-form')) {
       if (draftSaveTimer) clearInterval(draftSaveTimer);
       return;
     }
-    if (editId) return;
-    const data = PatientForm.getFormData();
-    localStorage.setItem('akriti_patient_draft', JSON.stringify(data));
+    if (editId || _draftExplicitlyCleared) return;
+    const data = PatientForm.getFormData({
+      current_step: typeof currentStep === 'number' ? currentStep : 1,
+      ...(activeRecoverMeta || {}),
+      updated_at: Date.now(),
+    });
+    const hasAnyContent = Boolean(
+      data.name ||
+      data.mobile ||
+      (Array.isArray(data.test_ids) && data.test_ids.length > 0) ||
+      data.payment_attempt_id ||
+      PatientForm.hasPendingAttempt?.() ||
+      (typeof currentStep === 'number' && currentStep > 1)
+    );
+    if (hasAnyContent) {
+      localStorage.setItem('akriti_patient_draft', JSON.stringify(data));
+    }
   }
-  draftSaveTimer = setInterval(saveDraft, 30000);
+  function scheduleDraftSave() {
+    if (draftInputDebounce) clearTimeout(draftInputDebounce);
+    draftInputDebounce = setTimeout(saveDraft, 150);
+  }
+  draftSaveTimer = setInterval(saveDraft, 15000);
+  PatientForm.setDraftChangeHandler?.(saveDraft);
+  document.getElementById('patient-main-form')?.addEventListener('input', scheduleDraftSave);
+  document.getElementById('patient-main-form')?.addEventListener('change', saveDraft);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveDraft();
+  });
+  document.getElementById('cancel-form-btn')?.addEventListener('click', () => {
+    if (!editId && !PatientForm.hasUnsavedPaidAttempt?.() && !PatientForm.hasPendingAttempt?.()) {
+      _draftExplicitlyCleared = true;
+      localStorage.removeItem('akriti_patient_draft');
+      PatientForm.clearForm?.();
+    } else {
+      saveDraft();
+    }
+  });
 
   // ── Live Net Payable Calculation ──────────────────────────────────────────
   function updateNetPayable() {
@@ -511,60 +581,39 @@
     } catch { Toast.show('Failed to load patient data', 'error'); }
   }
 
-  // Recovery Mode for Failed Cached Registrations
-  if (activeRecoverId) {
-    const d = recoverDraft || {};
-    const ref = recoverRef || d.temp_ref_id || 'Failed Registration';
-
-    // Show prominent recovery banner
-    const banner = document.createElement('div');
-    banner.className = 'card';
-    banner.style.cssText = 'background: rgba(217, 119, 6, 0.08); border: 1.5px solid #d97706; padding: 14px 18px; margin-bottom: 20px; border-radius: var(--radius-lg); display: flex; align-items: center; justify-content: space-between; gap: 12px;';
+  function renderRecoveryModeBanner(ref, reason) {
+    let banner = document.getElementById('active-recover-mode-banner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'active-recover-mode-banner';
+      banner.className = 'card';
+      banner.style.cssText = 'background: rgba(217, 119, 6, 0.08); border: 1.5px solid #d97706; padding: 14px 18px; margin-bottom: 20px; border-radius: var(--radius-lg); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;';
+      const formCard = document.querySelector('.form-card');
+      if (formCard && formCard.parentNode) {
+        formCard.parentNode.insertBefore(banner, formCard);
+      }
+    }
     banner.innerHTML = `
       <div style="display:flex;align-items:center;gap:12px;">
         <span style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;background:rgba(217,119,6,0.14);color:#d97706;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></span>
         <div>
-          <strong style="color:#b45309;font-size:14px;">Recovery Mode — ${escapeHtml(ref)}</strong>
-          <p style="margin:2px 0 0;font-size:12px;color:var(--color-ink-muted);">${escapeHtml(d.failure_reason ? 'Known issue: ' + d.failure_reason : 'Correct any validation errors and save to retry synchronization.')}</p>
+          <strong style="color:#d97706;font-size:14px;">Recovery Mode — ${escapeHtml(ref || 'Failed Registration')}</strong>
+          <p style="margin:2px 0 0;font-size:12px;color:var(--color-ink-muted);">${escapeHtml(reason ? 'Known issue: ' + reason : 'Correct any validation errors and save to retry synchronization.')}</p>
         </div>
       </div>
       <span class="badge badge-warning" style="font-size:11px;">Edit & Fix</span>
     `;
-    const formCard = document.querySelector('.form-card');
-    if (formCard && formCard.parentNode) {
-      formCard.parentNode.insertBefore(banner, formCard);
-    }
+  }
 
-    if (d.name) document.getElementById('patient-name').value = d.name;
-    if (d.mobile) document.getElementById('patient-mobile').value = d.mobile;
-    if (d.age) document.getElementById('patient-age').value = d.age;
-    if (d.gender) PatientForm.setGender(d.gender);
-    if (d.doctor_id) PatientForm.setDoctor(d.doctor_id);
-    if (d.sample_date) document.getElementById('patient-sample-date').value = String(d.sample_date).substring(0, 10);
-    if (d.amount_paid != null) document.getElementById('amount-paid').value = d.amount_paid;
-    if (d.discount_amount != null) document.getElementById('discount-amount').value = d.discount_amount;
-    if (d.payment_mode) document.getElementById('payment-mode').value = d.payment_mode;
-
-    if (d.test_ids && Array.isArray(d.test_ids)) {
-      PatientForm.loadTests().then(allT => {
-        const testsToSet = [];
-        d.test_ids.forEach(tid => {
-          const found = (allT || []).find(t => String(t.id) === String(tid));
-          if (found) testsToSet.push(found);
-        });
-        if (testsToSet.length) {
-          PatientForm.setSelectedTests(testsToSet);
-          PatientForm.updateTotal();
-          PatientForm.renderSelectedChips();
-          PatientForm.renderTestPicker('test-picker-container', 'test-search-input');
-        }
-      });
-    }
-    updateNetPayable();
+  // Recovery Mode for Failed Cached Registrations
+  if (activeRecoverId && !editId) {
+    const d = recoverDraft || {};
+    const ref = recoverRef || d.temp_ref_id || 'Failed Registration';
+    renderRecoveryModeBanner(ref, d.failure_reason);
   }
 
   // ── Multi-Step Wizard Control ──────────────────────────────────────────────
-  let currentStep = 1;
+  let currentStep = initialStep;
 
   function showStep(step) {
     currentStep = step;
@@ -608,8 +657,38 @@
     if (cancelBtn) cancelBtn.style.display = step === 1 ? '' : 'none';
     if (nextBtn) nextBtn.style.display = step < 3 ? '' : 'none';
     if (submitBtn) submitBtn.style.display = step === 3 ? '' : 'none';
+    saveDraft();
   }
-  showStep(1);
+  showStep(initialStep);
+
+  if (!editId) {
+    PatientForm.renderPaidRecoveryBanner?.({
+      hostId: 'paid-recovery-banner-host',
+      role: 'staff',
+      onLoadDraft: async (draftObj, item) => {
+        activeRecoverId = draftObj.recover_id || null;
+        activeRecoverMeta = {
+          recover_id: activeRecoverId,
+          temp_ref_id: draftObj.temp_ref_id,
+          is_local: Boolean(draftObj.is_local),
+          failure_reason: draftObj.failure_reason,
+        };
+        applyDraftToForm(draftObj);
+        if (activeRecoverId) {
+          renderRecoveryModeBanner(draftObj.temp_ref_id || 'Failed Registration', draftObj.failure_reason);
+        }
+        await PatientForm.hydrateDraftPaymentState?.(null);
+        showStep(draftObj.current_step || 3);
+        Toast.show('Loaded paid patient into form — verify and click Save Patient.', 'info', 4000);
+      },
+      onRetrySuccess: () => {
+        _draftExplicitlyCleared = true;
+        localStorage.removeItem('akriti_patient_draft');
+        PatientForm.clearForm?.();
+        setTimeout(() => (window.Shell?.navigate ? window.Shell.navigate('/staff/patients') : window.location.href = '/staff/patients'), 1000);
+      },
+    });
+  }
 
   // Next Button handler
   document.getElementById('next-step-btn')?.addEventListener('click', async () => {
@@ -731,6 +810,7 @@
           payload,
           idempotencyKey,
         );
+        _draftExplicitlyCleared = true;
         localStorage.removeItem('akriti_patient_draft');
         Toast.show(`Offline: Patient registration saved locally [${tempRef}] and queued for sync.`, 'warning', 6000);
         PatientForm.clearForm();
@@ -749,6 +829,7 @@
             item.failureReason = null;
             await OfflineQueue.resolveConflict(item.id, 'force');
           }
+          _draftExplicitlyCleared = true;
           localStorage.removeItem('akriti_patient_draft');
           Toast.show('Offline registration corrected. Synchronizing...', 'success');
           setTimeout(() => window.location.href = '/staff/failed-patients', 1200);
@@ -757,6 +838,7 @@
           await API.put(`/api/v1/offline-patients/${activeRecoverId}`, { patient_data: payload });
           const retryRes = await API.post(`/api/v1/offline-patients/${activeRecoverId}/retry`, { patient_data: payload });
           if (retryRes.status === 'SUCCESS') {
+            _draftExplicitlyCleared = true;
             localStorage.removeItem('akriti_patient_draft');
             Toast.show(`Patient recovered & synchronized: ${retryRes.patient_code}`, 'success', 6000);
             setTimeout(() => window.location.href = '/staff/patients', 1500);
@@ -861,6 +943,7 @@
               payload,
               idempotencyKey,
             );
+            _draftExplicitlyCleared = true;
             localStorage.removeItem('akriti_patient_draft');
             Toast.show(`Connection lost: Saved locally [${tempRef}] and queued for sync.`, 'warning', 6000);
             PatientForm.clearForm();
@@ -872,6 +955,7 @@
         }
       }
 
+      _draftExplicitlyCleared = true;
       localStorage.removeItem('akriti_patient_draft');
       PatientForm.clearForm();
       setTimeout(() => (window.Shell?.navigate ? window.Shell.navigate('/staff/patients') : window.location.href = '/staff/patients'), 1500);
@@ -905,6 +989,7 @@
     } catch (_) {
       tempRef = await OfflineQueue.enqueue('/api/v1/offline-patients', 'POST', failedPayload, idempotencyKey);
     }
+    _draftExplicitlyCleared = true;
     localStorage.removeItem('akriti_patient_draft');
     PatientForm.clearForm();
     document.getElementById('patient-main-form')?.reset();
@@ -917,6 +1002,7 @@
   }
 
   let _paidUnsavedCaptured = false;
+  let _offlinePaidQueued = false;
   function buildPaidUnsavedPayload(reason) {
     const paymentFields = PatientForm.getPaymentSubmissionFields ? PatientForm.getPaymentSubmissionFields() : {};
     if (!paymentFields.payment_attempt_id) return null;
@@ -952,7 +1038,9 @@
   }
 
   window.__savePaidDraftIfUnsaved = async ({ useKeepalive = false, reason = 'Online payment succeeded, but user left before saving.' } = {}) => {
-    if (editId || _paidUnsavedCaptured || !document.getElementById('patient-main-form')) return false;
+    if (editId || !document.getElementById('patient-main-form')) return false;
+    saveDraft();
+    if (_paidUnsavedCaptured) return false;
     if (!PatientForm.hasUnsavedPaidAttempt || !PatientForm.hasUnsavedPaidAttempt()) return false;
     const draftPayload = buildPaidUnsavedPayload(reason);
     if (!draftPayload || !draftPayload.payment_attempt_id) return false;
@@ -979,8 +1067,7 @@
           }).catch(() => {});
         } catch (_) {}
       }
-      localStorage.removeItem('akriti_patient_draft');
-      PatientForm.clearForm?.();
+      // Keep local akriti_patient_draft & akriti_patient_draft_id intact so F5 Refresh or Back immediately restores Step 3 + Paid status
       return true;
     }
 
@@ -993,10 +1080,8 @@
         tempRef = await OfflineQueue.enqueue('/api/v1/offline-patients', 'POST', draftPayload, idemKey);
       } catch (__) {}
     }
-    localStorage.removeItem('akriti_patient_draft');
-    PatientForm.clearForm?.();
     Toast.show(
-      `Online payment received — saved to Failed Registrations${tempRef ? ` [${tempRef}]` : ''} for recovery.`,
+      `Online payment received — saved to Failed Registrations${tempRef ? ` [${tempRef}]` : ''} & preserved for Add Patient retry.`,
       'warning',
       6000
     );
@@ -1012,13 +1097,27 @@
     }
   });
 
-  window.addEventListener('offline', () => {
-    if (typeof window.__savePaidDraftIfUnsaved === 'function') {
-      window.__savePaidDraftIfUnsaved({
-        useKeepalive: false,
-        reason: 'Online payment succeeded, but network connection was lost before saving.',
-      });
+  window.addEventListener('offline', async () => {
+    saveDraft();
+    if (editId || !document.getElementById('patient-main-form')) return;
+    if (PatientForm.hasUnsavedPaidAttempt?.() && !_offlinePaidQueued) {
+      _offlinePaidQueued = true;
+      const draftPayload = buildPaidUnsavedPayload('Online payment succeeded, but network connection was lost before saving.');
+      if (draftPayload && draftPayload.payment_attempt_id) {
+        try {
+          await OfflineQueue.enqueue('/api/v1/offline-patients', 'POST', draftPayload, `paid-unsaved-${draftPayload.payment_attempt_id}`);
+        } catch (_) {}
+      }
+      Toast.show('Network lost! Your form details & verified payment are preserved on screen and backed up locally.', 'warning', 6000);
+    } else if (PatientForm.hasPendingAttempt?.()) {
+      Toast.show('Network lost! Your entered details & QR reference are preserved locally.', 'warning', 5000);
     }
+  });
+
+  window.addEventListener('online', async () => {
+    if (editId || !document.getElementById('patient-main-form')) return;
+    await PatientForm.hydrateDraftPaymentState?.(null);
+    await PatientForm.renderPaidRecoveryBanner?.({ hostId: 'paid-recovery-banner-host', role: 'staff' });
   });
 })();
 </script>

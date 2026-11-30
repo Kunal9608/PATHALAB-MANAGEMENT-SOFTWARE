@@ -45,7 +45,7 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 ### Reactive Live-Update & PWA Shell
 - **Zero-Refresh Live Data Sync:** [`api-client.js`](frontend/assets/js/api-client.js) invalidates domain-prefixed response caches on every mutation (`POST`/`PUT`/`PATCH`/`DELETE`) and dispatches `akriti:data-mutated`, while [`table.js`](frontend/assets/js/table.js) automatically queues and re-fetches active tables and panels without `F5`.
 - **Responsive Modals, Tables & Notifications:** Shared [`modal.js`](frontend/assets/js/modal.js) (`Modal.confirm`, `720p`-safe & Android-safe scrollable bodies, `Esc`/backdrop dismiss), [`toast.js`](frontend/assets/js/toast.js), [`skeleton.css`](frontend/assets/css/skeleton.css) loading placeholders, and Android/mobile responsive layout tuning ([`layout.css`](frontend/assets/css/layout.css), [`components.css`](frontend/assets/css/components.css)) while preserving every data table as a native `<table>`.
-- **Installable PWA:** [`manifest.json`](frontend/manifest.json), [`service-worker.js`](frontend/service-worker.js) (`akriti-v18` cache lifecycle), and [`offline.html`](frontend/offline.html) fallback.
+- **Installable PWA:** [`manifest.json`](frontend/manifest.json), [`service-worker.js`](frontend/service-worker.js) (`akriti-v19` cache lifecycle), and [`offline.html`](frontend/offline.html) fallback.
 
 ---
 
@@ -207,7 +207,7 @@ anti pathlab/
 │   ├── attendance-kiosk.html                      # Live biometric face attendance kiosk
 │   ├── profile.html                               # User profile & password management
 │   ├── index.html                                 # Dark/Light Login, OTP & Password Reset
-│   ├── manifest.json & service-worker.js          # PWA lifecycle (`akriti-v18`)
+│   ├── manifest.json & service-worker.js          # PWA lifecycle (`akriti-v19`)
 │   └── offline.html & 404.html
 ├── WHATSAPP/service/                              # Isolated Node.js 20 + Baileys WhatsApp microservice
 ├── Dockerfile                                     # Python 3.11-slim + Node 20 LTS + non-root `appuser`

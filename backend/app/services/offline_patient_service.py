@@ -92,6 +92,39 @@ def enqueue_offline_patient(
             raise HTTPException(status_code=403, detail="Idempotency key belongs to another user")
         return existing
 
+    # Deduplicate interrupted/unsaved drafts sharing the same payment_attempt_id or registration_draft_id
+    incoming_att_id = str(patient_data.get("payment_attempt_id") or "").strip()
+    incoming_draft_id = str(patient_data.get("registration_draft_id") or "").strip()
+    if incoming_att_id or incoming_draft_id:
+        active_own = (
+            db.query(CachedPatientRegistration)
+            .filter(
+                CachedPatientRegistration.owner_id == current_user.id,
+                CachedPatientRegistration.status.in_(("PENDING", "SYNCING", "FAILED")),
+            )
+            .order_by(desc(CachedPatientRegistration.created_at))
+            .all()
+        )
+        for cand in active_own:
+            pdata = dict(cand.patient_data or {})
+            cand_att = str(pdata.get("payment_attempt_id") or "").strip()
+            cand_draft = str(pdata.get("registration_draft_id") or "").strip()
+            if (incoming_att_id and cand_att == incoming_att_id) or (
+                incoming_draft_id and cand_draft == incoming_draft_id
+            ):
+                # Merge richer details without overwriting real inputs with fallback placeholders
+                merged = dict(pdata)
+                for k, v in patient_data.items():
+                    if k == "name" and str(v or "").startswith("Paid Patient (") and merged.get("name"):
+                        continue
+                    if v is not None and v != "" and v != []:
+                        merged[k] = v
+                cand.patient_data = merged
+                cand.last_attempt_at = datetime.now(timezone.utc)
+                db.commit()
+                db.refresh(cand)
+                return cand
+
     # Create new cached registration
     cached_record = CachedPatientRegistration(
         temp_ref_id=temp_ref_id,
@@ -586,3 +619,187 @@ def recover_stale_syncing_jobs(db: Session, max_age_seconds: int = 60, owner_use
         logger.info(f"Recovered {recovered_count} stale SYNCING offline registration jobs.")
 
     return recovered_count
+
+
+def resolve_paid_cached_registrations(
+    db: Session,
+    owner_user_id: uuid.UUID,
+    patient: Patient,
+    payment_attempt_id: Optional[uuid.UUID],
+    registration_draft_id: Optional[str],
+) -> int:
+    """
+    Auto-mark matching FAILED/PENDING cached registrations as SUCCESS once the patient
+    is permanently created with the verified online payment (prevents duplicate failed rows).
+    """
+    att_str = str(payment_attempt_id) if payment_attempt_id else ""
+    draft_str = (registration_draft_id or "").strip()
+    if not att_str and not draft_str:
+        return 0
+
+    candidates = (
+        db.query(CachedPatientRegistration)
+        .filter(
+            CachedPatientRegistration.owner_id == owner_user_id,
+            CachedPatientRegistration.status.in_(("FAILED", "PENDING", "SYNCING")),
+        )
+        .all()
+    )
+    now = datetime.now(timezone.utc)
+    resolved = 0
+    for rec in candidates:
+        pdata = rec.patient_data or {}
+        rec_att = str(pdata.get("payment_attempt_id") or "").strip()
+        rec_draft = str(pdata.get("registration_draft_id") or "").strip()
+        if (att_str and (rec_att == att_str or rec.idempotency_key == f"paid-unsaved-{att_str}")) or (
+            draft_str and rec_draft == draft_str
+        ):
+            rec.status = "SUCCESS"
+            rec.permanent_patient_id = patient.id
+            rec.permanent_patient_code = patient.patient_code
+            rec.synced_at = now
+            rec.failure_reason = None
+            rec.error_details = None
+            resolved += 1
+    if resolved > 0:
+        db.flush()
+    return resolved
+
+
+def list_recoverable_paid_registrations(
+    db: Session,
+    current_user: User,
+    *,
+    reconcile: bool = True,
+) -> Dict[str, Any]:
+    """
+    Return owner-scoped patient registrations where online Cashfree UPI payment succeeded,
+    but patient creation failed or was interrupted (Back / Refresh / Offline / Crash).
+    Surfaces directly on Add Patient so staff/admin can recover or retry in one click.
+    """
+    from backend.app.config import settings as _cfg
+    from backend.app.models.payment import PaymentAttempt
+    from backend.app.services import payment_service as _pay_svc
+
+    recover_stale_syncing_jobs(db, max_age_seconds=60, owner_user_id=current_user.id)
+
+    # Optionally reconcile up to 3 recent unlinked pending attempts for this user
+    if reconcile and _cfg.cashfree_configured:
+        pending_atts = (
+            db.query(PaymentAttempt)
+            .filter(
+                PaymentAttempt.cashier_user_id == current_user.id,
+                PaymentAttempt.patient_id.is_(None),
+                PaymentAttempt.status.in_(("CREATED", "PENDING")),
+                PaymentAttempt.invoice_ref.like("INV-DRAFT-%"),
+            )
+            .order_by(desc(PaymentAttempt.created_at))
+            .limit(3)
+            .all()
+        )
+        reconciled_any = False
+        for att in pending_atts:
+            try:
+                _pay_svc._reconcile_locked_attempt(db, att, actor_user_id=current_user.id)
+                reconciled_any = True
+            except Exception:
+                pass
+        if reconciled_any:
+            db.commit()
+
+    unlinked_paid = (
+        db.query(PaymentAttempt)
+        .filter(
+            PaymentAttempt.cashier_user_id == current_user.id,
+            PaymentAttempt.patient_id.is_(None),
+            PaymentAttempt.overpayment_flag.is_(False),
+            PaymentAttempt.status == "SUCCESS",
+            PaymentAttempt.invoice_ref.like("INV-DRAFT-%"),
+        )
+        .order_by(desc(PaymentAttempt.paid_at), desc(PaymentAttempt.created_at))
+        .limit(20)
+        .all()
+    )
+    by_att_id = {str(a.id): a for a in unlinked_paid}
+    by_draft_id = {a.registration_draft_id: a for a in unlinked_paid if a.registration_draft_id}
+
+    failed_rows = (
+        db.query(CachedPatientRegistration)
+        .filter(
+            CachedPatientRegistration.owner_id == current_user.id,
+            CachedPatientRegistration.status == "FAILED",
+        )
+        .order_by(desc(CachedPatientRegistration.created_at))
+        .limit(20)
+        .all()
+    )
+
+    items: List[Dict[str, Any]] = []
+    seen_att_ids = set()
+
+    for rec in failed_rows:
+        pdata = dict(rec.patient_data or {})
+        rec_att_id = str(pdata.get("payment_attempt_id") or "").strip()
+        rec_draft_id = str(pdata.get("registration_draft_id") or "").strip()
+
+        matched_att = by_att_id.get(rec_att_id) or by_draft_id.get(rec_draft_id)
+        if not matched_att:
+            # Skip non-paid failed rows or rows whose PaymentAttempt is already linked to a Patient
+            continue
+
+        seen_att_ids.add(str(matched_att.id))
+        if not pdata.get("payment_attempt_id"):
+            pdata["payment_attempt_id"] = str(matched_att.id)
+        if not pdata.get("registration_draft_id") and matched_att.registration_draft_id:
+            pdata["registration_draft_id"] = matched_att.registration_draft_id
+        pdata["payment_mode"] = "qr"
+        pdata["amount_paid"] = float(matched_att.amount)
+
+        items.append({
+            "source": "failed_registration",
+            "recover_id": str(rec.id),
+            "temp_ref_id": rec.temp_ref_id,
+            "is_local": False,
+            "payment_attempt_id": str(matched_att.id),
+            "registration_draft_id": matched_att.registration_draft_id,
+            "cashfree_order_id": matched_att.cashfree_order_id,
+            "bank_reference": matched_att.bank_reference,
+            "paid_amount": float(matched_att.amount),
+            "paid_at": matched_att.paid_at.isoformat() if matched_att.paid_at else None,
+            "patient_name": pdata.get("name") or "Paid Patient (Incomplete)",
+            "mobile": pdata.get("mobile") or "",
+            "failure_reason": rec.failure_reason or "Online payment succeeded, but registration failed before saving.",
+            "patient_data": pdata,
+        })
+
+    # Fallback: include any unlinked SUCCESS PaymentAttempt that has no CachedPatientRegistration row
+    for att in unlinked_paid:
+        if str(att.id) in seen_att_ids:
+            continue
+        reg_meta = dict(att.registration_payload or {})
+        items.append({
+            "source": "unlinked_payment",
+            "recover_id": None,
+            "temp_ref_id": att.cashfree_order_id,
+            "is_local": False,
+            "payment_attempt_id": str(att.id),
+            "registration_draft_id": att.registration_draft_id,
+            "cashfree_order_id": att.cashfree_order_id,
+            "bank_reference": att.bank_reference,
+            "paid_amount": float(att.amount),
+            "paid_at": att.paid_at.isoformat() if att.paid_at else None,
+            "patient_name": "Paid Online Patient (Unsaved)",
+            "mobile": "",
+            "failure_reason": "Online UPI payment succeeded on Cashfree, but the patient form was closed/reloaded before saving.",
+            "patient_data": {
+                "test_ids": reg_meta.get("test_ids") or [],
+                "total_amount": float(reg_meta.get("total_amount") or att.amount),
+                "discount_amount": float(reg_meta.get("discount_amount") or 0),
+                "amount_paid": float(att.amount),
+                "payment_mode": "qr",
+                "registration_draft_id": att.registration_draft_id,
+                "payment_attempt_id": str(att.id),
+            },
+        })
+
+    return {"items": items, "total": len(items)}

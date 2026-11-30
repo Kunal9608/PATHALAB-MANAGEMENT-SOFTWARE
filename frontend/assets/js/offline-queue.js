@@ -248,7 +248,7 @@ const OfflineQueue = (() => {
         targetEndpoint = '/api/v1/offline-patients';
       }
 
-      const progressMsg = `🔄 Syncing changes (${i + 1}/${items.length})...`;
+      const progressMsg = `Syncing changes (${i + 1}/${items.length})...`;
       updateBanner('syncing', items.length - i, progressMsg);
       broadcastState('syncing', items.length - i, progressMsg);
 

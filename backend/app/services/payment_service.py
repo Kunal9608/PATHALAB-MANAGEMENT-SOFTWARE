@@ -852,8 +852,6 @@ def create_or_reuse_upi_order(
     customer_id = "cust_" + hashlib.sha256(cust_seed.encode("utf-8")).hexdigest()[:20]
 
     base_url = (settings.APP_PUBLIC_BASE_URL or "http://localhost:8000").rstrip("/")
-    role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", "staff"))
-    return_url = f"{base_url}/{'admin' if role_val == 'admin' else 'staff'}/add-patient?cf_order_id={order_id}"
     notify_url = (settings.CASHFREE_WEBHOOK_URL or "").strip() or (
         f"{base_url}/api/webhooks/cashfree" if base_url.startswith("https://") else None
     )
@@ -865,7 +863,7 @@ def create_or_reuse_upi_order(
             currency="INR",
             customer_id=customer_id,
             customer_phone=phone,
-            return_url=return_url,
+            return_url=None,
             notify_url=notify_url,
             expiry_iso=expiry_iso,
             idempotency_key=f"ord-{bill_hash[:16]}-r{next_revision}",
@@ -1468,8 +1466,6 @@ def create_or_reuse_patient_due_order(
     customer_id = "cust_" + hashlib.sha256(f"{clinic_id}:due:{patient.id}:{phone}".encode("utf-8")).hexdigest()[:20]
 
     base_url = (settings.APP_PUBLIC_BASE_URL or "http://localhost:8000").rstrip("/")
-    role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", "staff"))
-    return_url = f"{base_url}/{'admin' if role_val == 'admin' else 'staff'}/patients?cf_order_id={order_id}"
     notify_url = (settings.CASHFREE_WEBHOOK_URL or "").strip() or (
         f"{base_url}/api/webhooks/cashfree" if base_url.startswith("https://") else None
     )
@@ -1481,7 +1477,7 @@ def create_or_reuse_patient_due_order(
             currency="INR",
             customer_id=customer_id,
             customer_phone=phone,
-            return_url=return_url,
+            return_url=None,
             notify_url=notify_url,
             expiry_iso=expiry_iso,
             idempotency_key=f"due-ord-{bill_hash[:16]}-r{next_revision}",

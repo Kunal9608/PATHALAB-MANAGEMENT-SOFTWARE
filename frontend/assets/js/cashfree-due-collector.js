@@ -307,7 +307,6 @@
           if (node) node.innerHTML = `<p style="font-size:12px;color:#b91c1c;padding:10px">${esc(msg)}</p>`;
         });
 
-        const returnUrl = `${global.location.origin}${global.location.pathname}?cf_order_id=${encodeURIComponent(attempt.cashfree_order_id)}`;
         let payInvoked = false;
         const invokePay = () => {
           if (payInvoked || this.destroyed) return;
@@ -321,7 +320,6 @@
           this.sdk.pay({
             paymentMethod: upiQr,
             paymentSessionId: attempt.payment_session_id,
-            returnUrl,
             redirect: 'if_required',
           }).then((result) => {
             if (this.destroyed) return;
@@ -329,7 +327,7 @@
               const b = document.getElementById(badgeId);
               if (b) b.textContent = result.error.message || 'QR initialization error';
               this.checkStatusNow(true);
-            } else if (result && result.paymentDetails) {
+            } else if (result && (result.paymentDetails || result.redirect)) {
               this.checkStatusNow(true);
             }
           }).catch((err) => {

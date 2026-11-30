@@ -620,7 +620,6 @@ const PatientForm = (() => {
         }
       });
 
-      const returnUrl = `${window.location.origin}${window.location.pathname}?cf_order_id=${encodeURIComponent(attempt.cashfree_order_id)}`;
       let payInvoked = false;
       const invokePay = () => {
         if (payInvoked) return;
@@ -634,14 +633,13 @@ const PatientForm = (() => {
         cfState.sdk.pay({
           paymentMethod: upiQr,
           paymentSessionId: attempt.payment_session_id,
-          returnUrl,
           redirect: 'if_required',
         }).then((result) => {
           if (result && result.error) {
             const b = document.getElementById('cf-qr-status-badge');
             if (b) b.textContent = result.error.message || 'QR initialization error';
             checkPaymentStatusNow(true);
-          } else if (result && result.paymentDetails) {
+          } else if (result && (result.paymentDetails || result.redirect)) {
             checkPaymentStatusNow(true);
           }
         }).catch((err) => {

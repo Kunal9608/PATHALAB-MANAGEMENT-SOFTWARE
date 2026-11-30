@@ -974,17 +974,25 @@
 
       const sdk = window.Cashfree({ mode: attempt.cashfree_env === 'production' ? 'production' : 'sandbox' });
       const upiComp = sdk.create('upiQr', {
-        values: {
-          paymentSessionId: attempt.payment_session_id,
-          returnUrl: window.location.href,
-        },
+        values: { size: '220px' },
         style: { base: { fontSize: '14px' } },
       });
       editCfState.upiQrComponent = upiComp;
+      let payInvoked = false;
+      const invokeEditPay = () => {
+        if (payInvoked || editCfState.upiQrComponent !== upiComp) return;
+        if (typeof upiComp.isReady === 'function' && !upiComp.isReady()) return;
+        if (typeof upiComp.isComplete === 'function' && !upiComp.isComplete()) return;
+        payInvoked = true;
+        sdk.pay({
+          paymentMethod: upiComp,
+          paymentSessionId: attempt.payment_session_id,
+          redirect: 'if_required',
+        }).then(() => checkEditCashfreeStatus(true)).catch(() => checkEditCashfreeStatus(false));
+      };
+      upiComp.on('ready', () => setTimeout(invokeEditPay, 0));
+      upiComp.on('complete', invokeEditPay);
       upiComp.mount('#edit-cf-qr-mount');
-      upiComp.on('change', (ev) => {
-        if (ev && ev.complete) checkEditCashfreeStatus(false);
-      });
 
       editCfState.pollTimer = setInterval(() => checkEditCashfreeStatus(false), 3000);
     } catch (err) {

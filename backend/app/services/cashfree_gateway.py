@@ -9,6 +9,8 @@ import base64
 import hashlib
 import hmac
 import logging
+import random
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -17,6 +19,30 @@ import httpx
 from backend.app.config import settings
 
 logger = logging.getLogger("akriti.cashfree")
+
+_HTTP_CLIENT: Optional[httpx.Client] = None
+_HTTP_CLIENT_LOCK = threading.Lock()
+_HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0)
+
+
+def _get_http_client() -> httpx.Client:
+    """Thread-safe shared persistent HTTP pool to eliminate per-request TLS handshake overhead."""
+    global _HTTP_CLIENT
+    client = _HTTP_CLIENT
+    if client is None or client.is_closed:
+        with _HTTP_CLIENT_LOCK:
+            client = _HTTP_CLIENT
+            if client is None or client.is_closed:
+                client = httpx.Client(
+                    timeout=_HTTP_TIMEOUT,
+                    limits=httpx.Limits(
+                        max_keepalive_connections=64,
+                        max_connections=256,
+                        keepalive_expiry=30.0,
+                    ),
+                )
+                _HTTP_CLIENT = client
+    return client
 
 
 class CashfreeGatewayError(Exception):
@@ -54,19 +80,19 @@ def _request_gateway(
 ) -> Any:
     url = f"{settings.cashfree_base_url}{path}"
     headers = _build_headers(idempotency_key=idempotency_key)
-    timeout = httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0)
     can_retry = method.upper() == "GET" or bool(idempotency_key)
 
     last_exc: Optional[Exception] = None
     attempts = max_attempts if can_retry else 1
+    client = _get_http_client()
     for attempt in range(1, attempts + 1):
         try:
-            with httpx.Client(timeout=timeout) as client:
-                resp = client.request(method, url, headers=headers, json=json_body)
+            resp = client.request(method, url, headers=headers, json=json_body, timeout=_HTTP_TIMEOUT)
             if resp.status_code in (200, 201):
                 return resp.json()
-            if resp.status_code >= 500 and attempt < attempts:
-                time.sleep(0.3 * attempt)
+            if (resp.status_code >= 500 or resp.status_code == 429) and attempt < attempts:
+                jitter = random.uniform(0.05, 0.25)
+                time.sleep(0.25 * attempt + jitter)
                 continue
             try:
                 err_data = resp.json()
@@ -75,18 +101,24 @@ def _request_gateway(
             except Exception:
                 err_msg = f"Cashfree HTTP {resp.status_code}"
                 err_code = f"CASHFREE_HTTP_{resp.status_code}"
+            if resp.status_code == 429:
+                mapped_status = 429
+            elif resp.status_code >= 500:
+                mapped_status = 502
+            else:
+                mapped_status = 400
             raise CashfreeGatewayError(
                 err_msg,
-                status_code=502 if resp.status_code >= 500 else 400,
+                status_code=mapped_status,
                 code=err_code,
-                retryable=resp.status_code >= 500,
+                retryable=resp.status_code >= 500 or resp.status_code == 429,
             )
         except CashfreeGatewayError:
             raise
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             last_exc = exc
             if attempt < attempts:
-                time.sleep(0.3 * attempt)
+                time.sleep(0.25 * attempt + random.uniform(0.05, 0.2))
                 continue
             raise CashfreeGatewayError(
                 "Payment gateway temporarily unreachable or timed out",
@@ -282,13 +314,17 @@ def verify_webhook_signature(timestamp: str, raw_body: bytes, received_signature
     expected = Base64(HMAC-SHA256(client_secret, signatureData))
     """
     sec = (secret if secret is not None else settings.CASHFREE_CLIENT_SECRET or "").strip()
-    if not sec or not timestamp or not received_signature or raw_body is None:
+    ts_clean = (timestamp or "").strip()
+    sig_clean = (received_signature or "").strip()
+    if not sec or not ts_clean or not sig_clean or raw_body is None:
+        return False
+    if len(ts_clean) > 32 or len(sig_clean) > 256 or len(raw_body) > 1048576:
         return False
     try:
         raw_text = raw_body.decode("utf-8")
     except UnicodeDecodeError:
         return False
-    signature_data = f"{timestamp.strip()}{raw_text}".encode("utf-8")
+    signature_data = f"{ts_clean}{raw_text}".encode("utf-8")
     digest = hmac.new(sec.encode("utf-8"), signature_data, hashlib.sha256).digest()
     expected_b64 = base64.b64encode(digest).decode("utf-8")
-    return hmac.compare_digest(expected_b64, received_signature.strip())
+    return hmac.compare_digest(expected_b64, sig_clean)

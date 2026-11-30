@@ -51,6 +51,13 @@ def _q2(val: Any) -> Decimal:
     return Decimal(str(val or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    """Normalize naive timestamps (e.g., from SQLite) to UTC-aware datetimes."""
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
 def _extract_customer_phone(company: Optional[CorporateCompany]) -> str:
     if not company:
         return "9999999999"
@@ -577,7 +584,7 @@ def get_latest_active_link_for_invoice(
         if link_row.status not in ("ACTIVE", "PARTIALLY_PAID"):
             return None
     now = datetime.now(timezone.utc)
-    if link_row.expires_at and link_row.expires_at <= now:
+    if link_row.expires_at and _as_utc(link_row.expires_at) <= now:
         return None
     return link_row
 
@@ -651,7 +658,7 @@ def create_or_reuse_corporate_payment_link(
             ex for ex in existing_links
             if ex.status == "ACTIVE"
             and _q2(ex.amount) == target_amt
-            and (not ex.expires_at or ex.expires_at > now + timedelta(minutes=10))
+            and (not ex.expires_at or _as_utc(ex.expires_at) > now + timedelta(minutes=10))
         ),
         None,
     )
@@ -670,16 +677,20 @@ def create_or_reuse_corporate_payment_link(
             message="Reused active Cashfree payment link.",
         )
 
-    # Rotate older active links if the admin changed the requested amount
+    # Rotate older active links ONLY if gateway confirms cancellation cleanly (prevents dual active links)
     for ex in existing_links:
         if ex.status == "ACTIVE":
             try:
                 cashfree_gateway.cancel_payment_link(
                     ex.link_id,
-                    idempotency_key=f"cbl-cancel-{ex.id}-{uuid.uuid4().hex[:6]}",
+                    idempotency_key=f"cbl-cancel-{ex.id}-{int((target_amt * 100).to_integral_value())}",
                 )
-            except cashfree_gateway.CashfreeGatewayError:
-                pass
+            except cashfree_gateway.CashfreeGatewayError as exc:
+                db.commit()
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Unable to cancel existing active Cashfree link ({ex.link_id}): {exc.message}. Sync status before creating a new link.",
+                ) from exc
             ex.status = "CANCELLED"
             ex.gateway_status = "CANCELLED"
 
@@ -688,7 +699,7 @@ def create_or_reuse_corporate_payment_link(
     cust_name = (comp.contact_person if comp and comp.contact_person else None) or (comp.company_name if comp else "Corporate Client")
     cust_phone = _extract_customer_phone(comp)
 
-    link_id = f"CBL_{invoice.id.hex[:8].upper()}_{uuid.uuid4().hex[:8].upper()}"
+    link_id = f"CBL_{invoice.id.hex[:8].upper()}_{uuid.uuid4().hex[:14].upper()}"
 
     # Valid expiry up to due date (min 7 days, max 30 days)
     min_exp = now + timedelta(days=7)
@@ -771,18 +782,42 @@ def create_or_reuse_corporate_payment_link(
     )
 
 
+def _lock_invoice_then_link(
+    db: Session,
+    *,
+    link_record_id: Optional[uuid.UUID] = None,
+    link_id: Optional[str] = None,
+    cf_link_id: Optional[str] = None,
+) -> Optional[CorporatePaymentLink]:
+    """Acquire row locks in canonical Invoice -> Link order to prevent multi-tx deadlocks (40P01)."""
+    peek_q = db.query(CorporatePaymentLink.id, CorporatePaymentLink.invoice_id)
+    if link_record_id is not None:
+        peek = peek_q.filter(CorporatePaymentLink.id == link_record_id).first()
+    elif link_id:
+        peek = peek_q.filter(CorporatePaymentLink.link_id == link_id).first()
+    elif cf_link_id:
+        peek = peek_q.filter(CorporatePaymentLink.cf_link_id == cf_link_id).first()
+    else:
+        return None
+    if not peek:
+        return None
+    if peek.invoice_id is not None:
+        db.query(CorporateInvoice).filter(CorporateInvoice.id == peek.invoice_id).with_for_update().first()
+    return (
+        db.query(CorporatePaymentLink)
+        .options(selectinload(CorporatePaymentLink.invoice), selectinload(CorporatePaymentLink.company))
+        .filter(CorporatePaymentLink.id == peek.id)
+        .with_for_update()
+        .first()
+    )
+
+
 def reconcile_corporate_link_by_id(
     db: Session,
     link_record_id: uuid.UUID,
     current_admin: User,
 ) -> CorporatePaymentLinkResponse:
-    link_row = (
-        db.query(CorporatePaymentLink)
-        .options(selectinload(CorporatePaymentLink.invoice), selectinload(CorporatePaymentLink.company))
-        .filter(CorporatePaymentLink.id == link_record_id)
-        .with_for_update()
-        .first()
-    )
+    link_row = _lock_invoice_then_link(db, link_record_id=link_record_id)
     if not link_row:
         raise HTTPException(status_code=404, detail="Corporate payment link not found")
     reconcile_corporate_link_locked(db, link_row, actor_user_id=current_admin.id)
@@ -798,13 +833,7 @@ def cancel_corporate_payment_link(
     link_record_id: uuid.UUID,
     current_admin: User,
 ) -> CorporatePaymentLinkResponse:
-    link_row = (
-        db.query(CorporatePaymentLink)
-        .options(selectinload(CorporatePaymentLink.invoice), selectinload(CorporatePaymentLink.company))
-        .filter(CorporatePaymentLink.id == link_record_id)
-        .with_for_update()
-        .first()
-    )
+    link_row = _lock_invoice_then_link(db, link_record_id=link_record_id)
     if not link_row:
         raise HTTPException(status_code=404, detail="Corporate payment link not found")
 
@@ -855,11 +884,7 @@ def process_corporate_link_webhook_event(db: Session, payload: Dict[str, Any]) -
     if not link_id and not cf_link_id:
         return {"status": "ignored_missing_link_id"}
 
-    q = db.query(CorporatePaymentLink).with_for_update()
-    if link_id:
-        link_row = q.filter(CorporatePaymentLink.link_id == link_id).first()
-    else:
-        link_row = q.filter(CorporatePaymentLink.cf_link_id == cf_link_id).first()
+    link_row = _lock_invoice_then_link(db, link_id=link_id or None, cf_link_id=cf_link_id)
 
     if not link_row:
         return {"status": "unmatched", "link_id": link_id}
@@ -903,13 +928,7 @@ def initiate_corporate_refund(
     current_admin: User,
 ) -> CorporatePaymentLinkResponse:
     """Admin-only refund for a PAID Corporate Cashfree payment link."""
-    link_row = (
-        db.query(CorporatePaymentLink)
-        .options(selectinload(CorporatePaymentLink.invoice), selectinload(CorporatePaymentLink.company))
-        .filter(CorporatePaymentLink.id == link_record_id)
-        .with_for_update()
-        .first()
-    )
+    link_row = _lock_invoice_then_link(db, link_record_id=link_record_id)
     if not link_row:
         raise HTTPException(status_code=404, detail="Corporate payment link record not found")
 
@@ -932,7 +951,7 @@ def initiate_corporate_refund(
     if refund_amt <= Decimal("0.00") or refund_amt > base_amt:
         raise HTTPException(status_code=400, detail="Refund amount must be > 0 and <= paid amount")
 
-    refund_id = f"CREF_{link_row.link_id[-10:]}_{uuid.uuid4().hex[:6].upper()}"
+    refund_id = f"CREF_{link_row.link_id[-8:]}_{uuid.uuid4().hex[:10].upper()}"
     try:
         gw_ref = cashfree_gateway.create_refund(
             order_id=link_row.cashfree_order_id,

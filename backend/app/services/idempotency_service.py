@@ -38,6 +38,8 @@ def compute_request_hash(payload: Any, endpoint: str = "") -> str:
 
 
 def _serialize_json_safe(val: Any) -> Any:
+    if hasattr(val, "model_dump"):
+        return val.model_dump(mode="json")
     return json.loads(json.dumps(val, default=str))
 
 

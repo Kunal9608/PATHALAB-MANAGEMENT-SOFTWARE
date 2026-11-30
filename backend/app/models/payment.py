@@ -133,6 +133,7 @@ class PaymentAttempt(Base):
             "cf_payment_id",
             unique=True,
             postgresql_where=text("cf_payment_id IS NOT NULL"),
+            sqlite_where=text("cf_payment_id IS NOT NULL"),
         ),
         Index(
             "uq_payment_attempts_active_draft",
@@ -140,6 +141,7 @@ class PaymentAttempt(Base):
             "registration_draft_id",
             unique=True,
             postgresql_where=text("status IN ('CREATED', 'PENDING')"),
+            sqlite_where=text("status IN ('CREATED', 'PENDING')"),
         ),
         Index(
             "uq_payment_attempts_success_draft",
@@ -147,6 +149,7 @@ class PaymentAttempt(Base):
             "registration_draft_id",
             unique=True,
             postgresql_where=text("status = 'SUCCESS' AND overpayment_flag = false"),
+            sqlite_where=text("status = 'SUCCESS' AND overpayment_flag = 0"),
         ),
         Index("idx_payment_attempts_draft_created", "clinic_id", "registration_draft_id", "created_at"),
         Index(

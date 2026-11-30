@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import String, case, cast, func, or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
@@ -271,6 +272,13 @@ def _queue_refund_whatsapp(
 
 def _q2(val: Any) -> Decimal:
     return Decimal(str(val or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    """Normalize naive timestamps (e.g., from SQLite) to UTC-aware datetimes."""
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
 
 
 def _acquire_draft_lock(db: Session, clinic_id: uuid.UUID, draft_id: str) -> None:
@@ -707,6 +715,49 @@ def _reconcile_locked_attempt(
     return attempt
 
 
+def _save_new_attempt_or_reuse_on_race(
+    db: Session,
+    attempt: PaymentAttempt,
+    *,
+    clinic_id: uuid.UUID,
+    draft_id: str,
+    current_user,
+    audit_event: str,
+    audit_after: Dict[str, Any],
+) -> CashfreePaymentResponse:
+    """Persist new PaymentAttempt atomically; on concurrent unique-constraint race, reuse winning row."""
+    try:
+        db.add(attempt)
+        db.flush()
+        audit_service.log(
+            db,
+            audit_event,
+            actor_user_id=current_user.id,
+            entity_type="payment_attempt",
+            entity_id=attempt.id,
+            after=audit_after,
+        )
+        db.commit()
+        db.refresh(attempt)
+        return _to_response(attempt, reused=False)
+    except IntegrityError as exc:
+        db.rollback()
+        winner = (
+            db.query(PaymentAttempt)
+            .filter(
+                PaymentAttempt.clinic_id == clinic_id,
+                PaymentAttempt.registration_draft_id == draft_id,
+                PaymentAttempt.status.in_(("SUCCESS", "CREATED", "PENDING")),
+            )
+            .order_by(PaymentAttempt.created_at.desc())
+            .first()
+        )
+        if winner is not None:
+            _authorize_attempt_access(winner, current_user, db=db)
+            return _to_response(winner, reused=True)
+        raise HTTPException(status_code=409, detail="Concurrent payment creation conflict. Please retry.") from exc
+
+
 def create_or_reuse_upi_order(
     db: Session,
     payload: CashfreeOrderRequest,
@@ -769,6 +820,14 @@ def create_or_reuse_upi_order(
         .with_for_update()
         .all()
     )
+    if existing_attempts:
+        role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", ""))
+        scope_val = getattr(getattr(current_user, "view_scope", None), "value", getattr(current_user, "view_scope", "own"))
+        if role_val != "admin" and scope_val != "all" and any(a.cashier_user_id != current_user.id for a in existing_attempts):
+            raise HTTPException(
+                status_code=403,
+                detail="This registration draft belongs to another staff session.",
+            )
 
     primary_success = next(
         (a for a in existing_attempts if a.status == "SUCCESS" and not a.overpayment_flag),
@@ -791,9 +850,9 @@ def create_or_reuse_upi_order(
 
     if active_attempt is not None:
         needs_reconcile = (
-            (active_attempt.expires_at and active_attempt.expires_at <= now)
+            (active_attempt.expires_at and _as_utc(active_attempt.expires_at) <= now)
             or not active_attempt.last_verified_at
-            or (now - active_attempt.last_verified_at).total_seconds() >= 4
+            or (now - _as_utc(active_attempt.last_verified_at)).total_seconds() >= 4
         )
         if needs_reconcile:
             _reconcile_locked_attempt(db, active_attempt, actor_user_id=current_user.id)
@@ -803,7 +862,7 @@ def create_or_reuse_upi_order(
                 return _to_response(active_attempt, reused=True)
 
         if active_attempt.status in ("CREATED", "PENDING"):
-            if active_attempt.bill_hash == bill_hash and (not active_attempt.expires_at or active_attempt.expires_at > now):
+            if active_attempt.bill_hash == bill_hash and (not active_attempt.expires_at or _as_utc(active_attempt.expires_at) > now):
                 db.commit()
                 return _to_response(active_attempt, reused=True)
 
@@ -839,7 +898,7 @@ def create_or_reuse_upi_order(
 
     # 3. Create new Cashfree order
     next_revision = max((a.invoice_revision for a in existing_attempts), default=0) + 1
-    order_id = f"AKR{now.strftime('%y%m%d')}_{uuid.uuid4().hex[:14].upper()}"
+    order_id = f"AKR{now.strftime('%y%m%d')}_{uuid.uuid4().hex[:18].upper()}"
     expiry_mins = max(15, int(settings.CASHFREE_ORDER_EXPIRY_MINUTES or 30))
     expires_at = now + timedelta(minutes=expiry_mins)
     expiry_iso = expires_at.astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat(timespec="seconds")
@@ -866,7 +925,7 @@ def create_or_reuse_upi_order(
             return_url=None,
             notify_url=notify_url,
             expiry_iso=expiry_iso,
-            idempotency_key=f"ord-{bill_hash[:16]}-r{next_revision}",
+            idempotency_key=f"ord-{bill_hash[:28]}-r{next_revision}",
         )
     except cashfree_gateway.CashfreeGatewayError as gw_err:
         raise HTTPException(status_code=gw_err.status_code, detail=gw_err.message)
@@ -900,16 +959,14 @@ def create_or_reuse_upi_order(
         expires_at=expires_at,
         last_verified_at=now,
     )
-    db.add(attempt)
-    db.flush()
-
-    audit_service.log(
+    return _save_new_attempt_or_reuse_on_race(
         db,
-        "payment.order_created",
-        actor_user_id=current_user.id,
-        entity_type="payment_attempt",
-        entity_id=attempt.id,
-        after={
+        attempt,
+        clinic_id=clinic_id,
+        draft_id=payload.registration_draft_id,
+        current_user=current_user,
+        audit_event="payment.order_created",
+        audit_after={
             "order_id": attempt.cashfree_order_id,
             "draft_id": attempt.registration_draft_id,
             "amount": str(payable_amt),
@@ -917,9 +974,6 @@ def create_or_reuse_upi_order(
             "env": settings.CASHFREE_ENV,
         },
     )
-    db.commit()
-    db.refresh(attempt)
-    return _to_response(attempt, reused=False)
 
 
 def get_payment_status(
@@ -963,6 +1017,11 @@ def get_draft_payment_state(
     )
     if not attempts:
         return CashfreeDraftStatusResponse(has_attempt=False, blocks_cash_payment=False)
+
+    role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", ""))
+    scope_val = getattr(getattr(current_user, "view_scope", None), "value", getattr(current_user, "view_scope", "own"))
+    if role_val != "admin" and scope_val != "all" and any(a.cashier_user_id != current_user.id for a in attempts):
+        raise HTTPException(status_code=403, detail="This registration draft belongs to another staff session.")
 
     changed = False
     for att in attempts:
@@ -1064,7 +1123,7 @@ def initiate_refund(
     if refund_amt <= 0 or refund_amt > _q2(attempt.amount):
         raise HTTPException(status_code=400, detail="Refund amount must be > 0 and <= paid amount")
 
-    refund_id = f"REF_{attempt.cashfree_order_id[-12:]}_{uuid.uuid4().hex[:8].upper()}"
+    refund_id = f"REF_{attempt.cashfree_order_id[-12:]}_{uuid.uuid4().hex[:10].upper()}"
     try:
         gw_ref = cashfree_gateway.create_refund(
             order_id=attempt.cashfree_order_id,
@@ -1151,7 +1210,7 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
     body_digest = hashlib.sha256(raw_body).hexdigest()[:16]
     event_key = f"{event_type}:{order_id}:{cf_payment_id or refund.get('refund_id') or 'none'}:{body_digest}"
 
-    # Atomic deduplication insert
+    # Atomic deduplication insert (allows safe reclaim only if an earlier delivery failed)
     try:
         if db.bind and db.bind.dialect.name != "sqlite":
             inserted = db.execute(
@@ -1159,7 +1218,10 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
                     "INSERT INTO payment_webhook_events "
                     "(id, provider, event_key, event_type, cashfree_order_id, cf_payment_id, signature_verified, processing_status, payload) "
                     "VALUES (gen_random_uuid(), 'cashfree', :ek, :et, :oid, :pid, true, 'processing', CAST(:pl AS jsonb)) "
-                    "ON CONFLICT (event_key) DO NOTHING RETURNING id"
+                    "ON CONFLICT (event_key) DO UPDATE "
+                    "SET processing_status = 'processing', processed_at = NULL "
+                    "WHERE payment_webhook_events.processing_status = 'failed' "
+                    "RETURNING id"
                 ),
                 {
                     "ek": event_key,
@@ -1175,30 +1237,65 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
         else:
             existing_wh = db.query(PaymentWebhookEvent).filter(PaymentWebhookEvent.event_key == event_key).first()
             if existing_wh is not None:
-                return {"status": "duplicate_ignored", "order_id": order_id, "event_type": event_type}
-            wh_event = PaymentWebhookEvent(
-                event_key=event_key,
-                event_type=event_type,
-                cashfree_order_id=order_id,
-                cf_payment_id=cf_payment_id,
-                signature_verified=True,
-                processing_status="processing",
-                payload=payload,
-            )
-            db.add(wh_event)
-            db.flush()
+                if existing_wh.processing_status != "failed":
+                    return {"status": "duplicate_ignored", "order_id": order_id, "event_type": event_type}
+                existing_wh.processing_status = "processing"
+                existing_wh.processed_at = None
+                wh_event = existing_wh
+                db.flush()
+            else:
+                wh_event = PaymentWebhookEvent(
+                    event_key=event_key,
+                    event_type=event_type,
+                    cashfree_order_id=order_id,
+                    cf_payment_id=cf_payment_id,
+                    signature_verified=True,
+                    processing_status="processing",
+                    payload=payload,
+                )
+                db.add(wh_event)
+                db.flush()
     except Exception:
         db.rollback()
         raise HTTPException(status_code=503, detail="Temporary database error recording webhook")
 
     if event_type == "PAYMENT_LINK_EVENT":
         from backend.app.services import corporate_payment_link_service
-        corp_res = corporate_payment_link_service.process_corporate_link_webhook_event(db, payload)
+        try:
+            corp_res = corporate_payment_link_service.process_corporate_link_webhook_event(db, payload)
+        except Exception as exc:
+            db.rollback()
+            try:
+                failed_ev = db.query(PaymentWebhookEvent).filter(PaymentWebhookEvent.event_key == event_key).first()
+                if failed_ev:
+                    failed_ev.processing_status = "failed"
+                    db.commit()
+            except Exception:
+                db.rollback()
+            raise HTTPException(status_code=503, detail="Temporary error processing corporate payment webhook") from exc
         if wh_event:
-            wh_event.processing_status = corp_res.get("status", "processed")
-            wh_event.processed_at = datetime.now(timezone.utc)
-            db.commit()
+            wh_event = db.query(PaymentWebhookEvent).filter(PaymentWebhookEvent.event_key == event_key).first()
+            if wh_event:
+                wh_event.processing_status = corp_res.get("status", "processed")
+                wh_event.processed_at = datetime.now(timezone.utc)
+                db.commit()
         return corp_res
+
+    # Peek patient_id/draft_id first so locks always acquire in canonical Patient -> Draft -> PaymentAttempt order
+    att_peek = (
+        db.query(
+            PaymentAttempt.id,
+            PaymentAttempt.patient_id,
+            PaymentAttempt.clinic_id,
+            PaymentAttempt.registration_draft_id,
+        )
+        .filter(PaymentAttempt.cashfree_order_id == order_id)
+        .first()
+    )
+    if att_peek:
+        if att_peek.patient_id:
+            db.query(Patient).filter(Patient.id == att_peek.patient_id).with_for_update().first()
+        _acquire_draft_lock(db, att_peek.clinic_id, att_peek.registration_draft_id)
 
     attempt = (
         db.query(PaymentAttempt)
@@ -1410,9 +1507,9 @@ def create_or_reuse_patient_due_order(
     now = datetime.now(timezone.utc)
     if active_attempt is not None:
         needs_reconcile = (
-            (active_attempt.expires_at and active_attempt.expires_at <= now)
+            (active_attempt.expires_at and _as_utc(active_attempt.expires_at) <= now)
             or not active_attempt.last_verified_at
-            or (now - active_attempt.last_verified_at).total_seconds() >= 4
+            or (now - _as_utc(active_attempt.last_verified_at)).total_seconds() >= 4
         )
         if needs_reconcile:
             _reconcile_locked_attempt(db, active_attempt, actor_user_id=current_user.id)
@@ -1422,7 +1519,7 @@ def create_or_reuse_patient_due_order(
                 return _to_response(active_attempt, reused=True)
 
         if active_attempt.status in ("CREATED", "PENDING"):
-            if active_attempt.bill_hash == bill_hash and (not active_attempt.expires_at or active_attempt.expires_at > now):
+            if active_attempt.bill_hash == bill_hash and (not active_attempt.expires_at or _as_utc(active_attempt.expires_at) > now):
                 db.commit()
                 return _to_response(active_attempt, reused=True)
 
@@ -1455,7 +1552,7 @@ def create_or_reuse_patient_due_order(
             db.flush()
 
     next_revision = max((a.invoice_revision for a in existing_attempts), default=0) + 1
-    order_id = f"AKRD{now.strftime('%y%m%d')}_{uuid.uuid4().hex[:13].upper()}"
+    order_id = f"AKRD{now.strftime('%y%m%d')}_{uuid.uuid4().hex[:18].upper()}"
     expiry_mins = max(15, int(settings.CASHFREE_ORDER_EXPIRY_MINUTES or 30))
     expires_at = now + timedelta(minutes=expiry_mins)
     expiry_iso = expires_at.astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat(timespec="seconds")
@@ -1480,7 +1577,7 @@ def create_or_reuse_patient_due_order(
             return_url=None,
             notify_url=notify_url,
             expiry_iso=expiry_iso,
-            idempotency_key=f"due-ord-{bill_hash[:16]}-r{next_revision}",
+            idempotency_key=f"due-ord-{bill_hash[:28]}-r{next_revision}",
         )
     except cashfree_gateway.CashfreeGatewayError as gw_err:
         raise HTTPException(status_code=gw_err.status_code, detail=gw_err.message)
@@ -1516,16 +1613,14 @@ def create_or_reuse_patient_due_order(
         expires_at=expires_at,
         last_verified_at=now,
     )
-    db.add(attempt)
-    db.flush()
-
-    audit_service.log(
+    return _save_new_attempt_or_reuse_on_race(
         db,
-        "payment.due_order_created",
-        actor_user_id=current_user.id,
-        entity_type="payment_attempt",
-        entity_id=attempt.id,
-        after={
+        attempt,
+        clinic_id=clinic_id,
+        draft_id=draft_id,
+        current_user=current_user,
+        audit_event="payment.due_order_created",
+        audit_after={
             "patient_id": str(patient.id),
             "patient_code": patient.patient_code,
             "order_id": attempt.cashfree_order_id,
@@ -1533,9 +1628,6 @@ def create_or_reuse_patient_due_order(
             "revision": next_revision,
         },
     )
-    db.commit()
-    db.refresh(attempt)
-    return _to_response(attempt, reused=False)
 
 
 def get_patient_due_state(

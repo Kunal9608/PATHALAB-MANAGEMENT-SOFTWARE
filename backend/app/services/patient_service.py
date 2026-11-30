@@ -272,6 +272,7 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
                 raise _HTTPExc(status_code=404, detail="Referenced Cashfree payment attempt was not found")
             if verified_payment_attempt.clinic_id != clinic_id:
                 raise _HTTPExc(status_code=403, detail="Cross-clinic payment attempt rejected")
+            _pay_svc._authorize_attempt_access(verified_payment_attempt, caller_user, db=db)
             if verified_payment_attempt.status in ("CREATED", "PENDING") and _cfg.cashfree_configured:
                 _pay_svc._reconcile_locked_attempt(db, verified_payment_attempt, actor_user_id=current_user_id)
             if verified_payment_attempt.status != "SUCCESS":

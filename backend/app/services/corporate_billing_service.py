@@ -177,26 +177,38 @@ def generate_concurrency_safe_invoice_number(db: Session, target_date: Optional[
     """
     fy = get_current_financial_year(target_date)
 
-    # Acquire row lock on sequence record for this FY
-    seq_row = db.query(CorporateInvoiceSequence).filter(
-        CorporateInvoiceSequence.financial_year == fy
-    ).with_for_update().first()
+    try:
+        from sqlalchemy import text
+        next_num = db.execute(
+            text(
+                "INSERT INTO corporate_invoice_sequences (financial_year, current_number, updated_at) "
+                "VALUES (:fy, 1, now()) "
+                "ON CONFLICT (financial_year) DO UPDATE "
+                "SET current_number = corporate_invoice_sequences.current_number + 1, updated_at = now() "
+                "RETURNING current_number"
+            ),
+            {"fy": fy},
+        ).scalar()
+    except Exception:
+        # Dialect fallback for SQLite unit tests
+        seq_row = db.query(CorporateInvoiceSequence).filter(
+            CorporateInvoiceSequence.financial_year == fy
+        ).with_for_update().first()
 
-    if not seq_row:
-        # First invoice of this financial year
-        seq_row = CorporateInvoiceSequence(
-            financial_year=fy,
-            current_number=1,
-            updated_at=datetime.now(timezone.utc)
-        )
-        db.add(seq_row)
-        db.flush()
-        next_num = 1
-    else:
-        seq_row.current_number += 1
-        seq_row.updated_at = datetime.now(timezone.utc)
-        db.flush()
-        next_num = seq_row.current_number
+        if not seq_row:
+            seq_row = CorporateInvoiceSequence(
+                financial_year=fy,
+                current_number=1,
+                updated_at=datetime.now(timezone.utc)
+            )
+            db.add(seq_row)
+            db.flush()
+            next_num = 1
+        else:
+            seq_row.current_number += 1
+            seq_row.updated_at = datetime.now(timezone.utc)
+            db.flush()
+            next_num = seq_row.current_number
 
     return f"ADC/CB/{fy}/{next_num:04d}"
 

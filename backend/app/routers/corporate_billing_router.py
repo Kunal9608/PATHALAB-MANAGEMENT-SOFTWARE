@@ -501,6 +501,12 @@ def _build_invoice_response(inv) -> InvoiceResponseSchema:
         _build_email_log_response(l, l.sender.name if getattr(l, "sender", None) else None)
         for l in (inv.email_logs or [])
     ]
+    ref_info = cb_service.summarize_invoice_refund(
+        getattr(inv, "payment_links", None),
+        grand_total=inv.grand_total,
+        paid_amount=inv.paid_amount,
+        inv_status=inv.status,
+    )
 
     return InvoiceResponseSchema(
         id=inv.id,
@@ -544,6 +550,10 @@ def _build_invoice_response(inv) -> InvoiceResponseSchema:
         cancelled_by_name=inv.canceller.name if getattr(inv, "canceller", None) else None,
         cancelled_at=inv.cancelled_at,
         cancellation_reason=inv.cancellation_reason,
+        refund_type=ref_info["refund_type"],
+        refund_status=ref_info["refund_status"],
+        refund_amount=ref_info["refund_amount"],
+        refund_reason=ref_info["refund_reason"],
         created_at=inv.created_at,
         updated_at=inv.updated_at,
         company=inv.company,

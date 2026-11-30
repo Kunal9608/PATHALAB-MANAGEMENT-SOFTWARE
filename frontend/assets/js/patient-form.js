@@ -372,7 +372,7 @@ const PatientForm = (() => {
       banner.innerHTML = `
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
           <div>
-            <strong style="color:#10b981;">✓ UPI Payment Already Completed (${formatCurrency(att.amount)})</strong>
+            <strong style="color:#10b981;display:inline-flex;align-items:center;gap:5px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>UPI Payment Already Completed (${formatCurrency(att.amount)})</strong>
             <div class="text-xs text-muted" style="margin-top:2px;">Order ${escapeHtml(att.cashfree_order_id)} is already paid via UPI. Do not collect Cash again.</div>
           </div>
           <button type="button" id="btn-switch-verified-upi" class="btn btn-sm btn-primary">Use Verified UPI Payment</button>
@@ -415,7 +415,7 @@ const PatientForm = (() => {
     qrEl.innerHTML = `
       <div style="max-width:440px;margin:0 auto;padding:18px;border-radius:var(--radius-md);background:rgba(16,185,129,0.10);border:1.5px solid rgba(16,185,129,0.45);text-align:left;">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
-          <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#10b981;color:#fff;font-weight:700;">✓</span>
+          <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#10b981;color:#fff;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg></span>
           <div>
             <div style="font-size:15px;font-weight:700;color:#10b981;">Payment Successful</div>
             <div class="text-xs text-muted">Verified by Cashfree Payment Gateway</div>
@@ -521,7 +521,7 @@ const PatientForm = (() => {
         const qrEl = document.getElementById('qr-code-canvas');
         if (updated.status === 'SUCCESS') {
           if (qrEl) renderSuccessCard(qrEl, updated);
-          Toast.show('✓ UPI payment confirmed!', 'success', 4000);
+          Toast.show('UPI payment confirmed!', 'success', 4000);
         } else if (updated.status === 'EXPIRED') {
           if (qrEl) renderTerminalOrErrorCard(qrEl, 'UPI QR Expired', `Order ${updated.cashfree_order_id} expired without confirmed payment.`, 'warning', true, true);
         } else if (updated.status === 'FAILED') {
@@ -1132,7 +1132,10 @@ const PatientForm = (() => {
     const popular = allTests.slice(0, 8);
     container.innerHTML = popular.map(t => {
       const isSelected = selectedTests.has(String(t.id));
-      return `<div class="popular-chip ${isSelected ? 'selected' : ''}" data-id="${t.id}">${isSelected ? '✓ ' : '+ '}${escapeHtml(t.name)} (₹${t.price})</div>`;
+      const chipIcon = isSelected
+        ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:4px" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>'
+        : '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:4px" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+      return `<div class="popular-chip ${isSelected ? 'selected' : ''}" data-id="${t.id}">${chipIcon}${escapeHtml(t.name)} (₹${t.price})</div>`;
     }).join('');
 
     container.querySelectorAll('.popular-chip').forEach(chip => {

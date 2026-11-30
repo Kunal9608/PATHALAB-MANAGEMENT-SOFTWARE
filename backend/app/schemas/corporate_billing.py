@@ -406,6 +406,11 @@ class InvoiceResponseSchema(BaseModel):
     cancelled_at: Optional[datetime] = None
     cancellation_reason: Optional[str] = None
 
+    refund_type: Optional[str] = None  # "full" | "partial"
+    refund_status: Optional[str] = None
+    refund_amount: Optional[Decimal] = None
+    refund_reason: Optional[str] = None
+
     created_at: datetime
     updated_at: datetime
 
@@ -431,6 +436,11 @@ class InvoiceListItemSchema(BaseModel):
     outstanding_amount: Decimal
     status: str
     email_status: Optional[str] = None
+    cancellation_reason: Optional[str] = None
+    refund_type: Optional[str] = None  # "full" | "partial"
+    refund_status: Optional[str] = None
+    refund_amount: Optional[Decimal] = None
+    refund_reason: Optional[str] = None
     created_by_name: Optional[str] = None
     created_at: datetime
 

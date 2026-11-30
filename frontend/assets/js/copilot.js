@@ -359,7 +359,7 @@ const Copilot = (() => {
       const copilotBtn = document.createElement('button');
       copilotBtn.className = 'ask-ai-badge';
       copilotBtn.setAttribute('aria-label', 'Open AI Copilot');
-      copilotBtn.innerHTML = `Ask AI ✨`;
+      copilotBtn.innerHTML = `Ask AI <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-left:3px" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>`;
       copilotBtn.addEventListener('click', toggleDrawer);
       topbarRight.appendChild(copilotBtn);
     }

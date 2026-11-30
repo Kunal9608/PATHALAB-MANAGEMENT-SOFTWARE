@@ -131,23 +131,29 @@ def _sync_patient_on_refund(
         patient.refunded_amount = float(_q2(prev_refunded + refund_amt))
         reg_meta["patient_refund_applied"] = True
         reg_meta["patient_refund_deducted"] = str(deduct)
+        reg_meta["patient_refund_added"] = str(refund_amt)
         if cancel_order is not None:
             reg_meta["cancel_order_requested"] = bool(cancel_order)
-        attempt.registration_payload = reg_meta
     else:
         new_paid = _q2(patient.amount_paid or 0)
 
+    is_full_attempt_refund = refund_amt >= _q2(attempt.amount) and _q2(attempt.amount) > Decimal("0.00")
+    is_partial_attempt_refund = refund_amt < _q2(attempt.amount)
     eff_cancel = cancel_order if cancel_order is not None else reg_meta.get("cancel_order_requested")
-    should_cancel = bool(eff_cancel) or (
-        eff_cancel is None
-        and (
-            _is_cancellation_refund_reason(refund_reason)
-            or (new_paid <= Decimal("0.00") and float(patient.total_amount or 0) > 0)
+    should_cancel = (
+        eff_cancel is True
+        or (new_paid <= Decimal("0.00") and float(patient.total_amount or 0) > 0)
+        or (
+            eff_cancel is not False
+            and not is_partial_attempt_refund
+            and (is_full_attempt_refund or _is_cancellation_refund_reason(refund_reason))
         )
     )
 
     curr_status = patient.status.value if hasattr(patient.status, "value") else str(patient.status or "")
     if should_cancel and curr_status != "cancelled":
+        reg_meta["previous_patient_status"] = curr_status
+        reg_meta["cancelled_by_refund"] = True
         patient.status = PatientStatusEnum.cancelled
         db.add(
             PatientStatusHistory(
@@ -159,10 +165,12 @@ def _sync_patient_on_refund(
                     "cf_refund_id": attempt.cf_refund_id,
                     "refund_amount": str(refund_amt),
                     "refund_status": refund_state,
+                    "refund_type": "full" if (is_full_attempt_refund or new_paid <= Decimal("0.00")) else "partial",
                     "reason": refund_reason,
                 },
             )
         )
+    attempt.registration_payload = reg_meta
     patient.updated_at = now
 
     try:
@@ -172,6 +180,55 @@ def _sync_patient_on_refund(
     except Exception:
         pass
     return patient
+
+
+def _restore_patient_on_failed_refund(
+    db: Session,
+    attempt: PaymentAttempt,
+    r_status: str,
+    *,
+    actor_user_id: Optional[uuid.UUID],
+) -> None:
+    """Restore PaymentAttempt and linked Patient balances/status if a Cashfree refund FAILS or CANCELS."""
+    norm = str(r_status or "").upper()
+    if norm not in ("FAILED", "CANCELLED"):
+        return
+    transition_payment_status(attempt, "SUCCESS")
+    attempt.refund_status = norm
+
+    if attempt.patient_id:
+        patient = (
+            db.query(Patient)
+            .filter(Patient.id == attempt.patient_id, Patient.deleted_at.is_(None))
+            .with_for_update()
+            .first()
+        )
+        if patient:
+            reg_meta = dict(attempt.registration_payload or {})
+            if reg_meta.get("patient_refund_applied") is True:
+                deduct = _q2(reg_meta.get("patient_refund_deducted") or 0)
+                added = _q2(reg_meta.get("patient_refund_added") or attempt.refund_amount or 0)
+                patient.amount_paid = float(_q2(_q2(patient.amount_paid or 0) + deduct))
+                patient.refunded_amount = float(max(Decimal("0.00"), _q2(_q2(getattr(patient, "refunded_amount", 0) or 0) - added)))
+                reg_meta["patient_refund_applied"] = False
+            if reg_meta.get("cancelled_by_refund") and reg_meta.get("previous_patient_status"):
+                prev_st = str(reg_meta["previous_patient_status"])
+                try:
+                    patient.status = PatientStatusEnum(prev_st)
+                except ValueError:
+                    patient.status = PatientStatusEnum.sample_collected
+                reg_meta["cancelled_by_refund"] = False
+            patient.refund_status = norm
+            if float(patient.refunded_amount or 0) <= 0:
+                patient.refund_reason = None
+            attempt.registration_payload = reg_meta
+            patient.updated_at = datetime.now(timezone.utc)
+            try:
+                from backend.app.core import copilot_cache
+                if patient.patient_code:
+                    copilot_cache.invalidate_patient_sync(str(patient.patient_code))
+            except Exception:
+                pass
 
 
 def _queue_refund_whatsapp(
@@ -567,6 +624,8 @@ def _reconcile_locked_attempt(
                 )
                 _sync_patient_on_refund(db, attempt, actor_user_id=actor_user_id or attempt.cashier_user_id)
                 _queue_refund_whatsapp(db, attempt, "SUCCESS", reason=attempt.refund_reason)
+            elif r_status in ("FAILED", "CANCELLED") and attempt.status == "REFUND_PENDING":
+                _restore_patient_on_failed_refund(db, attempt, r_status, actor_user_id=actor_user_id or attempt.cashier_user_id)
         return attempt
 
     try:
@@ -1161,14 +1220,24 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
             )
             if corp_link:
                 r_status = str(refund.get("refund_status") or "").upper()
-                corp_link.refund_status = r_status or corp_link.refund_status
-                corp_link.cf_refund_id = str(refund.get("cf_refund_id") or corp_link.cf_refund_id or "") or None
-                if r_status == "SUCCESS" and corp_link.status in ("PAID", "REFUND_PENDING"):
-                    corp_link.status = "REFUNDED"
+                r_arn = str(refund.get("refund_arn") or refund.get("bank_reference") or "") or None
+                corporate_payment_link_service.apply_corporate_refund_status_locked(
+                    db,
+                    corp_link,
+                    r_status=r_status,
+                    refund_id=refund.get("refund_id"),
+                    cf_refund_id=refund.get("cf_refund_id"),
+                    refund_amount=refund.get("refund_amount"),
+                    refund_arn=r_arn,
+                    refund_reason=refund.get("refund_note"),
+                    source="webhook",
+                )
                 if wh_event:
                     wh_event.processing_status = "processed"
                     wh_event.processed_at = datetime.now(timezone.utc)
                 db.commit()
+                from backend.app.services import corporate_email_service
+                corporate_email_service.flush_all_corporate_emails(db)
                 return {"status": "processed", "order_id": order_id, "link_status": corp_link.status}
         if wh_event:
             wh_event.processing_status = "unmatched"
@@ -1235,6 +1304,8 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
                 after={"order_id": order_id, "refund_id": attempt.refund_id, "cf_refund_id": attempt.cf_refund_id},
             )
             _queue_refund_whatsapp(db, attempt, "SUCCESS", reason=attempt.refund_reason)
+        elif r_status in ("FAILED", "CANCELLED") and attempt.status == "REFUND_PENDING":
+            _restore_patient_on_failed_refund(db, attempt, r_status, actor_user_id=attempt.cashier_user_id)
 
     if wh_event:
         wh_event.processing_status = "review_required" if attempt.status == "REQUIRES_REVIEW" else "processed"

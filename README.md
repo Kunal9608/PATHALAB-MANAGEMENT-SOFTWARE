@@ -44,8 +44,8 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 
 ### Reactive Live-Update & PWA Shell
 - **Zero-Refresh Live Data Sync:** [`api-client.js`](frontend/assets/js/api-client.js) invalidates domain-prefixed response caches on every mutation (`POST`/`PUT`/`PATCH`/`DELETE`) and dispatches `akriti:data-mutated`, while [`table.js`](frontend/assets/js/table.js) automatically queues and re-fetches active tables and panels without `F5`.
-- **Responsive Modals & Notifications:** Shared [`modal.js`](frontend/assets/js/modal.js) (`Modal.confirm`, `720p`-safe scrollable bodies, `Esc`/backdrop dismiss), [`toast.js`](frontend/assets/js/toast.js), and [`skeleton.css`](frontend/assets/css/skeleton.css) loading placeholders.
-- **Installable PWA:** [`manifest.json`](frontend/manifest.json), [`service-worker.js`](frontend/service-worker.js) (`akriti-v13` cache lifecycle), and [`offline.html`](frontend/offline.html) fallback.
+- **Responsive Modals, Tables & Notifications:** Shared [`modal.js`](frontend/assets/js/modal.js) (`Modal.confirm`, `720p`-safe & Android-safe scrollable bodies, `Esc`/backdrop dismiss), [`toast.js`](frontend/assets/js/toast.js), [`skeleton.css`](frontend/assets/css/skeleton.css) loading placeholders, and Android/mobile responsive layout tuning ([`layout.css`](frontend/assets/css/layout.css), [`components.css`](frontend/assets/css/components.css)) while preserving every data table as a native `<table>`.
+- **Installable PWA:** [`manifest.json`](frontend/manifest.json), [`service-worker.js`](frontend/service-worker.js) (`akriti-v17` cache lifecycle), and [`offline.html`](frontend/offline.html) fallback.
 
 ---
 
@@ -82,7 +82,7 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 - **Structured Clinical Entry, PDF Generation & Malware Defense:**
   - Parameter-wise diagnostic result entry (`POST /api/v1/reports/{patient_id}/entry`), per-test file attachments (`test-attachment/{test_id}`), and automated diagnostic report PDFs ([`pdf_generator.py`](backend/app/services/pdf_generator.py), [`structured_report_pdf.py`](backend/app/services/structured_report_pdf.py)) with embedded authenticity QR verification (`GET /api/v1/reports/verify/{report_id}`).
   - **Upload Security Gate ([`upload_security.py`](backend/app/core/upload_security.py)):** Magic-byte validation, path-traversal sanitization, compressed PDF `/FlateDecode` JavaScript/Launch/URI inspection via **PyMuPDF (`fitz`)** & **`pikepdf`**, optional fail-closed **ClamAV** `INSTREAM` scanning (`CLAMAV_REQUIRED_IN_PROD=true`), and S3 (`joy.services`) or local storage with compensating rollback.
-  - **Cancelled Patient Protection:** Cancelled/refunded patients display a high-contrast solid red `Cancelled` badge (`.badge-danger-solid`) and block result entry, report download, and WhatsApp dispatch.
+  - **Full vs. Partial Patient Refunds:** Full refund initiation/completion automatically cancels the patient record (`is_cancelled=True`, blocking result entry, report download, and WhatsApp dispatch with high-contrast `.badge-danger-solid` badges), while partial refunds retain active status with explicit **Partial Refund** badges and recorded reasons across Patient Overview and Track Payments (automatically restored on failed refunds).
 
 ---
 
@@ -90,9 +90,9 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 > **Pages:** [`admin/payments.html`](frontend/admin/payments.html) · [`admin/revenue.html`](frontend/admin/revenue.html) · [`admin/expenses.html`](frontend/admin/expenses.html) · [`admin/dashboard.html`](frontend/admin/dashboard.html)
 
 - **Unified Cashfree Transactions Workbench (`admin/payments.html`):**
-  - Separate tabs for **Patient UPI Orders** and **Corporate Payment Links** with status filters (`CREATED`, `PENDING`, `SUCCESS`, `REFUND_PENDING`, `REFUNDED`, `FAILED`, `EXPIRED`, `CANCELLED`).
+  - Separate tabs for **Patient UPI Orders** and **Corporate Payment Links** with Obsidian Dark & Clinical Light token parity, plus status filters (`CREATED`, `PENDING`, `SUCCESS`, `REFUND_PENDING`, `REFUNDED`, `FAILED`, `EXPIRED`, `CANCELLED`).
   - One-click **Bulk Sync Pending** (`sync-pending`), individual **Reconcile** / **Cancel**, and bounded **CSV Export**.
-  - **Full & Partial Cashfree Refunds:** `720p`-pinned scrollable refund modal (`POST /api/payments/{payment_id}/refund`) with quick-select reasons, optional full test cancellation + report-release block (`g8c9d0e1f2a3`), and webhook-driven `REFUND_PENDING -> REFUNDED` completion + WhatsApp refund notification.
+  - **Full & Partial Cashfree Refunds:** Scrollable refund modal (`POST /api/payments/{payment_id}/refund`) with quick-select reasons, automatic full/partial refund accounting, failed-refund balance restoration, and webhook-driven `REFUND_PENDING -> REFUNDED` completion + automated WhatsApp/email refund notifications.
 - **Revenue, Expenses & Admin Dashboard:**
   - Exact `Numeric` / `Decimal` (`ROUND_HALF_UP`) accounting — zero floating-point drift.
   - Cash vs UPI payment split charts, daily revenue & expense trend charts, expense categorization CRUD (`admin/expenses.html`), and 15-day bounded financial CSV exports.
@@ -100,14 +100,15 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 ---
 
 ### 4. Corporate & Government Bulk Billing
-> **Pages:** [`admin/corporate-billing.html`](frontend/admin/corporate-billing.html) · [`admin/corporate-payment-status.html`](frontend/admin/corporate-payment-status.html) · **Router:** [`corporate_billing_router.py`](backend/app/routers/corporate_billing_router.py)
+> **Page:** [`admin/corporate-billing.html`](frontend/admin/corporate-billing.html) · **Router:** [`corporate_billing_router.py`](backend/app/routers/corporate_billing_router.py)
 
 - **Organizations & Camp Work Orders:** Maintain corporate/government clients (encrypted sensitive company fields via `c4d5e6f7a8b9`), PIN-code auto-lookup (`/pincode/{pincode}`), and health-camp work orders.
 - **Full Invoice Lifecycle (`Draft -> Issued -> Cancelled` + `Duplicate`):**
   - Save editable Drafts (`POST /invoices/draft`, `PUT /invoices/{id}/draft`), issue immutable sequential tax invoices (`ADC/CB/{FY}/{SEQ}`), calculate **CGST / SGST / IGST**, and generate branded PDF invoices ([`corporate_pdf_service.py`](backend/app/services/corporate_pdf_service.py)).
-- **Email Dispatch & Cashfree Payment Links:**
-  - Preview and dispatch invoice emails via Brevo ([`corporate_email_service.py`](backend/app/services/corporate_email_service.py)) with delivery logs & retry (`POST /email-logs/{log_id}/retry`).
-  - Generate **Cashfree Corporate Payment Links** (`POST /invoices/{id}/payment-link`, `h9d0e1f2a3b4`), monitor live status (`corporate-payment-status.html`), reconcile, cancel, or issue corporate link refunds.
+- **Cashfree Payment Links & Automated Email Notifications:**
+  - Generate **Cashfree Corporate Payment Links** (`POST /invoices/{id}/payment-link`, `h9d0e1f2a3b4`) without `return_url` redirect — clients stay on Cashfree's own payment-success experience while Cashfree webhooks (`PAYMENT_LINK_EVENT`) and manual/periodic reconciliation settle invoices automatically.
+  - **Automatic Corporate Emails ([`corporate_email_service.py`](backend/app/services/corporate_email_service.py)):** Brevo dispatch with official PDF invoice attachment on invoice send and payment success, plus dedicated branded **Refund Initiated**, **Refund Completed** (with UTR/ARN), and **Refund Failed** emails with delivery logs & retry (`POST /email-logs/{log_id}/retry`).
+  - **Full vs. Partial Corporate Refunds:** Full refunds automatically cancel the corporate invoice (`status="cancelled"`, `cancellation_reason`, `outstanding_amount=0.00`), whereas partial refunds keep the invoice open (`partially_paid`) with clear **Partial Refund** indicators and reasons across Corporate Billing, Invoice Preview, generated PDFs, and Track Payments (`admin/payments.html`). Failed refunds automatically restore pre-refund invoice status and amounts.
 
 ---
 
@@ -142,7 +143,7 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 - **Node.js 20 + Baileys Multi-Device Container (`akriti_whatsapp_service`, port `8005`):**
   - Strictly isolated internal microservice authenticated with timing-safe `WHATSAPP_SERVICE_TOKEN` Bearer verification (`crypto.timingSafeEqual`).
   - Admin Settings QR pairing, live connection status (`GET /api/v1/whatsapp/status`), disconnect, and test-message verification.
-  - Automated transactional messages for patient registration confirmation, OTP login/reset, Cashfree refund updates, and **1-click Diagnostic PDF Report delivery** (with optional WASender external fallback).
+  - Automated transactional messages for patient registration confirmation, OTP login/reset, Cashfree refund updates, and **1-click Diagnostic PDF Report delivery**.
 
 ---
 
@@ -200,13 +201,13 @@ anti pathlab/
 │   ├── schemas/                                   # Pydantic v2 contracts (Decimal finance, Cashfree orders/webhooks)
 │   └── services/                                  # cashfree_gateway, payment_service, corporate_payment_link_service, patient_service, background_jobs, pdf/report/email/whatsapp services
 ├── frontend/
-│   ├── admin/                                     # 17 Admin SPA pages (dashboard, add-patient, patients, payments, corporate-billing, corporate-payment-status, revenue, expenses, doctors, tests, staff, attendance-report, vault, sessions, audit-log, failed-patients, settings)
+│   ├── admin/                                     # 16 Admin SPA pages (dashboard, add-patient, patients, payments, corporate-billing, revenue, expenses, doctors, tests, staff, attendance-report, vault, sessions, audit-log, failed-patients, settings)
 │   ├── staff/                                     # 5 Staff scoped SPA pages (add-patient, patients, failed-patients, tests, settings)
 │   ├── assets/css|js/                             # tokens.css, components.css, theme.js, shell.js, api-client.js, table.js, patient-form.js, cashfree-due-collector.js, offline-queue.js, vault-crypto.js, copilot.js, face-capture.js
 │   ├── attendance-kiosk.html                      # Live biometric face attendance kiosk
 │   ├── profile.html                               # User profile & password management
 │   ├── index.html                                 # Dark/Light Login, OTP & Password Reset
-│   ├── manifest.json & service-worker.js          # PWA lifecycle (`akriti-v13`)
+│   ├── manifest.json & service-worker.js          # PWA lifecycle (`akriti-v17`)
 │   └── offline.html & 404.html
 ├── WHATSAPP/service/                              # Isolated Node.js 20 + Baileys WhatsApp microservice
 ├── Dockerfile                                     # Python 3.11-slim + Node 20 LTS + non-root `appuser`
@@ -229,7 +230,7 @@ Copy [`.env.example`](.env.example) to `.env` in the repository root ([`config.p
 | **Crypto Peppers** | `JWT_SECRET_KEY`, `PASSWORD_PEPPER`, `AADHAAR_PEPPER` | Distinct >= 32-char high-entropy secrets enforced at startup in `ENVIRONMENT=production` |
 | **Cashfree UPI QR** | `CASHFREE_ENV` (`sandbox` \| `production`), `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_API_VERSION` (`2025-01-01`), `CASHFREE_ORDER_EXPIRY_MINUTES` (`30`), `APP_PUBLIC_BASE_URL`, `CASHFREE_WEBHOOK_URL` | Backend-only Cashfree PG v3 credentials (`sandbox.cashfree.com/pg` vs `api.cashfree.com/pg`) |
 | **LLM Providers** | `LLM_PROVIDER`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `OPENAI_API_KEY` | Primary + automatic fallback LLM routing for Clinical Copilot |
-| **WhatsApp & Mail** | `WHATSAPP_ENABLED`, `WHATSAPP_SERVICE_URL`, `WHATSAPP_SERVICE_TOKEN`, `WASENDER_API_KEY`, `BREVO_API_KEY`, `MAIL_FROM` | Internal Baileys service auth token (>= 16 chars) + Brevo email dispatch |
+| **WhatsApp & Mail** | `WHATSAPP_ENABLED`, `WHATSAPP_SERVICE_URL`, `WHATSAPP_SERVICE_TOKEN`, `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME` | Internal Baileys service auth token (>= 16 chars) + Brevo email dispatch |
 | **Storage & Malware** | `STORAGE_PROVIDER` (`s3` \| `local`), `S3_*`, `CLAMAV_REQUIRED_IN_PROD`, `ENABLE_RECAPTCHA`, `TRUSTED_PROXY_CIDRS` | Report/attachment object storage & ClamAV/reCAPTCHA/proxy security gates |
 
 > **Docker Compose Tip:** Escape any literal `$` inside `.env` values as `$$` so Docker Compose variable interpolation does not alter secrets.
@@ -240,7 +241,7 @@ Copy [`.env.example`](.env.example) to `.env` in the repository root ([`config.p
 
 1. **Webhook Configuration (Cashfree Dashboard → Developers → Webhooks):**
    - Endpoint: `https://<your-public-domain>/api/webhooks/cashfree` (API version `2025-01-01`).
-   - Events: `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_USER_DROPPED_WEBHOOK`, `ORDER_EXPIRED_WEBHOOK`, `REFUND_STATUS_WEBHOOK`.
+   - Events: `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_USER_DROPPED_WEBHOOK`, `ORDER_EXPIRED_WEBHOOK`, `REFUND_STATUS_WEBHOOK`, `PAYMENT_LINK_EVENT`.
 2. **Backend Payment Endpoints ([`payment_router.py`](backend/app/routers/payment_router.py)):**
    - `POST /api/payments/cashfree/order` — Server-calculates amount, acquires per-draft lock, reuses active unpaid `PaymentAttempt`, or supersedes changed-amount orders.
    - `GET /api/payments/draft/{registration_draft_id}/active` — Recovers pending/paid state across page refreshes and detects Cash conflicts.

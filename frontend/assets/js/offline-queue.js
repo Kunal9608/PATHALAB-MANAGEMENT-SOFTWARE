@@ -143,6 +143,18 @@ const OfflineQueue = (() => {
     }
   }
 
+  const BANNER_ICONS = {
+    offline: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+    syncing: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>',
+    success: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
+    conflict: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+  };
+
+  function setBannerContent(el, iconKey, text) {
+    const safe = String(text || '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    el.innerHTML = `${BANNER_ICONS[iconKey] || ''}${safe}`;
+  }
+
   function updateBanner(state, count = 0, customMsg = '') {
     if (!onlineBanner) onlineBanner = document.querySelector('.offline-banner');
     if (!onlineBanner) return;
@@ -157,17 +169,17 @@ const OfflineQueue = (() => {
 
     if (state === 'offline') {
       onlineBanner.classList.add('state-offline');
-      onlineBanner.textContent = customMsg || (isAddPatient
-        ? '🟡 Offline: Saving draft locally...'
-        : (count > 0 ? `🟡 Offline — ${count} action${count > 1 ? 's' : ''} queued` : '🟡 Offline — Changes will sync when connection is restored'));
+      setBannerContent(onlineBanner, 'offline', customMsg || (isAddPatient
+        ? 'Offline: Saving draft locally...'
+        : (count > 0 ? `Offline — ${count} action${count > 1 ? 's' : ''} queued` : 'Offline — Changes will sync when connection is restored')));
       onlineBanner.classList.add('show');
     } else if (state === 'syncing') {
       onlineBanner.classList.add('state-syncing');
-      onlineBanner.textContent = customMsg || `🔄 Syncing changes...`;
+      setBannerContent(onlineBanner, 'syncing', customMsg || 'Syncing changes...');
       onlineBanner.classList.add('show');
     } else if (state === 'success') {
       onlineBanner.classList.add('state-success');
-      onlineBanner.textContent = customMsg || '🟢 Connected — All pending changes have been synchronized.';
+      setBannerContent(onlineBanner, 'success', customMsg || 'Connected — All pending changes have been synchronized.');
       onlineBanner.classList.add('show');
 
       hideTimeout = setTimeout(() => {
@@ -176,7 +188,7 @@ const OfflineQueue = (() => {
       }, 3000);
     } else if (state === 'conflict') {
       onlineBanner.classList.add('state-offline'); // keep it visible and red/yellow
-      onlineBanner.textContent = customMsg || `⚠️ Sync Paused — Conflict Detected`;
+      setBannerContent(onlineBanner, 'conflict', customMsg || 'Sync Paused — Conflict Detected');
       onlineBanner.classList.add('show');
     } else if (state === 'hide') {
       onlineBanner.classList.remove('show');
@@ -283,7 +295,7 @@ const OfflineQueue = (() => {
           failed++;
 
           if (existingPatient) {
-            updateBanner('conflict', items.length - i, "⚠️ Sync issue — Duplicate detected.");
+            updateBanner('conflict', items.length - i, "Sync issue — Duplicate detected.");
             if (channel) {
               channel.postMessage({
                 state: 'conflict',
@@ -323,10 +335,10 @@ const OfflineQueue = (() => {
     }
 
     if (failed === 0) {
-      updateBanner('success', 0, "🟢 Connected — All pending changes have been synchronized.");
-      broadcastState('success', 0, "🟢 Connected — All pending changes have been synchronized.");
+      updateBanner('success', 0, "Connected — All pending changes have been synchronized.");
+      broadcastState('success', 0, "Connected — All pending changes have been synchronized.");
     } else {
-      const msg = `🟢 Connected — Sync completed. ${synced} synced, ${failed} failed.`;
+      const msg = `Connected — Sync completed. ${synced} synced, ${failed} failed.`;
       updateBanner('offline', failed, msg);
       broadcastState('offline', failed, msg);
     }

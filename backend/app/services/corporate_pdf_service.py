@@ -236,17 +236,27 @@ def generate_corporate_invoice_pdf(invoice, lab_settings: dict = None) -> bytes:
     else:
         header_left.append(Paragraph("Clinical Diagnostic & Automated Laboratory  |  Reg: DL-LAB-2024-998", header_sub_style))
 
-    is_fully_paid = (invoice.status == "paid") or (invoice.grand_total > 0 and invoice.outstanding_amount == Decimal("0.00") and invoice.status != "draft")
+    from backend.app.services.corporate_billing_service import summarize_invoice_refund
+    ref_info = summarize_invoice_refund(
+        getattr(invoice, "payment_links", None),
+        grand_total=invoice.grand_total,
+        paid_amount=invoice.paid_amount,
+        inv_status=invoice.status,
+    )
+
+    is_fully_paid = (invoice.status == "paid") or (invoice.grand_total > 0 and invoice.outstanding_amount == Decimal("0.00") and invoice.status not in ("draft", "cancelled"))
     is_partially_paid = (invoice.status == "partially_paid") or (invoice.paid_amount and invoice.paid_amount > Decimal("0.00") and not is_fully_paid)
 
-    if is_fully_paid:
+    if invoice.status == "cancelled":
+        status_line = "[ STATUS: ● CANCELLED ]"
+    elif ref_info["refund_type"] == "partial":
+        status_line = f"[ STATUS: ● PARTIALLY PAID / PARTIAL REFUND (₹{_fmt_money(ref_info['refund_amount'])}) ]"
+    elif is_fully_paid:
         status_line = "[ STATUS: ● PAID IN FULL ]"
     elif is_partially_paid:
         status_line = f"[ STATUS: ● PARTIALLY PAID (₹{_fmt_money(invoice.paid_amount)}) ]"
     elif invoice.status == "overdue":
         status_line = "[ STATUS: ● PAYMENT OVERDUE ]"
-    elif invoice.status == "cancelled":
-        status_line = "[ STATUS: ● CANCELLED ]"
     elif invoice.status == "issued":
         status_line = "[ STATUS: ● ISSUED / PAYMENT DUE ]"
     else:
@@ -260,6 +270,12 @@ def generate_corporate_invoice_pdf(invoice, lab_settings: dict = None) -> bytes:
         Paragraph(f"Due Date: <b>{due_date_str}</b>", inv_meta_style),
         Paragraph(f"<b>{_safe_str(status_line)}</b>", inv_meta_style),
     ]
+    if invoice.status == "cancelled" and invoice.cancellation_reason:
+        header_right.append(Paragraph(f"Reason: {_safe_str(invoice.cancellation_reason)}", inv_meta_style))
+    elif ref_info["refund_type"] == "partial":
+        r_amt_txt = _fmt_money(ref_info["refund_amount"])
+        r_rsn = _safe_str(ref_info["refund_reason"] or "Partial refund adjustment")
+        header_right.append(Paragraph(f"Partial Refund: <b>₹{r_amt_txt}</b> ({r_rsn})", inv_meta_style))
 
     top_table = Table([[header_left, header_right]], colWidths=[315, 208])
     top_table.setStyle(TableStyle([

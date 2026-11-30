@@ -40,6 +40,11 @@ const Modal = (() => {
     trapFocus(e);
   }
 
+  function _syncBodyLock() {
+    const anyOpen = document.querySelectorAll('.modal-backdrop.open').length > 0;
+    document.body.style.overflow = anyOpen ? 'hidden' : '';
+  }
+
   function open(modalId) {
     const backdrop = document.getElementById(modalId);
     if (!backdrop) return;
@@ -47,6 +52,7 @@ const Modal = (() => {
     backdrop.classList.add('open');
     backdrop.style.display = 'flex';
     activeModal = backdrop;
+    _syncBodyLock();
 
     focusableEls = Array.from(backdrop.querySelectorAll(FOCUSABLE));
     firstFocusable = focusableEls[0];
@@ -69,6 +75,7 @@ const Modal = (() => {
     backdrop.style.display = '';
     document.removeEventListener('keydown', handleKeydown);
     activeModal = null;
+    _syncBodyLock();
   }
 
   function confirm(title, message, { confirmText = 'Confirm', cancelText = 'Cancel', danger = false, onConfirm = null, onCancel = null } = {}) {

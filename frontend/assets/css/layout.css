@@ -479,11 +479,50 @@
 }
 
 @media (max-width: 640px) {
-  .topbar { padding: 0 16px; }
-  .page-content { padding: 20px 16px; }
-  .kpi-grid { grid-template-columns: 1fr 1fr; }
+  html, body, .app-shell, .main-area, .page-content {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  .topbar { padding: 0 12px; gap: 8px; }
+  .topbar-left { gap: 10px; min-width: 0; }
+  .page-heading {
+    font-size: clamp(1rem, 4.5vw, 1.25rem);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .page-content { padding: 14px 12px 24px; min-width: 0; }
+  .kpi-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .topbar .topbar-search { display: none; }
-  .page-title { font-size: var(--text-2xl); }
+  .page-title { font-size: var(--text-xl); }
+  .page-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .filters-bar,
+  .filters-bar-pro {
+    gap: 8px !important;
+    padding: 12px !important;
+  }
+  .filters-bar .topbar-search,
+  .filters-bar-pro .topbar-search {
+    width: 100% !important;
+    min-width: 0 !important;
+    flex: 1 1 100%;
+  }
+  .filters-bar .form-input,
+  .filters-bar .form-select,
+  .filters-bar-pro .form-input,
+  .filters-bar-pro .form-select {
+    min-width: 0 !important;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 400px) {
+  .kpi-grid { grid-template-columns: 1fr; }
+  .page-content { padding: 12px 10px 22px; }
 }
 
 /* ── Timeline (Patient timeline, audit events) ─────────────────────────── */

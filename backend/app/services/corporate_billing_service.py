@@ -16,7 +16,7 @@ from backend.app.models.test import Test
 from backend.app.models.corporate_billing import (
     CorporateCompany, CorporateCamp, CorporateInvoice,
     CorporateInvoiceItem, CorporatePayment, CorporateInvoiceEmailLog,
-    CorporateInvoiceSequence, InvoiceStatusEnum, PaymentModeEnum
+    CorporateInvoiceSequence, CorporatePaymentLink, InvoiceStatusEnum, PaymentModeEnum
 )
 from backend.app.schemas.corporate_billing import (
     CompanyCreateSchema, CompanyUpdateSchema,
@@ -30,6 +30,65 @@ from backend.app.services import audit_service
 
 
 # ── Concurrency-Safe Organization Code Generation ─────────────────────────────
+
+def summarize_invoice_refund(
+    links: Optional[List[CorporatePaymentLink]],
+    *,
+    grand_total: Any = 0,
+    paid_amount: Any = 0,
+    inv_status: str = "",
+) -> Dict[str, Any]:
+    """Compute canonical corporate invoice refund summary from linked Cashfree links."""
+    ref_links = [
+        l for l in (links or [])
+        if str(getattr(l, "status", "") or "").upper() in ("REFUND_PENDING", "REFUNDED")
+        or str(getattr(l, "refund_status", "") or "").upper() in ("PENDING", "ONHOLD", "SUCCESS")
+    ]
+    if not ref_links:
+        return {
+            "refund_type": None,
+            "refund_status": None,
+            "refund_amount": None,
+            "refund_reason": None,
+        }
+    ref_links.sort(
+        key=lambda l: (getattr(l, "updated_at", None) or getattr(l, "created_at", None) or datetime.min.replace(tzinfo=timezone.utc)),
+        reverse=True,
+    )
+    latest = ref_links[0]
+    total_refunded = sum(
+        (_to_decimal(l.refund_amount if l.refund_amount is not None else (l.amount_paid or l.amount)) for l in ref_links),
+        Decimal("0.00"),
+    ).quantize(Decimal("0.01"))
+    gt = _to_decimal(grand_total)
+    pa = _to_decimal(paid_amount)
+    is_full = (inv_status == InvoiceStatusEnum.cancelled.value) or (
+        pa <= Decimal("0.00") and gt > Decimal("0.00") and total_refunded >= gt
+    )
+    return {
+        "refund_type": "full" if is_full else "partial",
+        "refund_status": str(latest.refund_status or latest.status or "").upper() or None,
+        "refund_amount": total_refunded,
+        "refund_reason": latest.refund_reason,
+    }
+
+
+def _build_invoice_list_refund_map(db: Session, invoice_ids: List[uuid.UUID]) -> Dict[uuid.UUID, List[CorporatePaymentLink]]:
+    if not invoice_ids:
+        return {}
+    rows = (
+        db.query(CorporatePaymentLink)
+        .filter(
+            CorporatePaymentLink.invoice_id.in_(invoice_ids),
+            CorporatePaymentLink.status.in_(("REFUND_PENDING", "REFUNDED")),
+        )
+        .all()
+    )
+    grouped: Dict[uuid.UUID, List[CorporatePaymentLink]] = {}
+    for row in rows:
+        grouped.setdefault(row.invoice_id, []).append(row)
+    return grouped
+
 
 def generate_organization_code(db: Session, year: Optional[int] = None) -> str:
     """
@@ -1151,6 +1210,7 @@ def get_invoices_paginated(
     ).order_by(CorporateInvoice.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
 
     today = date.today()
+    refund_map = _build_invoice_list_refund_map(db, [inv.id for inv in invoices])
     results = []
     for inv in invoices:
         effective_status = inv.status
@@ -1160,6 +1220,12 @@ def get_invoices_paginated(
 
         last_email = inv.email_logs[0] if inv.email_logs else None
         email_status = last_email.status if last_email else "not_sent"
+        ref_info = summarize_invoice_refund(
+            refund_map.get(inv.id),
+            grand_total=inv.grand_total,
+            paid_amount=inv.paid_amount,
+            inv_status=effective_status,
+        )
 
         results.append({
             "id": inv.id,
@@ -1174,6 +1240,8 @@ def get_invoices_paginated(
             "outstanding_amount": inv.outstanding_amount,
             "status": effective_status,
             "email_status": email_status,
+            "cancellation_reason": inv.cancellation_reason,
+            **ref_info,
             "created_by_name": inv.creator.name if inv.creator else "Admin",
             "created_at": inv.created_at,
         })

@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
 
   <title>Track Payments — Akriti Diagnostics Center</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧪</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
   <link rel="stylesheet" href="/assets/css/components.css">
@@ -244,17 +244,43 @@
       -webkit-overflow-scrolling: touch;
     }
     @media (max-width: 600px) {
+      .section-tabs {
+        width: 100%;
+      }
+      .section-tab-btn {
+        flex: 1 1 auto;
+        justify-content: center;
+        padding: 8px 10px;
+      }
+      .pay-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .pay-kpi-card {
+        padding: 12px 14px;
+      }
+      .pay-kpi-value {
+        font-size: 20px;
+      }
+      .pay-toolbar {
+        padding: 12px;
+      }
       .pay-filter-row,
       .pay-date-group {
         width: 100%;
       }
       .pay-date-group input[type="date"] {
-        flex: 1 1 128px;
+        flex: 1 1 120px;
         width: auto;
       }
       .pay-search-wrap {
         flex: 1 1 100%;
         min-width: 0;
+      }
+    }
+    @media (max-width: 360px) {
+      .pay-kpi-grid {
+        grid-template-columns: 1fr;
       }
     }
 
@@ -903,8 +929,10 @@
         key: 'amount',
         label: 'Amount',
         render: (_, row) => {
+          const isPartial = row.refund_amount != null && Number(row.refund_amount) < Number(row.amount || 0);
+          const refTypeLbl = isPartial ? 'Partial Refund' : 'Full Refund';
           const refHtml = row.refund_amount != null
-            ? `<div class="text-sm" style="color:var(--color-warning);font-variant-numeric:tabular-nums;margin-top:2px">Refund: ${escHtml(fmtInr(row.refund_amount))}</div>`
+            ? `<div class="text-sm" style="color:var(--color-warning);font-variant-numeric:tabular-nums;margin-top:2px" title="${escHtml(row.refund_reason ? 'Reason: ' + row.refund_reason : '')}">${refTypeLbl}: ${escHtml(fmtInr(row.refund_amount))}</div>${row.refund_reason ? `<div class="text-xs text-muted" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(row.refund_reason)}">Reason: ${escHtml(row.refund_reason)}</div>` : ''}`
             : '';
           return `
             <div style="font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap">${escHtml(fmtInr(row.amount))}</div>
@@ -1013,7 +1041,7 @@
 
       ${(item.refund_id || item.refund_status) ? `
         <div class="detail-box" style="margin-top:12px;border-color:color-mix(in srgb, var(--color-warning) 40%, transparent)">
-          <div class="detail-label" style="color:var(--color-warning)">Refund Details</div>
+          <div class="detail-label" style="color:var(--color-warning)">${Number(item.refund_amount || item.amount) < Number(item.amount || 0) ? 'Partial Refund Details' : 'Full Refund Details'}</div>
           <div class="detail-val">${escHtml(fmtInr(item.refund_amount || item.amount))} — Status: ${escHtml(item.refund_status || item.status)}</div>
           <div class="text-sm text-muted mt-1">Refund ID: <span class="mono-ref">${escHtml(item.refund_id || '—')}</span> ${item.cf_refund_id ? `· CF Ref: <span class="mono-ref">${escHtml(item.cf_refund_id)}</span>` : ''}</div>
           ${item.refund_reason ? `<div class="text-sm mt-1">Reason: ${escHtml(item.refund_reason)}</div>` : ''}
@@ -1063,18 +1091,26 @@
     const fullBtn = document.getElementById('mode-full-btn');
     const partialBtn = document.getElementById('mode-partial-btn');
     const amtInput = document.getElementById('refund-amount-input');
+    const cancelChk = document.getElementById('refund-cancel-order');
     if (!activeRefundItem) return;
 
-    const maxAmt = Number(activeRefundItem.amount || 0).toFixed(2);
+    const isCorp = activeRefundKind === 'corporate';
+    const maxAmt = Number((isCorp ? (activeRefundItem.amount_paid || activeRefundItem.amount) : activeRefundItem.amount) || 0).toFixed(2);
     if (mode === 'full') {
       fullBtn.classList.add('active');
       partialBtn.classList.remove('active');
       amtInput.value = maxAmt;
       amtInput.readOnly = true;
+      if (cancelChk && !isCorp) {
+        cancelChk.checked = (activeRefundItem.payment_source === 'Patient Registration');
+      }
     } else {
       partialBtn.classList.add('active');
       fullBtn.classList.remove('active');
       amtInput.readOnly = false;
+      if (cancelChk && !isCorp) {
+        cancelChk.checked = false;
+      }
       amtInput.focus();
     }
   }
@@ -1138,10 +1174,17 @@
         render: (_, row) => {
           const outHtml = Number(row.invoice_outstanding_amount || 0) > 0
             ? `<div class="text-muted text-sm">Inv Due: ${escHtml(fmtInr(row.invoice_outstanding_amount))}</div>`
-            : `<div class="text-sm" style="color:var(--color-success)">✓ Inv Settled</div>`;
+            : `<div class="text-sm" style="color:var(--color-success);display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Inv Settled</div>`;
+          let refLine = outHtml;
+          if (row.refund_amount != null) {
+            const paidBase = Number(row.amount_paid || row.amount || 0);
+            const isPartial = paidBase > 0 && Number(row.refund_amount) < paidBase;
+            const refTypeLbl = isPartial ? 'Partial Refund' : 'Full Refund';
+            refLine = `<div class="text-sm" style="color:var(--color-warning);font-weight:600" title="${escHtml(row.refund_reason ? 'Reason: ' + row.refund_reason : '')}">${refTypeLbl}: ${escHtml(fmtInr(row.refund_amount))}</div>${row.refund_reason ? `<div class="text-xs text-muted" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(row.refund_reason)}">Reason: ${escHtml(row.refund_reason)}</div>` : ''}`;
+          }
           return `
             <div style="font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap">${escHtml(fmtInr(row.amount))}</div>
-            ${row.refund_amount != null ? `<div class="text-sm" style="color:var(--color-warning)">Refund: ${escHtml(fmtInr(row.refund_amount))}</div>` : outHtml}
+            ${refLine}
           `;
         },
       },
@@ -1240,7 +1283,7 @@
 
       ${(item.refund_id || item.refund_status) ? `
         <div class="detail-box" style="margin-top:12px;border-color:color-mix(in srgb, var(--color-warning) 40%, transparent)">
-          <div class="detail-label" style="color:var(--color-warning)">Refund Details</div>
+          <div class="detail-label" style="color:var(--color-warning)">${Number(item.refund_amount || item.amount) < Number(item.amount_paid || item.amount || 0) ? 'Partial Refund Details' : 'Full Refund Details'}</div>
           <div class="detail-val">${escHtml(fmtInr(item.refund_amount || item.amount))} — Status: ${escHtml(item.refund_status || item.status)}</div>
           <div class="text-sm text-muted mt-1">Refund ID: <span class="mono-ref">${escHtml(item.refund_id || '—')}</span></div>
           ${item.refund_reason ? `<div class="text-sm mt-1">Reason: ${escHtml(item.refund_reason)}</div>` : ''}

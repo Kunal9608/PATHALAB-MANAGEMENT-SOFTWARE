@@ -227,3 +227,17 @@ test-results/
 .ruff_cache/
 *.pem
 *.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.secret
+secrets/
+*credentials*.json
+*service-account*.json
+tests/
+test_*.py
+*_test.py
+verify_*.py
+coverage/
+*.lcov

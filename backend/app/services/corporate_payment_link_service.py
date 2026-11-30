@@ -257,6 +257,219 @@ def _hydrate_link_order_payment_details(link_row: CorporatePaymentLink) -> None:
                 link_row.amount_paid = _q2(success_tx.get("payment_amount") or link_row.amount)
 
 
+def _rebalance_invoice_for_refund_locked(
+    db: Session,
+    invoice: Optional[CorporateInvoice],
+    refund_amt: Decimal,
+    *,
+    deduct: bool,
+    refund_reason: Optional[str] = None,
+    actor_user_id: Optional[uuid.UUID] = None,
+    r_status: Optional[str] = None,
+) -> Optional[CorporateInvoice]:
+    """
+    Adjust CorporateInvoice paid/outstanding/status when a corporate refund is deducted or restored.
+    A full refund (remaining paid == 0.00) cancels the corporate invoice automatically with reason;
+    a partial refund keeps the invoice in partially_paid with remaining outstanding balance.
+    """
+    if not invoice:
+        return None
+    if deduct and invoice.status == InvoiceStatusEnum.cancelled.value:
+        return invoice
+
+    prev_paid = _q2(invoice.paid_amount)
+    grand_tot = _q2(invoice.grand_total)
+    now = datetime.now(timezone.utc)
+
+    if deduct:
+        delta = min(prev_paid, _q2(refund_amt))
+        new_paid = max(Decimal("0.00"), _q2(prev_paid - delta))
+        if new_paid == Decimal("0.00"):
+            # Full refund -> cancel corporate invoice immediately & zero outstanding due
+            invoice.paid_amount = Decimal("0.00")
+            invoice.outstanding_amount = Decimal("0.00")
+            invoice.status = InvoiceStatusEnum.cancelled.value
+            invoice.cancelled_by = invoice.cancelled_by or actor_user_id or invoice.created_by
+            invoice.cancelled_at = invoice.cancelled_at or now
+            prefix = "Full Refunded" if str(r_status or "").upper() == "SUCCESS" else "Full Refund Initiated"
+            reason_clean = (refund_reason or "").strip() or "Full payment refunded"
+            invoice.cancellation_reason = f"{prefix}: {reason_clean}"[:500]
+        else:
+            new_out = max(Decimal("0.00"), _q2(grand_tot - new_paid))
+            invoice.paid_amount = new_paid
+            invoice.outstanding_amount = new_out
+            invoice.status = InvoiceStatusEnum.partially_paid.value
+    else:
+        room = max(Decimal("0.00"), _q2(grand_tot - prev_paid))
+        delta = min(room, _q2(refund_amt))
+        new_paid = min(grand_tot, _q2(prev_paid + delta)) if grand_tot > Decimal("0.00") else _q2(prev_paid + delta)
+        new_out = max(Decimal("0.00"), _q2(grand_tot - new_paid))
+        invoice.paid_amount = new_paid
+        invoice.outstanding_amount = new_out
+        if new_out == Decimal("0.00") and new_paid > Decimal("0.00"):
+            invoice.status = InvoiceStatusEnum.paid.value
+        elif new_paid == Decimal("0.00"):
+            invoice.status = InvoiceStatusEnum.issued.value
+        else:
+            invoice.status = InvoiceStatusEnum.partially_paid.value
+        # Undo auto-cancellation when a full refund attempt fails/cancels
+        invoice.cancelled_by = None
+        invoice.cancelled_at = None
+        invoice.cancellation_reason = None
+
+    invoice.updated_at = now
+    return invoice
+
+
+def apply_corporate_refund_status_locked(
+    db: Session,
+    link_row: CorporatePaymentLink,
+    *,
+    r_status: str,
+    refund_id: Optional[str] = None,
+    cf_refund_id: Optional[str] = None,
+    refund_amount: Optional[Any] = None,
+    refund_arn: Optional[str] = None,
+    refund_reason: Optional[str] = None,
+    actor_user_id: Optional[uuid.UUID] = None,
+    source: str = "webhook",
+) -> None:
+    """Apply authoritative Cashfree refund status to a CorporatePaymentLink & rebalance invoice + queue email."""
+    norm_status = str(r_status or "").strip().upper()
+    if norm_status:
+        link_row.refund_status = norm_status
+    if refund_id and not link_row.refund_id:
+        link_row.refund_id = str(refund_id)[:64]
+    if cf_refund_id:
+        link_row.cf_refund_id = str(cf_refund_id)[:64]
+
+    eff_amt = _q2(refund_amount) if refund_amount is not None and _q2(refund_amount) > Decimal("0.00") else _q2(
+        link_row.refund_amount if link_row.refund_amount is not None else (link_row.amount_paid or link_row.amount)
+    )
+    if eff_amt > Decimal("0.00") and link_row.refund_amount is None:
+        link_row.refund_amount = eff_amt
+    if refund_reason and not link_row.refund_reason:
+        link_row.refund_reason = str(refund_reason)[:255]
+
+    invoice = (
+        db.query(CorporateInvoice)
+        .filter(CorporateInvoice.id == link_row.invoice_id)
+        .with_for_update()
+        .first()
+    )
+    actor_id = actor_user_id or link_row.created_by or (invoice.created_by if invoice else None)
+    from backend.app.services import corporate_email_service
+
+    if norm_status == "SUCCESS" and link_row.status in ("PAID", "REFUND_PENDING", "REFUNDED"):
+        was_pending_or_refunded = link_row.status in ("REFUND_PENDING", "REFUNDED")
+        if not was_pending_or_refunded:
+            _rebalance_invoice_for_refund_locked(
+                db,
+                invoice,
+                eff_amt,
+                deduct=True,
+                refund_reason=link_row.refund_reason,
+                actor_user_id=actor_id,
+                r_status=norm_status,
+            )
+        elif invoice and invoice.status == InvoiceStatusEnum.cancelled.value and invoice.cancellation_reason and invoice.cancellation_reason.startswith("Full Refund Initiated:"):
+            reason_clean = (link_row.refund_reason or "").strip() or "Full payment refunded"
+            invoice.cancellation_reason = f"Full Refunded: {reason_clean}"[:500]
+            invoice.updated_at = datetime.now(timezone.utc)
+        link_row.status = "REFUNDED"
+        link_row.updated_at = datetime.now(timezone.utc)
+        audit_service.log_synchronous(
+            db,
+            "corporate_invoice.cashfree_refund_succeeded",
+            actor_user_id=actor_id,
+            entity_type="corporate_payment_link",
+            entity_id=link_row.id,
+            after={
+                "invoice_id": str(link_row.invoice_id),
+                "link_id": link_row.link_id,
+                "refund_id": link_row.refund_id,
+                "cf_refund_id": link_row.cf_refund_id,
+                "refund_amount": str(eff_amt),
+                "refund_arn": refund_arn,
+                "invoice_status": invoice.status if invoice else None,
+                "source": source,
+            },
+        )
+        corporate_email_service.queue_corporate_refund_email(
+            db,
+            link_record_id=link_row.id,
+            stage="success",
+            refund_id=link_row.refund_id,
+            cf_refund_id=link_row.cf_refund_id,
+            refund_status=norm_status,
+            refund_amount=eff_amt,
+            refund_reason=link_row.refund_reason,
+            bank_reference=refund_arn,
+            actor_user_id=actor_id,
+        )
+    elif norm_status in ("FAILED", "CANCELLED") and link_row.status in ("REFUND_PENDING", "PAID"):
+        was_pending = link_row.status == "REFUND_PENDING"
+        if was_pending:
+            _rebalance_invoice_for_refund_locked(
+                db, invoice, eff_amt, deduct=False, actor_user_id=actor_id
+            )
+        link_row.status = "PAID"
+        link_row.updated_at = datetime.now(timezone.utc)
+        audit_service.log_synchronous(
+            db,
+            "corporate_invoice.cashfree_refund_failed",
+            actor_user_id=actor_id,
+            entity_type="corporate_payment_link",
+            entity_id=link_row.id,
+            after={
+                "invoice_id": str(link_row.invoice_id),
+                "link_id": link_row.link_id,
+                "refund_id": link_row.refund_id,
+                "cf_refund_id": link_row.cf_refund_id,
+                "refund_amount": str(eff_amt),
+                "refund_status": norm_status,
+                "balance_restored": was_pending,
+                "source": source,
+            },
+        )
+        corporate_email_service.queue_corporate_refund_email(
+            db,
+            link_record_id=link_row.id,
+            stage="failed",
+            refund_id=link_row.refund_id,
+            cf_refund_id=link_row.cf_refund_id,
+            refund_status=norm_status,
+            refund_amount=eff_amt,
+            refund_reason=link_row.refund_reason,
+            bank_reference=refund_arn,
+            actor_user_id=actor_id,
+        )
+    elif norm_status in ("PENDING", "ONHOLD") and link_row.status == "PAID":
+        _rebalance_invoice_for_refund_locked(
+            db,
+            invoice,
+            eff_amt,
+            deduct=True,
+            refund_reason=link_row.refund_reason,
+            actor_user_id=actor_id,
+            r_status=norm_status,
+        )
+        link_row.status = "REFUND_PENDING"
+        link_row.updated_at = datetime.now(timezone.utc)
+        corporate_email_service.queue_corporate_refund_email(
+            db,
+            link_record_id=link_row.id,
+            stage="initiated",
+            refund_id=link_row.refund_id,
+            cf_refund_id=link_row.cf_refund_id,
+            refund_status=norm_status,
+            refund_amount=eff_amt,
+            refund_reason=link_row.refund_reason,
+            bank_reference=refund_arn,
+            actor_user_id=actor_id,
+        )
+
+
 def reconcile_corporate_link_locked(
     db: Session,
     link_row: CorporatePaymentLink,
@@ -286,10 +499,18 @@ def reconcile_corporate_link_locked(
         )
         if matched:
             r_status = str(matched.get("refund_status") or "").upper()
-            link_row.refund_status = r_status or link_row.refund_status
-            link_row.cf_refund_id = str(matched.get("cf_refund_id") or link_row.cf_refund_id or "") or None
-            if r_status == "SUCCESS":
-                link_row.status = "REFUNDED"
+            r_arn = str(matched.get("refund_arn") or matched.get("bank_reference") or "") or None
+            apply_corporate_refund_status_locked(
+                db,
+                link_row,
+                r_status=r_status,
+                refund_id=matched.get("refund_id"),
+                cf_refund_id=matched.get("cf_refund_id"),
+                refund_amount=matched.get("refund_amount"),
+                refund_arn=r_arn,
+                actor_user_id=actor_user_id,
+                source="gateway_reconcile",
+            )
         return link_row
 
     if link_row.status not in ("ACTIVE", "PARTIALLY_PAID", "PAID"):
@@ -351,7 +572,7 @@ def get_latest_active_link_for_invoice(
         reconcile_corporate_link_locked(db, link_row, actor_user_id=actor_user_id)
         db.commit()
         from backend.app.services import corporate_email_service
-        corporate_email_service.flush_corporate_payment_receipt_emails(db)
+        corporate_email_service.flush_all_corporate_emails(db)
         db.refresh(link_row)
         if link_row.status not in ("ACTIVE", "PARTIALLY_PAID"):
             return None
@@ -414,7 +635,7 @@ def create_or_reuse_corporate_payment_link(
     if outstanding <= Decimal("0.00") or invoice.status == InvoiceStatusEnum.paid.value:
         db.commit()
         from backend.app.services import corporate_email_service
-        corporate_email_service.flush_corporate_payment_receipt_emails(db)
+        corporate_email_service.flush_all_corporate_emails(db)
         raise HTTPException(status_code=409, detail="This corporate invoice has already been paid in full.")
 
     target_amt = _q2(amount) if amount is not None else outstanding
@@ -439,7 +660,7 @@ def create_or_reuse_corporate_payment_link(
             reusable.recipient_email = recipient_email
         db.commit()
         from backend.app.services import corporate_email_service
-        corporate_email_service.flush_corporate_payment_receipt_emails(db)
+        corporate_email_service.flush_all_corporate_emails(db)
         db.refresh(reusable)
         return _to_link_response(
             reusable,
@@ -479,8 +700,6 @@ def create_or_reuse_corporate_payment_link(
         exp_dt = min_exp
     expiry_iso = exp_dt.astimezone(IST).strftime("%Y-%m-%dT%H:%M:%S+05:30")
 
-    base_url = (settings.APP_PUBLIC_BASE_URL or "http://localhost:8000").strip().rstrip("/")
-    return_url = f"{base_url}/admin/corporate-payment-status?link_id={link_id}"
     notify_url = (settings.CASHFREE_WEBHOOK_URL or "").strip() or None
 
     purpose = f"Invoice {invoice.invoice_number or 'Corporate Bill'} - {comp.company_name if comp else 'Akriti PathLab'}"
@@ -494,7 +713,7 @@ def create_or_reuse_corporate_payment_link(
             customer_phone=cust_phone,
             link_purpose=purpose,
             expiry_iso=expiry_iso,
-            return_url=return_url,
+            return_url=None,
             notify_url=notify_url,
             idempotency_key=f"cbl-create-{link_id}",
         )
@@ -569,7 +788,7 @@ def reconcile_corporate_link_by_id(
     reconcile_corporate_link_locked(db, link_row, actor_user_id=current_admin.id)
     db.commit()
     from backend.app.services import corporate_email_service
-    corporate_email_service.flush_corporate_payment_receipt_emails(db)
+    corporate_email_service.flush_all_corporate_emails(db)
     db.refresh(link_row)
     return _to_link_response(link_row, reused=True)
 
@@ -598,7 +817,7 @@ def cancel_corporate_payment_link(
             if link_row.status == "PAID":
                 db.commit()
                 from backend.app.services import corporate_email_service
-                corporate_email_service.flush_corporate_payment_receipt_emails(db)
+                corporate_email_service.flush_all_corporate_emails(db)
                 db.refresh(link_row)
                 return _to_link_response(link_row, reused=True, message="Payment was already completed on Cashfree.")
             try:
@@ -621,53 +840,6 @@ def cancel_corporate_payment_link(
         )
         db.commit()
     return _to_link_response(link_row, reused=True, message="Cashfree payment link cancelled.")
-
-
-def public_verify_corporate_payment_link(db: Session, link_id: str) -> Dict[str, Any]:
-    """
-    Public verification endpoint for the Cashfree return_url landing page (/corporate-payment-status).
-    Verifies directly with Cashfree APIs — never trusts URL query params other than looking up link_id.
-    """
-    clean_id = (link_id or "").strip()
-    if not clean_id:
-        raise HTTPException(status_code=400, detail="Missing link_id")
-
-    link_row = (
-        db.query(CorporatePaymentLink)
-        .options(selectinload(CorporatePaymentLink.invoice), selectinload(CorporatePaymentLink.company))
-        .filter(CorporatePaymentLink.link_id == clean_id)
-        .with_for_update()
-        .first()
-    )
-    if not link_row:
-        raise HTTPException(status_code=404, detail="Payment link record not found")
-
-    if link_row.status in ("ACTIVE", "PARTIALLY_PAID") or not link_row.corporate_payment_id:
-        if settings.cashfree_configured:
-            reconcile_corporate_link_locked(db, link_row, actor_user_id=link_row.created_by)
-            db.commit()
-            from backend.app.services import corporate_email_service
-            corporate_email_service.flush_corporate_payment_receipt_emails(db)
-            db.refresh(link_row)
-
-    inv = link_row.invoice
-    comp = link_row.company
-    return {
-        "link_id": link_row.link_id,
-        "status": link_row.status,
-        "amount": float(_q2(link_row.amount)),
-        "amount_paid": float(_q2(link_row.amount_paid)),
-        "currency": link_row.currency or "INR",
-        "invoice_number": inv.invoice_number if inv else None,
-        "invoice_status": inv.status if inv else None,
-        "invoice_outstanding_amount": float(_q2(inv.outstanding_amount)) if inv else None,
-        "company_name": comp.company_name if comp else None,
-        "cf_payment_id": link_row.cf_payment_id,
-        "bank_reference": link_row.bank_reference,
-        "cashfree_order_id": link_row.cashfree_order_id,
-        "paid_at": link_row.paid_at.isoformat() if link_row.paid_at else None,
-        "link_url": link_row.link_url,
-    }
 
 
 def process_corporate_link_webhook_event(db: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -719,7 +891,7 @@ def process_corporate_link_webhook_event(db: Session, payload: Dict[str, Any]) -
 
     db.commit()
     from backend.app.services import corporate_email_service
-    corporate_email_service.flush_corporate_payment_receipt_emails(db)
+    corporate_email_service.flush_all_corporate_emails(db)
     db.refresh(link_row)
     return {"status": "processed", "link_id": link_row.link_id, "link_status": link_row.status}
 
@@ -777,28 +949,63 @@ def initiate_corporate_refund(
     link_row.refund_amount = refund_amt
     link_row.refund_reason = payload.refund_reason
     gw_ref_status = str(gw_ref.get("refund_status") or "PENDING").upper()
+    gw_ref_arn = str(gw_ref.get("refund_arn") or gw_ref.get("bank_reference") or "") or None
     link_row.refund_status = gw_ref_status
-    link_row.status = "REFUNDED" if gw_ref_status == "SUCCESS" else "REFUND_PENDING"
 
-    # Rebalance linked invoice amounts cleanly when refund is initiated
     invoice = (
         db.query(CorporateInvoice)
         .filter(CorporateInvoice.id == link_row.invoice_id)
         .with_for_update()
         .first()
     )
-    if invoice and invoice.status != InvoiceStatusEnum.cancelled.value:
-        prev_paid = _q2(invoice.paid_amount)
-        deduct = min(prev_paid, refund_amt)
-        new_paid = max(Decimal("0.00"), _q2(prev_paid - deduct))
-        new_out = max(Decimal("0.00"), _q2(_q2(invoice.grand_total) - new_paid))
-        invoice.paid_amount = new_paid
-        invoice.outstanding_amount = new_out
-        if new_paid == Decimal("0.00"):
-            invoice.status = InvoiceStatusEnum.issued.value
-        elif new_out > Decimal("0.00"):
-            invoice.status = InvoiceStatusEnum.partially_paid.value
-        invoice.updated_at = datetime.now(timezone.utc)
+    from backend.app.services import corporate_email_service
+
+    if gw_ref_status in ("FAILED", "CANCELLED"):
+        link_row.status = "PAID"
+        audit_service.log_synchronous(
+            db,
+            "corporate_invoice.cashfree_refund_failed",
+            actor_user_id=current_admin.id,
+            entity_type="corporate_payment_link",
+            entity_id=link_row.id,
+            after={
+                "invoice_id": str(link_row.invoice_id),
+                "link_id": link_row.link_id,
+                "order_id": link_row.cashfree_order_id,
+                "refund_id": refund_id,
+                "refund_amount": str(refund_amt),
+                "refund_status": gw_ref_status,
+                "reason": payload.refund_reason,
+                "balance_restored": False,
+            },
+        )
+        corporate_email_service.queue_corporate_refund_email(
+            db,
+            link_record_id=link_row.id,
+            stage="failed",
+            refund_id=refund_id,
+            cf_refund_id=link_row.cf_refund_id,
+            refund_status=gw_ref_status,
+            refund_amount=refund_amt,
+            refund_reason=payload.refund_reason,
+            bank_reference=gw_ref_arn,
+            actor_user_id=current_admin.id,
+        )
+        db.commit()
+        corporate_email_service.flush_all_corporate_emails(db)
+        db.refresh(link_row)
+        return _to_link_response(link_row, reused=True, message=f"Refund {gw_ref_status}.")
+
+    link_row.status = "REFUNDED" if gw_ref_status == "SUCCESS" else "REFUND_PENDING"
+    _rebalance_invoice_for_refund_locked(
+        db,
+        invoice,
+        refund_amt,
+        deduct=True,
+        refund_reason=payload.refund_reason,
+        actor_user_id=current_admin.id,
+        r_status=gw_ref_status,
+    )
 
     audit_service.log_synchronous(
         db,
@@ -811,12 +1018,27 @@ def initiate_corporate_refund(
             "link_id": link_row.link_id,
             "order_id": link_row.cashfree_order_id,
             "refund_id": refund_id,
+            "cf_refund_id": link_row.cf_refund_id,
             "refund_amount": str(refund_amt),
             "refund_status": link_row.refund_status,
             "reason": payload.refund_reason,
         },
     )
+    stage = "success" if gw_ref_status == "SUCCESS" else "initiated"
+    corporate_email_service.queue_corporate_refund_email(
+        db,
+        link_record_id=link_row.id,
+        stage=stage,
+        refund_id=refund_id,
+        cf_refund_id=link_row.cf_refund_id,
+        refund_status=gw_ref_status,
+        refund_amount=refund_amt,
+        refund_reason=payload.refund_reason,
+        bank_reference=gw_ref_arn,
+        actor_user_id=current_admin.id,
+    )
     db.commit()
+    corporate_email_service.flush_all_corporate_emails(db)
     db.refresh(link_row)
     return _to_link_response(link_row, reused=True, message=f"Refund {link_row.refund_status} initiated.")
 
@@ -1076,7 +1298,7 @@ def sync_pending_corporate_payments(
             updated += 1
     db.commit()
     from backend.app.services import corporate_email_service
-    corporate_email_service.flush_corporate_payment_receipt_emails(db)
+    corporate_email_service.flush_all_corporate_emails(db)
     return AdminPaymentBulkSyncResponse(
         checked=len(pending_links),
         updated=updated,

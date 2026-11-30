@@ -494,19 +494,172 @@ class EmailProvider(NotificationProvider):
             )
 
         else:
-            # Do not expose arbitrary context values in generic notification emails.
-            subject = "A notification from Akriti Diagnostics"
-            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
+            if event_type in ("corporate_refund_initiated", "corporate_refund_success", "corporate_refund_failed"):
+                raw_inv = self._value(context, "invoice_number", "INVOICE")
+                raw_comp = self._value(context, "company_name", "Valued Organization")
+                raw_ref_amt = self._value(context, "refund_amount", "0.00")
+                raw_orig_amt = self._value(context, "original_amount", "0.00")
+                raw_refund_id = self._value(context, "refund_reference", "N/A")
+                raw_cf_pay = self._value(context, "payment_reference", "N/A")
+                raw_utr = self._value(context, "bank_reference")
+                raw_reason = self._value(context, "refund_reason", "Corporate billing adjustment")
+                raw_ts = self._value(context, "timestamp_display")
+                raw_inv_date = self._value(context, "invoice_date_display", "-")
+                raw_balance = self._value(context, "outstanding_amount", "0.00")
+                raw_inv_status = self._value(context, "invoice_status", "-")
+                raw_ref_status = self._value(context, "refund_status", "").upper()
+
+                comp_name = self._escape(raw_comp)
+                inv_no = self._escape(raw_inv)
+                ref_amt = self._escape(raw_ref_amt)
+                orig_amt = self._escape(raw_orig_amt)
+                refund_ref = self._escape(raw_refund_id)
+                pay_ref = self._escape(raw_cf_pay)
+                utr_ref = self._escape(raw_utr)
+                reason_esc = self._escape(raw_reason)
+                ts_esc = self._escape(raw_ts)
+                inv_date_esc = self._escape(raw_inv_date)
+                balance_esc = self._escape(raw_balance)
+                inv_status_esc = self._escape(raw_inv_status)
+                ref_status_esc = self._escape(raw_ref_status)
+
+                def _kv_row(label: str, val: str, *, mono: bool = False, val_color: str = c["ink"], last: bool = False) -> str:
+                    bd = "" if last else f"border-bottom:1px solid {c['border']};"
+                    ff = "font-family:'Courier New',Courier,monospace;font-weight:700;" if mono else ""
+                    return (
+                        f'<tr><td style="padding:11px 16px;{bd}font-size:13px;color:{c["muted"]};">{label}</td>'
+                        f'<td align="right" style="padding:11px 16px;{bd}{ff}font-size:13.5px;color:{val_color};overflow-wrap:anywhere;">{val}</td></tr>'
+                    )
+
+                if event_type == "corporate_refund_initiated":
+                    default_subj = f"Corporate Refund Initiated — Invoice {raw_inv} | AKRITI DIAGNOSTICS CENTER"
+                    banner_bg, banner_bd, banner_fg = c["warning_bg"], c["warning_border"], c["warning"]
+                    banner_label = "Refund Initiated"
+                    badge_txt, badge_tone = "REFUND INITIATED", "warning"
+                    hero_title = "Corporate Refund Initiated"
+                    intro = (
+                        f"A refund of <strong style=\"color:{c['ink']};\">₹{ref_amt}</strong> against Invoice "
+                        f"<strong style=\"color:{c['ink']};\">{inv_no}</strong> has been initiated via Cashfree."
+                    )
+                    rows_html = "".join([
+                        _kv_row("Organization", comp_name),
+                        _kv_row("Invoice Number", inv_no, mono=True, val_color=c["blue_light"]),
+                        _kv_row("Invoice Date", inv_date_esc),
+                        _kv_row("Refund Amount", f"₹{ref_amt}", mono=True, val_color=c["warning"]),
+                        _kv_row("Original Payment Amount", f"₹{orig_amt}", mono=True),
+                        _kv_row("Cashfree Payment / Order Ref", pay_ref, mono=True),
+                        _kv_row("Cashfree Refund Reference", refund_ref, mono=True),
+                        _kv_row("Refund Reason", reason_esc),
+                        _kv_row("Initiated At", ts_esc),
+                        _kv_row("Expected Processing Timeline", "5–7 business days to original source"),
+                        _kv_row("Updated Invoice Balance", f"₹{balance_esc} ({inv_status_esc})", mono=True, last=True),
+                    ])
+                    callout_html = self._callout(
+                        "Your refund request is now processing with the payment gateway. You will receive another automated email confirmation once the funds settle.",
+                        tone="warning",
+                    )
+                    preheader = f"Corporate refund of ₹{raw_ref_amt} initiated for Invoice {raw_inv}."
+                elif event_type == "corporate_refund_success":
+                    default_subj = f"Corporate Refund Successful — Invoice {raw_inv} | AKRITI DIAGNOSTICS CENTER"
+                    banner_bg, banner_bd, banner_fg = c["success_bg"], c["success_border"], c["success"]
+                    banner_label = "Refund Completed"
+                    badge_txt, badge_tone = "REFUND SUCCESSFUL", "success"
+                    hero_title = "Corporate Refund Successful"
+                    intro = (
+                        f"The refund of <strong style=\"color:{c['ink']};\">₹{ref_amt}</strong> for Invoice "
+                        f"<strong style=\"color:{c['ink']};\">{inv_no}</strong> has been <strong style=\"color:{c['success']};\">SETTLED</strong>."
+                    )
+                    rows_list = [
+                        _kv_row("Organization", comp_name),
+                        _kv_row("Invoice Number", inv_no, mono=True, val_color=c["blue_light"]),
+                        _kv_row("Refund Amount", f"₹{ref_amt}", mono=True, val_color=c["success"]),
+                        _kv_row("Cashfree Refund Reference", refund_ref, mono=True),
+                        _kv_row("Cashfree Payment / Order Ref", pay_ref, mono=True),
+                    ]
+                    if utr_ref:
+                        rows_list.append(_kv_row("Bank / ARN / UTR Reference", utr_ref, mono=True, val_color=c["volt"]))
+                    rows_list.extend([
+                        _kv_row("Completed At", ts_esc),
+                        _kv_row("Refund Status", ref_status_esc or "SUCCESS", mono=True, val_color=c["success"]),
+                        _kv_row("Updated Invoice Balance", f"₹{balance_esc} ({inv_status_esc})", mono=True, last=True),
+                    ])
+                    rows_html = "".join(rows_list)
+                    callout_html = self._callout(
+                        "This refund has been marked complete in Cashfree and our corporate billing ledger. Credit reflection depends on your issuing bank's settlement cycle.",
+                        tone="success",
+                    )
+                    preheader = f"Corporate refund of ₹{raw_ref_amt} completed for Invoice {raw_inv}."
+                else:
+                    default_subj = f"Corporate Refund Update — Invoice {raw_inv} | AKRITI DIAGNOSTICS CENTER"
+                    banner_bg, banner_bd, banner_fg = c["danger_bg"], c["danger_border"], c["danger"]
+                    banner_label = f"Refund {ref_status_esc or 'FAILED'}"
+                    badge_txt, badge_tone = "REFUND FAILED", "danger"
+                    hero_title = "Corporate Refund Update"
+                    intro = (
+                        f"The refund attempt of <strong style=\"color:{c['ink']};\">₹{ref_amt}</strong> for Invoice "
+                        f"<strong style=\"color:{c['ink']};\">{inv_no}</strong> could not be completed ({ref_status_esc or 'FAILED'})."
+                    )
+                    rows_html = "".join([
+                        _kv_row("Organization", comp_name),
+                        _kv_row("Invoice Number", inv_no, mono=True, val_color=c["blue_light"]),
+                        _kv_row("Attempted Refund Amount", f"₹{ref_amt}", mono=True, val_color=c["danger"]),
+                        _kv_row("Cashfree Refund Reference", refund_ref, mono=True),
+                        _kv_row("Cashfree Payment / Order Ref", pay_ref, mono=True),
+                        _kv_row("Gateway Status", ref_status_esc or "FAILED", mono=True, val_color=c["danger"]),
+                        _kv_row("Updated At", ts_esc),
+                        _kv_row("Restored Invoice Balance", f"₹{balance_esc} ({inv_status_esc})", mono=True, last=True),
+                    ])
+                    callout_html = self._callout(
+                        "Because this refund did not settle, the payment remains applied to your invoice ledger. Our Accounts Team can assist or re-initiate the refund if needed.",
+                        tone="danger",
+                    )
+                    preheader = f"Update on corporate refund for Invoice {raw_inv}: {raw_ref_status or 'FAILED'}."
+
+                subject = self._subject_value(context.get("subject")) or default_subj
+                if context.get("html_content"):
+                    html_body = str(context["html_content"])
+                else:
+                    content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
+<p style="margin:0 0 18px;color:{c['body']};">{intro}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{banner_bg}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{banner_bg};border:1px solid {banner_bd};border-radius:10px;overflow:hidden;">
+  <tr><td style="padding:16px 20px;">
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{banner_fg};">{banner_label}</div>
+    <div style="margin-top:4px;font-family:'Courier New',Courier,monospace;font-size:24px;line-height:30px;font-weight:800;color:{c['ink']};">₹{ref_amt}</div>
+    <div style="margin-top:4px;font-size:13px;color:{c['body']};">Invoice {inv_no} · Ref {refund_ref}</div>
+  </td></tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 12px;background-color:{c['surface_elevated']};border:1px solid {c['border']};border-radius:10px;overflow:hidden;">
+  {rows_html}
+</table>
+{callout_html}'''
+                    html_body = self._layout(
+                        preheader=preheader,
+                        title=hero_title,
+                        subtitle=f"Corporate Billing · {raw_inv}",
+                        badge=badge_txt,
+                        badge_tone=badge_tone,
+                        content=content,
+                        footer_note="Official automated refund notification from Akriti Diagnostics Center.",
+                    )
+                text_body = context.get("text_content") or (
+                    f"Dear {raw_comp},\n\n{hero_title} for Invoice {raw_inv} — ₹{raw_ref_amt}.\n"
+                    f"Refund Reference: {raw_refund_id}\nStatus: {raw_ref_status or hero_title}\n"
+                    f"Updated Invoice Balance: ₹{raw_balance} ({raw_inv_status})\n"
+                )
+            else:
+                # Do not expose arbitrary context values in generic notification emails.
+                subject = "A notification from Akriti Diagnostics"
+                content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
 <p style="margin:0;color:{c['body']};">You have received a notification from Akriti Diagnostics Center. If action is needed, sign in through your usual trusted application entry point.</p>'''
-            text_body = f"Hello {raw_name},\n\nYou have received a notification from Akriti Diagnostics Center. If action is needed, sign in through your usual trusted application entry point."
-            html_body = self._layout(
-                preheader="A notification from Akriti Diagnostics Center.",
-                title="You have a notification",
-                subtitle="System alert",
-                badge="NOTICE",
-                badge_tone="cobalt",
-                content=content,
-            )
+                text_body = f"Hello {raw_name},\n\nYou have received a notification from Akriti Diagnostics Center. If action is needed, sign in through your usual trusted application entry point."
+                html_body = self._layout(
+                    preheader="A notification from Akriti Diagnostics Center.",
+                    title="You have a notification",
+                    subtitle="System alert",
+                    badge="NOTICE",
+                    badge_tone="cobalt",
+                    content=content,
+                )
 
         text_body = text_body.rstrip() + "\n\nThis is an automated message from Akriti Diagnostics Center.\nDO NOT REPLY TO THIS EMAIL."
         return subject, html_body, text_body

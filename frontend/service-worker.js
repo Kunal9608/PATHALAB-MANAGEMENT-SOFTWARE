@@ -7,7 +7,7 @@
  *  - HTML pages: Network-first, fallback to cache, then offline page
  */
 
-const CACHE_VERSION = 'akriti-v15';
+const CACHE_VERSION = 'akriti-v17';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const PAGES_CACHE   = `${CACHE_VERSION}-pages`;
 
@@ -40,7 +40,6 @@ const HTML_PAGES = [
   '/admin/expenses.html',
   '/admin/revenue.html',
   '/admin/payments.html',
-  '/admin/corporate-payment-status.html',
   '/admin/attendance-report.html',
   '/admin/audit-log.html',
   '/admin/settings.html',

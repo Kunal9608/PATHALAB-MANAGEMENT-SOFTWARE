@@ -453,7 +453,7 @@
       const cfPayId = attempt && attempt.cf_payment_id ? attempt.cf_payment_id : null;
       this.qrContainerEl.innerHTML = `
         <div style="padding:16px;text-align:center;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.45);border-radius:10px">
-          <div style="font-size:15px;font-weight:800;color:#34d399;margin-bottom:4px">✓ Payment Successful</div>
+          <div style="font-size:15px;font-weight:800;color:#34d399;margin-bottom:4px;display:inline-flex;align-items:center;gap:6px;justify-content:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>Payment Successful</div>
           <div style="font-size:13px;color:var(--color-ink);margin-bottom:4px">${fmtINR(amt)} paid via Cashfree UPI</div>
           <div style="font-size:11px;color:var(--color-ink-muted)">
             Order: ${esc(ordId)}${cfPayId ? ` · Txn: ${esc(cfPayId)}` : ''}

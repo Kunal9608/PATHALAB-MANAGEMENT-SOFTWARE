@@ -68,18 +68,6 @@ def get_draft_payment_status(
     return payment_service.get_draft_payment_state(db, registration_draft_id, current_user, reconcile=reconcile)
 
 
-@router.get("/api/payments/corporate/status")
-@limiter.limit("60/minute")
-def verify_corporate_link_admin_status(
-    request: Request,
-    link_id: str = Query(..., min_length=4, max_length=64),
-    current_admin=Depends(require_admin),
-    db: Session = Depends(get_db),
-):
-    """Admin only: reconciles corporate Cashfree payment link and returns invoice settlement status."""
-    return corporate_payment_link_service.public_verify_corporate_payment_link(db, link_id)
-
-
 @router.get("/api/payments/{payment_id}/status", response_model=CashfreePaymentResponse)
 @limiter.limit("300/minute")
 def get_payment_status(

@@ -852,7 +852,7 @@
           </div>
           <div class="billing-stat">
             <div class="billing-stat-label">${isCancelledOrder ? 'Order' : (parseFloat(p.amount_due || 0) > 0 ? 'Due' : 'Status')}</div>
-            <div class="billing-stat-value">${isCancelledOrder ? 'Cancelled' : (parseFloat(p.amount_due || 0) > 0 ? formatCurrency(p.amount_due) : '✓ Paid')}</div>
+            <div class="billing-stat-value">${isCancelledOrder ? 'Cancelled' : (parseFloat(p.amount_due || 0) > 0 ? formatCurrency(p.amount_due) : '<span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Paid</span>')}</div>
           </div>
         </div>
         ${(refAmt > 0 || p.refund_reason) ? `
@@ -863,7 +863,7 @@
         ` : ''}
         ${disc > 0 ? `
           <div class="detail-item discount-item" style="margin-bottom:12px">
-            <div class="detail-item-label">🏷️ Discount Applied</div>
+            <div class="detail-item-label" style="display:inline-flex;align-items:center;gap:5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>Discount Applied</div>
             <div class="detail-item-value" style="color:#3D6B7D">${formatCurrency(disc)} off</div>
           </div>
         ` : ''}
@@ -1111,7 +1111,8 @@
     const skipBtn = document.getElementById('payment-collection-skip-btn');
     const closeBtn = document.getElementById('payment-collection-close-btn');
     confirmBtn.disabled = false;
-    confirmBtn.innerHTML = '✓ Collect & Release';
+    const svgCheck = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+    confirmBtn.innerHTML = svgCheck + 'Collect & Release';
     skipBtn.disabled = false;
     skipBtn.style.display = '';
 
@@ -1124,9 +1125,9 @@
       getMode: () => modeSelect.value,
       setMode: (m) => { modeSelect.value = m; },
       onSettled: () => {
-        dueDisplay.textContent = '₹0 ✓ Paid';
+        dueDisplay.innerHTML = '₹0 <span style="display:inline-flex;align-items:center;gap:3px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Paid</span>';
         dueDisplay.style.color = 'var(--color-success, #10b981)';
-        confirmBtn.innerHTML = '✓ Done & Release';
+        confirmBtn.innerHTML = svgCheck + 'Done & Release';
         skipBtn.style.display = 'none';
         modeSelect.disabled = true;
         table.refresh();
@@ -1177,7 +1178,9 @@
       } finally {
         if (!collector.destroyed) {
           confirmBtn.disabled = false;
-          confirmBtn.innerHTML = collector.settled ? '✓ Done & Release' : '✓ Collect & Release';
+          confirmBtn.innerHTML = collector.settled
+            ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Done & Release'
+            : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Collect & Release';
         }
       }
     };
@@ -1416,7 +1419,7 @@
             paySec.dataset.alreadySettled = 'true';
             const dueLbl = document.getElementById('report-modal-due-amt');
             if (dueLbl) {
-              dueLbl.textContent = '₹0 ✓ Paid';
+              dueLbl.innerHTML = '₹0 <span style="display:inline-flex;align-items:center;gap:3px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>Paid</span>';
               dueLbl.style.color = 'var(--color-success, #10b981)';
             }
             chk.checked = true;
@@ -1728,7 +1731,7 @@
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--color-ink-faint)" stroke-width="1.5" style="margin:0 auto 10px;display:block"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
             <div style="font-size:14px;font-weight:600;color:var(--color-ink);margin-bottom:4px">No Parameters Configured</div>
             <div style="font-size:12px;color:var(--color-ink-muted);margin-bottom:12px">The tests assigned to this patient do not have structured parameters configured yet. You can upload a manual PDF report or configure reference ranges in Admin Tests.</div>
-            <a href="/admin/tests" target="_blank" class="btn btn-sm btn-secondary" style="display:inline-flex;align-items:center;gap:6px">⚙️ Configure Parameters in Test Catalog</a>
+            <a href="/admin/tests" target="_blank" class="btn btn-sm btn-secondary" style="display:inline-flex;align-items:center;gap:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Configure Parameters in Test Catalog</a>
           </div>
         `;
         return;

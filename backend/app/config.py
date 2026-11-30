@@ -26,6 +26,16 @@ class Settings(BaseSettings):
     DB_LOCK_TIMEOUT_MS: int = 5000
     DB_IDLE_IN_TX_TIMEOUT_MS: int = 30000
 
+    # High-Throughput Concurrency & Scaling Controls
+    ANYIO_THREADPOOL_TOKENS: int = 128
+    CASHFREE_MAX_INFLIGHT: int = 512
+    BG_WORKER_CONCURRENCY: int = 4
+    AUTH_SESSION_CACHE_TTL_SECONDS: int = 15
+    PAYMENT_ORDER_RATE_LIMIT: str = "1200/minute"
+    PAYMENT_STATUS_RATE_LIMIT: str = "2400/minute"
+    PAYMENT_ADMIN_RATE_LIMIT: str = "300/minute"
+    CORP_LINK_RATE_LIMIT: str = "600/minute"
+
     @field_validator("DATABASE_URL", mode="after")
     @classmethod
     def normalize_database_url(cls, v: str) -> str:
@@ -213,10 +223,6 @@ class Settings(BaseSettings):
     BREVO_API_KEY: str = ""
     WASENDER_API_KEY: str = ""
 
-    # --- Markify Biometric Face Recognition Attendance ---
-    MARKIFY_BASE_URL: str = "http://localhost:3001,http://localhost:3000"
-    MARKIFY_API_KEY: str = ""
-
 
     # Lab
     LAB_UPI_VPA: str = "akritidc@upi"
@@ -306,9 +312,6 @@ class Settings(BaseSettings):
         return "nvidia/nemotron-3.5-lightning-30b-a3b"
     # ---------------------------------
 
-    # Face Recognition
-    FACE_MATCH_THRESHOLD: float = 0.6
-    FACE_MIN_SAMPLES: int = 3
     DISABLE_PGVECTOR: bool = True
 
     # Seed

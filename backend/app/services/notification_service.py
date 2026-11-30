@@ -219,6 +219,9 @@ class EmailProvider(NotificationProvider):
         otp = self._escape(raw_otp)
         raw_temp_password = self._value(context, "temp_password").strip()
         temp_password = self._escape(raw_temp_password)
+        raw_staff_code = self._value(context, "staff_code").strip()
+        staff_code = self._escape(raw_staff_code)
+        can_create_admins = bool(context.get("can_create_admins", False))
 
         if event_type == "otp":
             subject = "Your verification code | Akriti Diagnostics"
@@ -289,13 +292,65 @@ class EmailProvider(NotificationProvider):
                 footer_note="This email contains a sensitive verification code. Keep it private.",
             )
 
+        elif event_type == "admin_create":
+            subject = "Authorize new admin account | Akriti Diagnostics"
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
+<p style="margin:0;color:{c['body']};">A one-time security code was requested to authorize registering a new Administrator account in Akriti Diagnostics Center.</p>
+{self._code_panel(raw_otp, "Admin authorization code", tone="warning")}
+<p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">Enter this code inside Manage Staff to authorize creating the new admin account. It expires in 5 minutes.</p>
+{self._callout("If you did not initiate a new administrator registration, do not share this code and review your active admin sessions immediately.", tone="danger")}'''
+            text_body = f"Hello {raw_name},\n\nUse this one-time security code to authorize creating a new Administrator account in Akriti Diagnostics Center: {raw_otp}\n\nIt expires in 5 minutes. If you did not initiate this request, do not share this code."
+            html_body = self._layout(
+                preheader="Security OTP to authorize creating a new Administrator account.",
+                title="Authorize admin creation",
+                subtitle="Administrator privilege verification",
+                badge="PRIVILEGED ACTION",
+                badge_tone="danger",
+                content=content,
+                footer_note="This verification code authorizes creating an administrator account. Keep it strictly confidential.",
+            )
+
+        elif event_type == "welcome_admin":
+            subject = "Your administrator account is ready | Akriti Diagnostics"
+            admin_id_block = f'''<div style="font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{c['muted']};">Administrator ID</div>
+<div style="padding-top:6px;padding-bottom:14px;font-family:'Courier New',Courier,monospace;font-size:16px;line-height:22px;font-weight:700;color:{c['ink']};overflow-wrap:anywhere;">{staff_code or 'Assigned'}</div>'''
+            perm_text = "Authorized to create additional administrators" if can_create_admins else "Standard administrator (cannot create new administrators)"
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Welcome, {name}.</p>
+<p style="margin:0 0 18px;color:{c['body']};">Your Akriti Diagnostics Center Administrator account has been provisioned. Use the credentials below to sign in and set your own password on first login.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;">
+  <tr>
+    <td bgcolor="{c['surface_input']}" style="padding:18px 20px;background-color:{c['surface_input']};border:1px solid {c['border_cobalt']};border-left:3px solid {c['volt']};border-radius:10px;">
+      {admin_id_block}
+      <div style="font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{c['muted']};">Temporary Password</div>
+      <div style="padding-top:6px;padding-bottom:14px;font-family:'Courier New',Courier,monospace;font-size:18px;line-height:26px;font-weight:700;color:{c['volt']};overflow-wrap:anywhere;word-break:break-word;">{temp_password}</div>
+      <div style="font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{c['muted']};">Role &amp; Permission Level</div>
+      <div style="padding-top:6px;font-size:13px;line-height:20px;font-weight:600;color:{c['ink']};">{self._escape(perm_text)}</div>
+    </td>
+  </tr>
+</table>
+<p style="margin:0 0 8px;font-size:13px;line-height:21px;color:{c['muted']};">You will be required to change this temporary password immediately on first login. Never share these credentials.</p>
+<p style="margin:0;font-size:13px;line-height:21px;color:{c['faint']};">If you were not expecting this administrator account, report it immediately before signing in.</p>'''
+            text_body = f"Welcome, {raw_name}.\n\nYour Akriti Diagnostics administrator account has been created.\nAdministrator ID: {raw_staff_code or 'Assigned'}\nTemporary Password: {raw_temp_password}\nPermission Level: {perm_text}\n\nChange this password on your first login. Never share it."
+            html_body = self._layout(
+                preheader="Your Akriti Diagnostics Administrator account is ready.",
+                title="Administrator account ready",
+                subtitle="Akriti Diagnostics Center Management",
+                badge="ADMIN ACCOUNT",
+                badge_tone="cobalt",
+                content=content,
+                footer_note="This email contains privileged sign-in credentials. Store them securely.",
+            )
+
         elif event_type == "welcome_staff":
             subject = "Your staff account is ready | Akriti Diagnostics"
+            staff_id_row = f'''<div style="font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{c['muted']};">Staff ID</div>
+<div style="padding-top:6px;padding-bottom:14px;font-family:'Courier New',Courier,monospace;font-size:16px;line-height:22px;font-weight:700;color:{c['ink']};overflow-wrap:anywhere;">{staff_code}</div>''' if raw_staff_code else ""
             content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Welcome, {name}.</p>
 <p style="margin:0 0 18px;color:{c['body']};">Your Akriti Diagnostics staff account has been provisioned. Use the temporary credential below to sign in to the system.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;">
   <tr>
     <td bgcolor="{c['surface_input']}" style="padding:18px 20px;background-color:{c['surface_input']};border:1px solid {c['border_cobalt']};border-left:3px solid {c['volt']};border-radius:10px;">
+      {staff_id_row}
       <div style="font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{c['muted']};">Temporary Password</div>
       <div style="padding-top:8px;font-family:'Courier New',Courier,monospace;font-size:18px;line-height:26px;font-weight:700;color:{c['volt']};overflow-wrap:anywhere;word-break:break-word;">{temp_password}</div>
     </td>
@@ -303,7 +358,8 @@ class EmailProvider(NotificationProvider):
 </table>
 <p style="margin:0 0 8px;font-size:13px;line-height:21px;color:{c['muted']};">Change this password immediately after signing in if prompted. Never share it or reuse it on another service.</p>
 <p style="margin:0;font-size:13px;line-height:21px;color:{c['faint']};">If you were not expecting this account, contact your administrator before signing in.</p>'''
-            text_body = f"Welcome, {raw_name}.\n\nYour staff account has been created. Temporary password: {raw_temp_password}\n\nChange this password after signing in if prompted. Never share it or reuse it on another service. If you were not expecting this account, contact your administrator before signing in."
+            id_line = f"Staff ID: {raw_staff_code}\n" if raw_staff_code else ""
+            text_body = f"Welcome, {raw_name}.\n\nYour staff account has been created.\n{id_line}Temporary password: {raw_temp_password}\n\nChange this password after signing in if prompted. Never share it or reuse it on another service. If you were not expecting this account, contact your administrator before signing in."
             html_body = self._layout(
                 preheader="Your Akriti Diagnostics staff account has been created.",
                 title="Your staff account is ready",
@@ -1141,6 +1197,8 @@ PROVIDER_REGISTRY: Dict[str, list] = {
     "report_ready": [EmailProvider(), WhatsAppProvider()],
     "report_released": [EmailProvider(), WhatsAppProvider()],
     "welcome_staff": [EmailProvider()],
+    "welcome_admin": [EmailProvider()],
+    "admin_create": [EmailProvider()],
     "password_change": [EmailProvider()],
     "delete_verify": [EmailProvider()],
     "patient_registered": [WhatsAppProvider()],

@@ -150,6 +150,25 @@ def generate_otp(length: int = 6) -> str:
     return "".join(secrets.choice(string.digits) for _ in range(length))
 
 
+def generate_temp_password(length: int = 12) -> str:
+    """Generate a CSPRNG temporary password satisfying the 6–15 character policy."""
+    import secrets
+    target_len = max(6, min(15, int(length or 12)))
+    upper = string.ascii_uppercase
+    lower = string.ascii_lowercase
+    digits = string.digits
+    symbols = "!@#$%^&*"
+    pool = upper + lower + digits + symbols
+    chars = [
+        secrets.choice(upper),
+        secrets.choice(lower),
+        secrets.choice(digits),
+        secrets.choice(symbols),
+    ] + [secrets.choice(pool) for _ in range(target_len - 4)]
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
+
+
 def hash_otp(otp: str, purpose: str = "", email: str = "") -> str:
     """Compute keyed HMAC-SHA256 OTP digest bound to application secret, purpose, and normalized email."""
     msg = f"{(purpose or '').strip().lower()}:{(email or '').strip().lower()}:{(otp or '').strip()}"
@@ -194,16 +213,11 @@ _WEAK_PREDICTABLE_SUBSTRINGS = (
 
 
 def validate_password_policy(password: str) -> bool:
-    """Passphrase policy: 12 to 128 chars, rejects trivial/breached strings, >=1 letter and >=1 digit."""
-    import re
-    if not password or len(password) < 12 or len(password) > 128:
+    """Password policy: minimum 6 and maximum 15 characters (any characters/case allowed)."""
+    if not isinstance(password, str):
         return False
-    lower_pw = password.strip().lower()
-    if lower_pw in _COMMON_BREACHED_PASSWORDS or len(set(lower_pw)) < 4:
+    if len(password) < 6 or len(password) > 15:
         return False
-    compact_alnum = re.sub(r"[^a-z0-9]", "", lower_pw)
-    if any(token in compact_alnum for token in _WEAK_PREDICTABLE_SUBSTRINGS):
-        return False
-    if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password):
+    if password.isspace():
         return False
     return True

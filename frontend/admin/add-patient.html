@@ -816,6 +816,44 @@
         return;
       }
 
+      const promptDuplicateForceSave = async (mobile, existing = {}) => {
+        const content = `
+          <div style="margin-bottom:16px;font-size:14px;color:var(--color-ink-muted)">
+            A patient with the mobile number <strong>${escapeHtml(mobile)}</strong> was already registered recently.
+          </div>
+          <div style="background:var(--color-bg-alt);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px;margin-bottom:20px;">
+            <div style="font-size:12px;font-weight:600;color:var(--color-ink-muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:0.05em">Existing Patient Match:</div>
+            <div style="font-weight:700;color:var(--color-ink)">${escapeHtml(existing.name || 'Existing Patient')}</div>
+            ${existing.created_at ? `<div style="font-size:12px;color:var(--color-ink-faint);margin-top:2px">Registered: ${formatDateTime(existing.created_at)}</div>` : ''}
+          </div>
+          <div style="font-size:14px;font-weight:500;color:var(--color-ink);margin-bottom:12px">Are these the same person?</div>
+          <div class="form-field" style="margin-bottom:4px">
+            <label class="form-label" for="duplicate-override-reason" style="font-size:13px">Reason for Force Save <span class="required">*</span></label>
+            <input type="text" class="form-input" id="duplicate-override-reason" placeholder="e.g. Family member sharing same mobile (min 5 chars)" maxlength="200" autocomplete="off">
+          </div>
+        `;
+        let overrideReason = '';
+        const confirmPromise = window.Modal.confirm('Duplicate Detected', content, {
+          confirmText: 'Keep Both (Force Save)',
+          cancelText: 'Cancel Save',
+          danger: true
+        });
+        setTimeout(() => {
+          const reasonInput = document.getElementById('duplicate-override-reason');
+          const okBtn = document.getElementById('_confirm-ok');
+          if (okBtn) okBtn.disabled = true;
+          if (reasonInput) {
+            reasonInput.focus();
+            reasonInput.addEventListener('input', () => {
+              overrideReason = reasonInput.value.trim();
+              if (okBtn) okBtn.disabled = overrideReason.length < 5;
+            });
+          }
+        }, 0);
+        const confirmed = await confirmPromise;
+        return { confirmed, reason: overrideReason };
+      };
+
       if (activeRecoverId) {
         if (recoverDraft && recoverDraft.is_local) {
           const localAll = await OfflineQueue.getAll(true);
@@ -833,10 +871,30 @@
           return;
         } else {
           await API.put(`/api/v1/offline-patients/${activeRecoverId}`, { patient_data: payload });
-          const retryRes = await API.post(`/api/v1/offline-patients/${activeRecoverId}/retry`, { patient_data: payload });
+          let retryRes = await API.post(`/api/v1/offline-patients/${activeRecoverId}/retry`, { patient_data: payload });
+          if (retryRes.status === 'CONFLICT' || retryRes.code === 'DUPLICATE_PATIENT') {
+            const decision = await promptDuplicateForceSave(payload.mobile, retryRes.existing_patient || {});
+            if (!decision.confirmed) {
+              Toast.show('Save cancelled — failed registration remains preserved for review.', 'warning', 4500);
+              return;
+            }
+            if (decision.reason.length < 5) {
+              Toast.show('Please enter at least 5 characters for the force save reason.', 'warning');
+              return;
+            }
+            payload.force_duplicate = true;
+            payload.duplicate_override_reason = decision.reason;
+            retryRes = await API.post(`/api/v1/offline-patients/${activeRecoverId}/retry`, {
+              patient_data: payload,
+              force_duplicate: true,
+              duplicate_override_reason: decision.reason
+            });
+          }
           if (retryRes.status === 'SUCCESS') {
             _draftExplicitlyCleared = true;
             localStorage.removeItem('akriti_patient_draft');
+            PatientForm.markSaved?.();
+            PatientForm.clearForm?.();
             Toast.show(`Patient recovered & synchronized: ${retryRes.patient_code}`, 'success', 6000);
             setTimeout(() => window.location.href = '/admin/patients', 1500);
             return;
@@ -867,48 +925,14 @@
         );
 
         if (isDuplicate && dupDetail?.existing_patient) {
-          const existing = dupDetail.existing_patient;
-          const content = `
-            <div style="margin-bottom:16px;font-size:14px;color:var(--color-ink-muted)">
-              A patient with the mobile number <strong>${escapeHtml(payload.mobile)}</strong> was already registered recently.
-            </div>
-            <div style="background:var(--color-bg-alt);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px;margin-bottom:20px;">
-              <div style="font-size:12px;font-weight:600;color:var(--color-ink-muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:0.05em">Existing Patient Match:</div>
-              <div style="font-weight:700;color:var(--color-ink)">${escapeHtml(existing.name || 'Existing Patient')}</div>
-              ${existing.created_at ? `<div style="font-size:12px;color:var(--color-ink-faint);margin-top:2px">Registered: ${formatDateTime(existing.created_at)}</div>` : ''}
-            </div>
-            <div style="font-size:14px;font-weight:500;color:var(--color-ink);margin-bottom:12px">Are these the same person?</div>
-            <div class="form-field" style="margin-bottom:4px">
-              <label class="form-label" for="duplicate-override-reason" style="font-size:13px">Reason for Force Save <span class="required">*</span></label>
-              <input type="text" class="form-input" id="duplicate-override-reason" placeholder="e.g. Family member sharing same mobile (min 5 chars)" maxlength="200" autocomplete="off">
-            </div>
-          `;
-          let overrideReason = '';
-          const confirmPromise = window.Modal.confirm('Duplicate Detected', content, {
-            confirmText: 'Keep Both (Force Save)',
-            cancelText: 'Cancel Save',
-            danger: true
-          });
-          setTimeout(() => {
-            const reasonInput = document.getElementById('duplicate-override-reason');
-            const okBtn = document.getElementById('_confirm-ok');
-            if (okBtn) okBtn.disabled = true;
-            if (reasonInput) {
-              reasonInput.focus();
-              reasonInput.addEventListener('input', () => {
-                overrideReason = reasonInput.value.trim();
-                if (okBtn) okBtn.disabled = overrideReason.length < 5;
-              });
-            }
-          }, 0);
-          const force = await confirmPromise;
-          if (force) {
-            if (overrideReason.length < 5) {
+          const decision = await promptDuplicateForceSave(payload.mobile, dupDetail.existing_patient);
+          if (decision.confirmed) {
+            if (decision.reason.length < 5) {
               Toast.show('Please enter at least 5 characters for the force save reason.', 'warning');
               return;
             }
             payload.force_duplicate = true;
-            payload.duplicate_override_reason = overrideReason;
+            payload.duplicate_override_reason = decision.reason;
             const forceIdempotencyKey = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : (idempotencyKey + '-force');
             if (editId) {
               await API.patch(`/api/v1/patients/${editId}`, payload, { idempotencyKey: forceIdempotencyKey, silent: true });

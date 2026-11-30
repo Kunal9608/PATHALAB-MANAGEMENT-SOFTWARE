@@ -23,7 +23,6 @@ from backend.app.models.patient_test import PatientTest
 from backend.app.models.doctor import Doctor
 from backend.app.models.expense import Expense
 from backend.app.models.audit_log import AuditLog
-from backend.app.models.attendance_event import AttendanceEvent, EventTypeEnum
 from backend.app.models.cached_patient_registration import CachedPatientRegistration
 from backend.app.models.active_session import ActiveSession
 from backend.app.models.login_history import LoginHistory
@@ -1372,107 +1371,6 @@ async def retrieve_corporate_billing(
         )
 
 
-async def retrieve_attendance_summary(
-    db: Session,
-    current_user: User,
-    target_date: Optional[date] = None,
-) -> BackendLookupResult:
-    """
-    Read-only attendance summary for today (IST) or target_date.
-    Admin sees all staff attendance; Staff sees only their own attendance events.
-    """
-    try:
-        ist_now = datetime.now(timezone.utc).astimezone(IST)
-        ref_date = target_date or ist_now.date()
-        day_start_ist = datetime.combine(ref_date, time.min).replace(tzinfo=IST)
-        day_end_ist = day_start_ist + timedelta(days=1)
-        day_start_utc = day_start_ist.astimezone(timezone.utc)
-        day_end_utc = day_end_ist.astimezone(timezone.utc)
-
-        is_admin = getattr(current_user, 'role', None) == RoleEnum.admin
-        q = db.query(AttendanceEvent).filter(
-            AttendanceEvent.event_time >= day_start_utc,
-            AttendanceEvent.event_time < day_end_utc,
-        )
-        if not is_admin:
-            q = q.filter(AttendanceEvent.user_id == current_user.id)
-
-        events = q.order_by(AttendanceEvent.event_time.asc()).all()
-
-        if not is_admin:
-            formatted = []
-            for ev in events:
-                t_val = ev.event_time
-                if t_val and t_val.tzinfo is None:
-                    t_val = t_val.replace(tzinfo=timezone.utc)
-                t_str = t_val.astimezone(IST).strftime("%I:%M %p") if t_val else "N/A"
-                ev_type = ev.event_type.value if hasattr(ev.event_type, "value") else str(ev.event_type)
-                formatted.append({"event": ev_type, "time": t_str})
-            return BackendLookupResult(
-                status=LookupStatus.success,
-                entity_type="attendance",
-                data={
-                    "scope": "own",
-                    "date": ref_date.isoformat(),
-                    "events": formatted,
-                    "present": len(formatted) > 0,
-                },
-            )
-
-        # Admin view: summarize across all active staff
-        active_staff = db.query(User).filter(User.role == RoleEnum.staff, User.is_active == True).order_by(User.name.asc()).all()
-        user_events: Dict[str, List[AttendanceEvent]] = {}
-        for ev in events:
-            user_events.setdefault(str(ev.user_id), []).append(ev)
-
-        present_list = []
-        absent_list = []
-        for s in active_staff:
-            evs = user_events.get(str(s.id), [])
-            if evs:
-                first_in = next((e for e in evs if (e.event_type.value if hasattr(e.event_type, "value") else str(e.event_type)) == "check_in"), evs[0])
-                last_out = next((e for e in reversed(evs) if (e.event_type.value if hasattr(e.event_type, "value") else str(e.event_type)) == "check_out"), None)
-                t_in = first_in.event_time
-                if t_in and t_in.tzinfo is None:
-                    t_in = t_in.replace(tzinfo=timezone.utc)
-                in_str = t_in.astimezone(IST).strftime("%I:%M %p") if t_in else "N/A"
-                out_str = None
-                if last_out and last_out.event_time:
-                    t_out = last_out.event_time
-                    if t_out.tzinfo is None:
-                        t_out = t_out.replace(tzinfo=timezone.utc)
-                    out_str = t_out.astimezone(IST).strftime("%I:%M %p")
-                present_list.append({
-                    "name": s.name,
-                    "staff_code": s.staff_code or "N/A",
-                    "check_in": in_str,
-                    "check_out": out_str,
-                })
-            else:
-                absent_list.append({"name": s.name, "staff_code": s.staff_code or "N/A"})
-
-        return BackendLookupResult(
-            status=LookupStatus.success,
-            entity_type="attendance",
-            data={
-                "scope": "admin",
-                "date": ref_date.isoformat(),
-                "total_active_staff": len(active_staff),
-                "present_count": len(present_list),
-                "absent_count": len(absent_list),
-                "present_staff": present_list,
-                "absent_staff": absent_list,
-            },
-        )
-    except Exception as e:
-        logger.error(f"Error retrieving attendance summary: {e}")
-        return BackendLookupResult(
-            status=LookupStatus.service_unavailable,
-            entity_type="attendance",
-            message="Database error while retrieving attendance summary.",
-        )
-
-
 async def retrieve_failed_registrations(
     db: Session,
     current_user: User,
@@ -1626,13 +1524,6 @@ async def retrieve_lab_overview(
     if is_admin:
         total_staff = db.query(User).filter(User.role == RoleEnum.staff).count()
         active_staff = db.query(User).filter(User.role == RoleEnum.staff, User.is_active == True).count()
-        face_enrolled = db.query(User).filter(User.role == RoleEnum.staff, User.face_registered == True).count()
-        today_att_users = (
-            db.query(AttendanceEvent.user_id)
-            .filter(AttendanceEvent.event_time >= today_start_utc)
-            .distinct()
-            .count()
-        )
         today_rev = db.query(func.sum(Patient.amount_paid)).filter(
             Patient.created_at >= today_start_utc, Patient.deleted_at.is_(None)
         ).scalar() or 0
@@ -1646,8 +1537,6 @@ async def retrieve_lab_overview(
             "total_staff": total_staff,
             "active_staff": active_staff,
             "inactive_staff": max(0, total_staff - active_staff),
-            "face_enrolled_staff": face_enrolled,
-            "today_staff_present": today_att_users,
             "today_revenue": float(today_rev),
             "today_expense": float(today_exp),
             "total_patient_due": float(total_due),

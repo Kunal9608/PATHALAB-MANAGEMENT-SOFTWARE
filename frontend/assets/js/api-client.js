@@ -127,9 +127,8 @@ const API = (() => {
       prefixes.add('/api/v1/dashboard');
       prefixes.add('/api/v1/finance');
       prefixes.add('/api/v1/revenue');
-    } else if (root.startsWith('/api/v1/staff') || root.startsWith('/api/v1/attendance')) {
+    } else if (root.startsWith('/api/v1/staff')) {
       prefixes.add('/api/v1/staff');
-      prefixes.add('/api/v1/attendance');
       prefixes.add('/api/v1/dashboard');
     }
 

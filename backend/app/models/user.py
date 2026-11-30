@@ -41,6 +41,7 @@ class User(Base):
     is_active = Column(Boolean, default=False)
     must_reset_password = Column(Boolean, default=True)
     is_locked = Column(Boolean, default=False, server_default=text("false"))
+    can_create_admins = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     branch_id = Column(UUID(as_uuid=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     deactivated_at = Column(DateTime(timezone=True), nullable=True)
@@ -50,8 +51,6 @@ class User(Base):
     )
 
     # Relationships
-    face_embeddings = relationship("FaceEmbedding", back_populates="user", cascade="all, delete-orphan")
-    attendance_events = relationship("AttendanceEvent", back_populates="user")
     patients_collected = relationship("Patient", foreign_keys="Patient.collected_by", back_populates="collector")
     login_history = relationship("LoginHistory", back_populates="user")
     active_sessions = relationship("ActiveSession", back_populates="user")

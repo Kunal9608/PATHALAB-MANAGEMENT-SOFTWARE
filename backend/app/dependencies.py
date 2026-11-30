@@ -1,4 +1,10 @@
 """FastAPI shared dependencies — get_current_user, require_role, idempotency."""
+import hmac as _hmac
+import json as _json
+import logging as _logging
+import threading as _threading
+import time as _time
+from datetime import datetime, timezone
 from fastapi import Depends, HTTPException, Request, Header
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
@@ -11,30 +17,143 @@ from backend.app.repositories import user_repo
 from backend.app.models.user import User, RoleEnum, ViewScopeEnum
 
 security = HTTPBearer(auto_error=False)
+_dep_logger = _logging.getLogger("akriti.auth_dep")
+_LOCAL_AUTH_CACHE: dict[str, tuple[float, dict]] = {}
+_LOCAL_AUTH_CACHE_LOCK = _threading.Lock()
 
 
-def get_current_user(
-    request: Request,
-    db: Session = Depends(get_db),
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-) -> User:
-    """Extract and verify JWT from Authorization header or access_token cookie, enforce CSRF on cookie writes, and set PG RLS GUCs."""
-    import hmac as _hmac
-    from backend.app.core.db import set_db_rls_context
+def _auth_cache_key(sid: str) -> str:
+    return f"auth:sess:{sid}"
 
+
+def _build_detached_user(data: dict) -> User:
+    role_raw = data.get("role")
+    scope_raw = data.get("view_scope")
+    created_raw = data.get("created_at")
+    created_dt = datetime.fromisoformat(created_raw) if created_raw else datetime.now(timezone.utc)
+    return User(
+        id=uuid.UUID(str(data["id"])),
+        role=RoleEnum(role_raw) if role_raw in ("admin", "staff") else role_raw,
+        view_scope=ViewScopeEnum(scope_raw) if scope_raw in ("own", "all") else scope_raw,
+        name=data.get("name") or "",
+        email=data.get("email") or "",
+        staff_code=data.get("staff_code") or "",
+        branch_id=uuid.UUID(str(data["branch_id"])) if data.get("branch_id") else None,
+        is_active=True,
+        is_locked=False,
+        can_create_admins=bool(data.get("can_create_admins", False)),
+        created_at=created_dt,
+    )
+
+
+def invalidate_cached_auth_session(sid: Optional[object] = None) -> None:
+    """Immediately evict a revoked/logged-out session from shared Redis + local auth caches."""
+    if not sid:
+        return
+    sid_str = str(sid)
+    with _LOCAL_AUTH_CACHE_LOCK:
+        _LOCAL_AUTH_CACHE.pop(sid_str, None)
+    try:
+        from backend.app.core.redis_client import get_redis
+        r = get_redis()
+        if r is not None:
+            r.delete(_auth_cache_key(sid_str))
+    except Exception:
+        pass
+
+
+def invalidate_cached_user_sessions(db: Session, user_id: uuid.UUID) -> None:
+    """Evict all cached session entries belonging to `user_id`."""
+    uid_str = str(user_id)
+    with _LOCAL_AUTH_CACHE_LOCK:
+        for k in [k for k, (_, d) in _LOCAL_AUTH_CACHE.items() if str(d.get("id") or "") == uid_str]:
+            _LOCAL_AUTH_CACHE.pop(k, None)
+    try:
+        from backend.app.core.redis_client import get_redis
+        from backend.app.models.active_session import ActiveSession
+        r = get_redis()
+        if r is None:
+            return
+        rows = db.query(ActiveSession.id).filter(ActiveSession.user_id == user_id).all()
+        keys = [_auth_cache_key(str(row[0])) for row in rows if row and row[0]]
+        if keys:
+            r.delete(*keys)
+    except Exception:
+        pass
+
+
+def _load_user_from_redis(sid: str, expected_uid: str) -> Optional[User]:
+    try:
+        from backend.app.core.redis_client import get_redis
+        r = get_redis()
+        if r is not None:
+            raw = r.get(_auth_cache_key(sid))
+            if not raw:
+                return None
+            data = _json.loads(raw)
+            if str(data.get("id") or "") != expected_uid or not data.get("is_active") or data.get("is_locked"):
+                return None
+            return _build_detached_user(data)
+    except Exception:
+        pass
+
+    # Fallback ultra-short 2s in-process cache only when Redis isn't active
+    now_mono = _time.monotonic()
+    with _LOCAL_AUTH_CACHE_LOCK:
+        entry = _LOCAL_AUTH_CACHE.get(sid)
+        if entry is not None:
+            exp, data = entry
+            if now_mono < exp and str(data.get("id") or "") == expected_uid and data.get("is_active") and not data.get("is_locked"):
+                return _build_detached_user(data)
+            _LOCAL_AUTH_CACHE.pop(sid, None)
+    return None
+
+
+def _store_user_in_redis(sid: str, user: User) -> None:
+    try:
+        from backend.app.config import settings
+        from backend.app.core.redis_client import get_redis
+        ttl = int(getattr(settings, "AUTH_SESSION_CACHE_TTL_SECONDS", 15) or 0)
+        if ttl <= 0:
+            return
+        role_val = getattr(getattr(user, "role", None), "value", getattr(user, "role", "")) or ""
+        scope_val = getattr(getattr(user, "view_scope", None), "value", getattr(user, "view_scope", "own")) or "own"
+        payload = {
+            "id": str(user.id),
+            "role": str(role_val),
+            "view_scope": str(scope_val),
+            "name": user.name or "",
+            "email": user.email or "",
+            "staff_code": getattr(user, "staff_code", "") or "",
+            "branch_id": str(getattr(user, "branch_id")) if getattr(user, "branch_id", None) else None,
+            "is_active": bool(user.is_active),
+            "is_locked": bool(getattr(user, "is_locked", False)),
+            "can_create_admins": bool(getattr(user, "can_create_admins", False)),
+            "created_at": user.created_at.isoformat() if getattr(user, "created_at", None) else None,
+        }
+        r = get_redis()
+        if r is not None:
+            r.setex(_auth_cache_key(sid), ttl, _json.dumps(payload))
+            return
+        # Short local fallback cache (2s) when Redis isn't available
+        with _LOCAL_AUTH_CACHE_LOCK:
+            if len(_LOCAL_AUTH_CACHE) > 4096:
+                _LOCAL_AUTH_CACHE.clear()
+            _LOCAL_AUTH_CACHE[sid] = (_time.monotonic() + min(2.0, float(ttl)), payload)
+    except Exception:
+        pass
+
+
+def _extract_verified_claims(request: Request, credentials: Optional[HTTPAuthorizationCredentials]) -> tuple[str, str]:
     token = None
     used_cookie = False
 
-    # Try Authorization header first
     if credentials and credentials.credentials:
         token = credentials.credentials
-
-    # Fall back to httpOnly cookie
     if not token:
         token = request.cookies.get("access_token")
         if token:
             used_cookie = True
-
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
@@ -49,17 +168,31 @@ def get_current_user(
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
-    token_type = payload.get("type")
-    if token_type != "access":
+    if payload.get("type") != "access":
         raise HTTPException(status_code=401, detail="Invalid token type: access token required")
 
     user_id = payload.get("sub")
     sid = payload.get("sid")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token")
-
     if not sid:
         raise HTTPException(status_code=401, detail="Session has been terminated or is invalid")
+    return str(user_id), str(sid)
+
+
+def get_current_user(
+    request: Request,
+    db: Session = Depends(get_db),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> User:
+    """Extract and verify JWT, enforce CSRF on cookie writes, use Redis session micro-cache, and set PG RLS GUCs."""
+    from backend.app.core.db import set_db_rls_context
+
+    user_id, sid = _extract_verified_claims(request, credentials)
+    cached_user = _load_user_from_redis(sid, user_id)
+    if cached_user is not None:
+        set_db_rls_context(db, cached_user)
+        return cached_user
 
     from backend.app.models.active_session import ActiveSession
     session = db.query(ActiveSession).filter(ActiveSession.id == uuid.UUID(sid)).first()
@@ -73,6 +206,7 @@ def get_current_user(
     if getattr(user, "is_locked", False):
         raise HTTPException(status_code=403, detail="Account is locked. Please contact administrator.")
 
+    _store_user_in_redis(sid, user)
     set_db_rls_context(db, user)
     return user
 
@@ -82,15 +216,33 @@ def get_current_user_stateless(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> User:
     """
-    Verify JWT, CSRF, and active session inside a short-lived DB scope that closes
-    BEFORE returning `User` — required for SSE/streaming routes so DB pool connections
-    are never held open across queue waits or token streaming.
+    Verify JWT, CSRF, and active session WITHOUT holding any DB pool connection open.
+    Hits Redis/local session micro-cache first (~0.5ms, zero SQL); honors dependency_overrides for tests.
     """
     from backend.app.core.db import SessionLocal
 
+    override = getattr(getattr(request, "app", None), "dependency_overrides", {}).get(get_current_user)
+    if override is not None:
+        return override()
+
+    user_id, sid = _extract_verified_claims(request, credentials)
+    cached_user = _load_user_from_redis(sid, user_id)
+    if cached_user is not None:
+        return cached_user
+
     with SessionLocal() as db:
-        user = get_current_user(request=request, db=db, credentials=credentials)
-        # Materialize scalar attributes before detaching from closed session
+        from backend.app.models.active_session import ActiveSession
+        session = db.query(ActiveSession).filter(ActiveSession.id == uuid.UUID(sid)).first()
+        if not session or session.revoked_at is not None:
+            raise HTTPException(status_code=401, detail="Session has been terminated by another device login")
+
+        user = user_repo.get_by_id(db, uuid.UUID(user_id))
+        if not user or not user.is_active:
+            raise HTTPException(status_code=401, detail="User inactive or not found")
+        if getattr(user, "is_locked", False):
+            raise HTTPException(status_code=403, detail="Account is locked. Please contact administrator.")
+
+        _store_user_in_redis(sid, user)
         _ = (
             user.id,
             user.role,
@@ -98,12 +250,28 @@ def get_current_user_stateless(
             user.name,
             user.email,
             user.staff_code,
+            getattr(user, "branch_id", None),
             user.created_at,
             user.is_active,
             user.is_locked,
         )
         db.expunge(user)
         return user
+
+
+def require_admin_stateless(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> User:
+    """Admin role guard without keeping a SQLAlchemy session pinned across the request."""
+    override = getattr(getattr(request, "app", None), "dependency_overrides", {}).get(require_admin)
+    if override is not None:
+        return override()
+    current_user = get_current_user_stateless(request=request, credentials=credentials)
+    user_role = getattr(current_user.role, "value", current_user.role)
+    if user_role != RoleEnum.admin and user_role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return current_user
 
 
 def require_admin(current_user: User = Depends(get_current_user)) -> User:

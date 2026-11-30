@@ -159,17 +159,17 @@
         <div class="form-field mb-4">
           <label class="form-label" for="new-password">New Password <span class="required">*</span></label>
           <div style="position: relative;">
-            <input class="form-input" type="password" id="new-password" placeholder="Min 12 chars, letters and digits" style="padding-right: 40px;">
+            <input class="form-input" type="password" id="new-password" minlength="6" maxlength="15" placeholder="6 to 15 characters" style="padding-right: 40px;">
             <button type="button" class="password-toggle-btn" data-target="new-password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 0; cursor: pointer; color: var(--color-ink-muted); display: flex; align-items: center;" aria-label="Show password">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
-          <span class="form-hint">Must be 6–12 characters with at least one letter and one digit. No special characters.</span>
+          <span class="form-hint">Must be 6–15 characters.</span>
         </div>
         <div class="form-field">
           <label class="form-label" for="confirm-password">Confirm Password <span class="required">*</span></label>
           <div style="position: relative;">
-            <input class="form-input" type="password" id="confirm-password" placeholder="Repeat password" style="padding-right: 40px;">
+            <input class="form-input" type="password" id="confirm-password" minlength="6" maxlength="15" placeholder="Repeat password" style="padding-right: 40px;">
             <button type="button" class="password-toggle-btn" data-target="confirm-password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 0; cursor: pointer; color: var(--color-ink-muted); display: flex; align-items: center;" aria-label="Show password">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
@@ -228,15 +228,7 @@
       </div>
 
       <div class="terms-section">
-        <h3>4. Biometric Attendance &amp; Identity Verification</h3>
-        <ul>
-          <li>Biometric face verification and enrollment (powered by Markify Attendance) are used solely for staff attendance tracking and authorized shift verification.</li>
-          <li>Attempting proxy attendance, spoofing via photos/screens, or registering falsified identity information constitutes a serious policy violation.</li>
-        </ul>
-      </div>
-
-      <div class="terms-section">
-        <h3>5. Zero-Knowledge Vault &amp; Acceptable Use</h3>
+        <h3>4. Zero-Knowledge Vault &amp; Acceptable Use</h3>
         <ul>
           <li>Administrative Important Documents Vault files use client-side AES-256-GCM encryption. Administrators are responsible for safeguarding their unlocking credentials.</li>
           <li>All sign-ins, failed attempts, OTP requests, report releases, and financial modifications are recorded in immutable audit logs with IP address and timestamp metadata.</li>
@@ -371,10 +363,8 @@
         resetToken = res.reset_token;
         Modal.open('reset-modal');
       } else {
-        sessionStorage.removeItem('akriti_face_enroll_dismissed');
         const userRole = res.role || res.user?.role;
-        const needsFaceEnroll = userRole === 'staff' && res.user && res.user.face_registered === false;
-        redirect(userRole, needsFaceEnroll);
+        redirect(userRole);
       }
     } catch (err) {
       Toast.show(err.message || 'Invalid credentials', 'error');
@@ -502,10 +492,8 @@
           resetToken = res.reset_token;
           Modal.open('reset-modal');
         } else {
-          sessionStorage.removeItem('akriti_face_enroll_dismissed');
           const userRole = res.role || res.user?.role;
-          const needsFaceEnroll = userRole === 'staff' && res.user && res.user.face_registered === false;
-          redirect(userRole, needsFaceEnroll);
+          redirect(userRole);
         }
       } catch (err) {
         Toast.show(err.message || 'Invalid or expired OTP', 'error');
@@ -543,14 +531,13 @@
 
     const pw  = document.getElementById('new-password').value;
     const pw2 = document.getElementById('confirm-password').value;
-    const policy = /^(?=.*[A-Za-z])(?=.*\d).{12,128}$/;
 
     if (!pw) {
       Toast.show('Please enter a new password', 'warning');
       return;
     }
-    if (!policy.test(pw)) {
-      Toast.show('Passphrase must be 12–128 characters with at least one letter and one digit', 'error');
+    if (pw.length < 6 || pw.length > 15 || !pw.trim()) {
+      Toast.show('Password must be between 6 and 15 characters', 'error');
       return;
     }
     if (pw !== pw2) {
@@ -572,12 +559,7 @@
       Modal.close('reset-modal');
       Toast.show('Password set successfully. Redirecting...', 'success');
       const userRole = res.role || res.user?.role;
-      const needsFaceEnroll = userRole === 'staff' && res.user && res.user.face_registered === false;
-      sessionStorage.removeItem('akriti_face_enroll_dismissed');
-      if (needsFaceEnroll) {
-        sessionStorage.setItem('akriti_just_reset_pw', '1');
-      }
-      setTimeout(() => redirect(userRole, needsFaceEnroll), 800);
+      setTimeout(() => redirect(userRole), 800);
     } catch (err) {
       Toast.show(err.message || 'Failed to set password', 'error');
       btn.removeAttribute('aria-busy');
@@ -586,9 +568,9 @@
     }
   });
 
-  function redirect(role, enrollFace = false) {
+  function redirect(role) {
     if (role === 'admin') window.location.href = '/admin/dashboard';
-    else window.location.href = enrollFace ? '/staff/patients?enroll_face=1' : '/staff/patients';
+    else window.location.href = '/staff/patients';
   }
 
   // Force unregister service worker to clear cache and resolve refresh loops

@@ -967,6 +967,33 @@ def flush_corporate_refund_emails(db: Session) -> None:
                 pass
 
 
+def pop_pending_corporate_emails(db: Session) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Drain queued receipt & refund email payloads from session without executing I/O yet."""
+    receipts = list(db.info.pop("_corp_payment_receipt_events", None) or [])
+    refunds = list(db.info.pop("_corp_refund_email_events", None) or [])
+    return receipts, refunds
+
+
+def dispatch_corporate_email_batch(
+    receipts: List[Dict[str, Any]],
+    refunds: List[Dict[str, Any]],
+) -> None:
+    """
+    BackgroundTasks / worker entrypoint: opens its own short-lived DB session after HTTP response
+    so webhook/API latency & primary DB pools are never held by PDF rendering or SMTP/Brevo I/O.
+    """
+    if not receipts and not refunds:
+        return
+    from backend.app.core.db import SessionLocal
+    with SessionLocal() as db:
+        if receipts:
+            db.info["_corp_payment_receipt_events"] = receipts
+            flush_corporate_payment_receipt_emails(db)
+        if refunds:
+            db.info["_corp_refund_email_events"] = refunds
+            flush_corporate_refund_emails(db)
+
+
 def flush_all_corporate_emails(db: Session) -> None:
     """Flush both queued corporate payment receipt and refund notification emails."""
     flush_corporate_payment_receipt_emails(db)

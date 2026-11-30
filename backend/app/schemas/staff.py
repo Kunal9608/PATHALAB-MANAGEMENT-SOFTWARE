@@ -13,6 +13,17 @@ class StaffCreate(BaseModel):
     dob: Optional[date] = None
     aadhar: Optional[str] = None  # 12 digits, validated
     view_scope: str = "own"
+    role: str = "staff"
+    can_create_admins: bool = False
+    admin_verification_token: Optional[str] = None
+
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, v):
+        val = (v or "staff").strip().lower()
+        if val not in ("staff", "admin"):
+            raise ValueError("role must be 'staff' or 'admin'")
+        return val
 
     @field_validator("mobile")
     @classmethod
@@ -47,7 +58,8 @@ class StaffUpdate(BaseModel):
     aadhar: Optional[str] = None
     view_scope: Optional[str] = None
     is_active: Optional[bool] = None
-    face_registered: Optional[bool] = None
+    can_create_admins: Optional[bool] = None
+    role: Optional[str] = None
 
     @field_validator("mobile")
     @classmethod
@@ -75,19 +87,10 @@ class StaffResponse(BaseModel):
     mobile: Optional[str]
     role: str
     view_scope: str
-    face_registered: bool
+    can_create_admins: bool = False
     is_active: bool
     created_at: datetime
     aadhar_last4: Optional[str] = None
 
     class Config:
         from_attributes = True
-
-
-class FaceEnrollResponse(BaseModel):
-    accepted: bool
-    reason: Optional[str] = None
-    sample_count: int = 0
-    face_registered: bool = False
-    is_active: bool = False
-    message: str = ""

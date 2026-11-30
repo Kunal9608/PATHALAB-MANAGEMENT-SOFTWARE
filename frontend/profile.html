@@ -705,10 +705,6 @@
       ? `<span class="badge badge-success" style="font-size:13px;padding:4px 10px"><span class="badge-dot"></span>Active</span>`
       : `<span class="badge badge-error" style="font-size:13px;padding:4px 10px"><span class="badge-dot"></span>Inactive</span>`;
 
-    const faceBadge = user.face_registered
-      ? `<span class="badge badge-success" style="font-size:13px;padding:4px 10px"><span class="badge-dot"></span>Enrolled</span>`
-      : `<span class="badge badge-warning" style="font-size:13px;padding:4px 10px"><span class="badge-dot"></span>Pending</span>`;
-
     const identifier = user.staff_code || (user.id ? String(user.id).slice(0, 8).toUpperCase() : '—');
 
     kpiGrid.innerHTML = `
@@ -721,11 +717,6 @@
         <div class="ledger-label">Account Status</div>
         <div style="margin:2px 0 4px">${activeBadge}</div>
         <div class="ledger-sub">${user.created_at ? 'Since ' + escapeHtml(formatDate(user.created_at)) : 'Verified account'}</div>
-      </div>
-      <div class="ledger-item">
-        <div class="ledger-label">Biometric Face ID</div>
-        <div style="margin:2px 0 4px">${faceBadge}</div>
-        <div class="ledger-sub">Markify attendance kiosk</div>
       </div>
       <div class="ledger-item">
         <div class="ledger-label">${user.staff_code ? 'Staff Code' : 'Account ID'}</div>
@@ -957,7 +948,7 @@
             <div class="form-field">
               <label class="form-label" for="new-pw">New Password <span class="required">*</span></label>
               <div class="pw-input-wrap">
-                <input class="form-input" type="password" id="new-pw" placeholder="Min 12 chars, letter + digit" autocomplete="new-password">
+                <input class="form-input" type="password" id="new-pw" minlength="6" maxlength="15" placeholder="6 to 15 characters" autocomplete="new-password">
                 <button type="button" class="password-toggle-btn" data-target="new-pw" aria-label="Show password">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                 </button>
@@ -970,7 +961,7 @@
                 <span class="pw-seg"></span>
               </div>
               <div class="pw-strength-row">
-                <span>Use 6+ chars with letters &amp; digits</span>
+                <span>6–15 characters (any letters, digits, or symbols)</span>
                 <strong id="pw-strength-label">Enter a password</strong>
               </div>
             </div>
@@ -978,7 +969,7 @@
             <div class="form-field">
               <label class="form-label" for="confirm-pw">Confirm New Password <span class="required">*</span></label>
               <div class="pw-input-wrap">
-                <input class="form-input" type="password" id="confirm-pw" placeholder="Repeat new password" autocomplete="new-password">
+                <input class="form-input" type="password" id="confirm-pw" minlength="6" maxlength="15" placeholder="Repeat new password" autocomplete="new-password">
                 <button type="button" class="password-toggle-btn" data-target="confirm-pw" aria-label="Show password">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                 </button>
@@ -1156,12 +1147,8 @@
       if (method === 'otp' && !otpCode) { Toast.show('OTP verification code is required', 'warning'); return; }
       if (!newPw || !confirmPw) { Toast.show('New password fields are required', 'warning'); return; }
       if (newPw !== confirmPw) { Toast.show('New passwords do not match', 'error'); return; }
-      if (newPw.length < 12 || newPw.length > 128) {
-        Toast.show('Passphrase must be between 12 and 128 characters', 'error');
-        return;
-      }
-      if (!/[A-Za-z]/.test(newPw) || !/\d/.test(newPw)) {
-        Toast.show('Password must contain at least one letter and one digit', 'error');
+      if (newPw.length < 6 || newPw.length > 15 || !newPw.trim()) {
+        Toast.show('Password must be between 6 and 15 characters', 'error');
         return;
       }
 
@@ -1191,76 +1178,6 @@
         btn.removeAttribute('aria-busy');
         btn.innerHTML = CHANGE_PW_BTN_HTML;
       }
-    });
-  } else if (!isAdmin && formsStack) {
-    // ── Staff-only Biometric Face ID & Attendance Card ───────────────────────
-    const bioCard = document.createElement('div');
-    bioCard.className = 'card profile-section-card';
-    bioCard.id = 'staff-biometric-card';
-
-    function renderStaffBiometricCard(user) {
-      const enrolled = !!user.face_registered;
-      const statusBadgeHtml = enrolled
-        ? `<span class="badge badge-success"><span class="badge-dot"></span>Enrolled</span>`
-        : `<span class="badge badge-warning"><span class="badge-dot"></span>Pending Setup</span>`;
-
-      bioCard.innerHTML = `
-        <div class="card-header">
-          <div class="section-header-left">
-            <div class="section-icon-badge">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
-            </div>
-            <div>
-              <div class="card-title">Biometric Face ID &amp; Attendance</div>
-              <div class="section-subtitle">Markify shift attendance verification status</div>
-            </div>
-          </div>
-          ${statusBadgeHtml}
-        </div>
-        <div class="card-body">
-          <div class="staff-bio-grid">
-            <div class="staff-bio-tile ${enrolled ? 'accent-ok' : 'accent-warn'}">
-              <div class="staff-bio-label">Biometric Status</div>
-              <div class="staff-bio-value">${enrolled ? 'Face Verified & Active' : 'Pending Face Enrollment'}</div>
-            </div>
-            <div class="staff-bio-tile accent-blue">
-              <div class="staff-bio-label">Attendance System</div>
-              <div class="staff-bio-value">Markify Kiosk Check-In</div>
-            </div>
-          </div>
-        </div>
-        <div class="card-footer card-footer-actions">
-          <span class="footer-hint">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            ${enrolled ? 'Your face biometric is synced with the Markify kiosk' : 'Complete one-time face registration before starting your shift'}
-          </span>
-          ${enrolled
-            ? `<a href="/attendance-kiosk" class="btn btn-secondary" data-no-spa>Open Attendance Kiosk</a>`
-            : `<button type="button" class="btn btn-primary" id="profile-register-face-btn">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                Register Face Now
-              </button>`}
-        </div>
-      `;
-
-      const regBtn = bioCard.querySelector('#profile-register-face-btn');
-      if (regBtn) {
-        regBtn.addEventListener('click', () => {
-          if (typeof Shell !== 'undefined' && typeof Shell.openFaceEnrollment === 'function') {
-            Shell.openFaceEnrollment();
-          }
-        });
-      }
-    }
-
-    renderStaffBiometricCard(me);
-    formsStack.appendChild(bioCard);
-
-    window.addEventListener('akriti-face-registered', (ev) => {
-      const updatedUser = ev.detail || me;
-      me.face_registered = true;
-      renderProfileLedger(updatedUser);
-      renderStaffBiometricCard(updatedUser);
     });
   }
 })();

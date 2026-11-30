@@ -7,7 +7,7 @@
  *  - HTML pages: Network-first, fallback to cache, then offline page
  */
 
-const CACHE_VERSION = 'akriti-v19';
+const CACHE_VERSION = 'akriti-v20';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const PAGES_CACHE   = `${CACHE_VERSION}-pages`;
 
@@ -22,7 +22,6 @@ const STATIC_ASSETS = [
   '/assets/js/theme.js',
   '/assets/js/table.js',
   '/assets/js/offline-queue.js',
-  '/assets/js/face-capture.js',
   '/assets/js/patient-form.js',
   '/assets/js/cashfree-due-collector.js',
   '/assets/js/shell.js',
@@ -40,7 +39,6 @@ const HTML_PAGES = [
   '/admin/expenses.html',
   '/admin/revenue.html',
   '/admin/payments.html',
-  '/admin/attendance-report.html',
   '/admin/audit-log.html',
   '/admin/settings.html',
   '/admin/add-patient.html',
@@ -48,7 +46,6 @@ const HTML_PAGES = [
   '/staff/patients.html',
   '/staff/failed-patients.html',
   '/staff/settings.html',
-  '/attendance-kiosk.html',
 ];
 
 // ── Install: pre-cache static assets & html pages ──────────────────────────

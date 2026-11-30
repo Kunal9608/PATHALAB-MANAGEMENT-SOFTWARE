@@ -10,10 +10,13 @@ Handles:
 """
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import hashlib
 import json
 import logging
 import threading
+import time as _time
 import uuid
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
@@ -24,8 +27,10 @@ from fastapi import HTTPException
 from sqlalchemy import String, case, cast, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.config import settings
+from backend.app.core.db import SessionLocal
 from backend.app.dependencies import check_patient_access
 from backend.app.models.patient import Patient, PatientStatusEnum
 from backend.app.models.patient_status_history import PatientStatusHistory
@@ -55,6 +60,8 @@ from backend.app.services import audit_service, cashfree_gateway
 
 logger = logging.getLogger("akriti.payment")
 IST = ZoneInfo("Asia/Kolkata")
+RESERVING_SESSION_SENTINEL = "__RESERVING__"
+_WHATSAPP_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="akriti-wa")
 
 
 def _queue_whatsapp_event(db: Session, event_type: str, mobile: Optional[str], context: Dict[str, Any]) -> None:
@@ -65,20 +72,27 @@ def _queue_whatsapp_event(db: Session, event_type: str, mobile: Optional[str], c
     queue.append((event_type, clean_mobile, context))
 
 
-def _flush_whatsapp_events(db: Session) -> None:
+def _dispatch_whatsapp_events_list(evt_list: List[tuple]) -> None:
+    if not evt_list:
+        return
+    from backend.app.services import notification_service
+    for evt_type, mobile, ctx in evt_list:
+        try:
+            notification_service.notify(evt_type, mobile, ctx)
+        except Exception as exc:
+            logger.warning("Async WhatsApp dispatch failed [%s]: %s", evt_type, exc)
+
+
+def _flush_whatsapp_events(db: Session) -> List[tuple]:
     events = db.info.pop("_pending_whatsapp_events", [])
     if not events:
-        return
-
-    def _runner(evt_list):
-        from backend.app.services import notification_service
-        for evt_type, mobile, ctx in evt_list:
-            try:
-                notification_service.notify(evt_type, mobile, ctx)
-            except Exception as exc:
-                logger.warning("Async WhatsApp dispatch failed [%s]: %s", evt_type, exc)
-
-    threading.Thread(target=_runner, args=(events,), daemon=True).start()
+        return []
+    if db.info.get("_defer_notifications"):
+        deferred = db.info.setdefault("_deferred_whatsapp_events", [])
+        deferred.extend(events)
+        return events
+    _WHATSAPP_EXECUTOR.submit(_dispatch_whatsapp_events_list, events)
+    return events
 
 
 def _is_cancellation_refund_reason(reason: Optional[str]) -> bool:
@@ -583,26 +597,66 @@ def _mark_attempt_success(
         _apply_due_credit_locked(db, attempt, actor_user_id=actor_user_id, source=source)
 
 
-def _reconcile_locked_attempt(
+def _fetch_reconcile_snapshot(status: str, cashfree_order_id: str) -> Dict[str, Any]:
+    """Fetch Cashfree truth outside ANY database transaction/lock (sync fallback)."""
+    if not settings.cashfree_configured or not cashfree_order_id:
+        return {"kind": "skip"}
+    if status == "REFUND_PENDING":
+        try:
+            refunds = cashfree_gateway.get_refunds(cashfree_order_id)
+            return {"kind": "refund", "refunds": refunds}
+        except cashfree_gateway.CashfreeGatewayError as exc:
+            logger.warning("Refund reconciliation deferred for order %s: %s", cashfree_order_id, exc.message)
+            return {"kind": "deferred"}
+    try:
+        order_data = cashfree_gateway.get_order(cashfree_order_id)
+        payments = cashfree_gateway.get_order_payments(cashfree_order_id)
+        return {"kind": "order", "order_data": order_data, "payments": payments}
+    except cashfree_gateway.CashfreeGatewayError as exc:
+        logger.warning("Reconciliation deferred for order %s: %s", cashfree_order_id, exc.message)
+        return {"kind": "deferred"}
+
+
+async def _afetch_reconcile_snapshot(status: str, cashfree_order_id: str) -> Dict[str, Any]:
+    """Non-blocking async Cashfree truth fetch with zero DB connections held."""
+    if not settings.cashfree_configured or not cashfree_order_id:
+        return {"kind": "skip"}
+    if status == "REFUND_PENDING":
+        try:
+            refunds = await cashfree_gateway.aget_refunds(cashfree_order_id)
+            return {"kind": "refund", "refunds": refunds}
+        except cashfree_gateway.CashfreeGatewayError as exc:
+            logger.warning("Refund reconciliation deferred for order %s: %s", cashfree_order_id, exc.message)
+            return {"kind": "deferred"}
+    try:
+        order_data, payments = await asyncio.gather(
+            cashfree_gateway.aget_order(cashfree_order_id),
+            cashfree_gateway.aget_order_payments(cashfree_order_id),
+        )
+        return {"kind": "order", "order_data": order_data, "payments": payments}
+    except cashfree_gateway.CashfreeGatewayError as exc:
+        logger.warning("Reconciliation deferred for order %s: %s", cashfree_order_id, exc.message)
+        return {"kind": "deferred"}
+
+
+def _apply_reconcile_snapshot_locked(
     db: Session,
     attempt: PaymentAttempt,
+    snapshot: Dict[str, Any],
     *,
     actor_user_id: Optional[uuid.UUID] = None,
 ) -> PaymentAttempt:
-    """Query Cashfree server-side for order + payment + refund truth and reconcile local state safely."""
-    if not settings.cashfree_configured:
+    """Apply previously fetched Cashfree snapshot cleanly inside a locked DB transaction."""
+    kind = snapshot.get("kind")
+    if kind == "skip":
+        return attempt
+    now = datetime.now(timezone.utc)
+    attempt.last_verified_at = now
+    if kind == "deferred":
         return attempt
 
-    now = datetime.now(timezone.utc)
-    if attempt.status == "REFUND_PENDING":
-        try:
-            refunds = cashfree_gateway.get_refunds(attempt.cashfree_order_id)
-        except cashfree_gateway.CashfreeGatewayError as exc:
-            logger.warning("Refund reconciliation deferred for order %s: %s", attempt.cashfree_order_id, exc.message)
-            attempt.last_verified_at = now
-            return attempt
-
-        attempt.last_verified_at = now
+    if kind == "refund" and attempt.status == "REFUND_PENDING":
+        refunds = snapshot.get("refunds") or []
         matched = next(
             (
                 r for r in refunds
@@ -636,18 +690,18 @@ def _reconcile_locked_attempt(
                 _restore_patient_on_failed_refund(db, attempt, r_status, actor_user_id=actor_user_id or attempt.cashier_user_id)
         return attempt
 
-    try:
-        order_data = cashfree_gateway.get_order(attempt.cashfree_order_id)
-        payments = cashfree_gateway.get_order_payments(attempt.cashfree_order_id)
-    except cashfree_gateway.CashfreeGatewayError as exc:
-        logger.warning("Reconciliation deferred for order %s: %s", attempt.cashfree_order_id, exc.message)
-        attempt.last_verified_at = now
-        return attempt
-
-    attempt.last_verified_at = now
+    order_data = snapshot.get("order_data") or {}
+    payments = snapshot.get("payments") or []
     gw_status = str(order_data.get("order_status") or "").upper()
     if gw_status:
         attempt.gateway_order_status = gw_status
+
+    # Recover payment_session_id if a __RESERVING__ order recovered after timeout/crash
+    recovered_sid = str(order_data.get("payment_session_id") or "").strip()
+    if recovered_sid and attempt.payment_session_id == RESERVING_SESSION_SENTINEL:
+        attempt.payment_session_id = recovered_sid
+        if attempt.status == "CREATED":
+            transition_payment_status(attempt, "PENDING")
 
     # 1. Any verified SUCCESS transaction takes absolute precedence
     success_tx = next((p for p in payments if str(p.get("payment_status") or "").upper() == "SUCCESS"), None)
@@ -715,32 +769,147 @@ def _reconcile_locked_attempt(
     return attempt
 
 
-def _save_new_attempt_or_reuse_on_race(
+def _reconcile_locked_attempt(
     db: Session,
     attempt: PaymentAttempt,
     *,
+    actor_user_id: Optional[uuid.UUID] = None,
+) -> PaymentAttempt:
+    """Query Cashfree server-side for order + payment + refund truth and reconcile local state safely."""
+    snap = _fetch_reconcile_snapshot(attempt.status, attempt.cashfree_order_id)
+    return _apply_reconcile_snapshot_locked(db, attempt, snap, actor_user_id=actor_user_id)
+
+
+def _wait_for_reserving_sync(
+    db: Optional[Session],
     clinic_id: uuid.UUID,
     draft_id: str,
     current_user,
+    *,
+    timeout_sec: float = 4.0,
+) -> Optional[CashfreePaymentResponse]:
+    """Wait briefly (without holding DB locks) while another worker finishes Cashfree order creation."""
+    deadline = _time.monotonic() + timeout_sec
+    while _time.monotonic() < deadline:
+        _time.sleep(0.05)
+        with SessionLocal() as poll_db:
+            row = (
+                poll_db.query(PaymentAttempt)
+                .filter(
+                    PaymentAttempt.clinic_id == clinic_id,
+                    PaymentAttempt.registration_draft_id == draft_id,
+                    PaymentAttempt.status.in_(("SUCCESS", "CREATED", "PENDING")),
+                )
+                .order_by(PaymentAttempt.created_at.desc())
+                .first()
+            )
+            if row is None:
+                return None
+            if row.payment_session_id != RESERVING_SESSION_SENTINEL or row.status == "SUCCESS":
+                _authorize_attempt_access(row, current_user, db=poll_db)
+                return _to_response(row, reused=True)
+    return None
+
+
+async def _await_for_reserving_async(
+    clinic_id: uuid.UUID,
+    draft_id: str,
+    current_user,
+    *,
+    timeout_sec: float = 5.0,
+) -> Optional[CashfreePaymentResponse]:
+    """Async non-blocking wait while another worker finishes Cashfree order creation."""
+    deadline = _time.monotonic() + timeout_sec
+    while _time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+        def _check():
+            with SessionLocal() as poll_db:
+                row = (
+                    poll_db.query(PaymentAttempt)
+                    .filter(
+                        PaymentAttempt.clinic_id == clinic_id,
+                        PaymentAttempt.registration_draft_id == draft_id,
+                        PaymentAttempt.status.in_(("SUCCESS", "CREATED", "PENDING")),
+                    )
+                    .order_by(PaymentAttempt.created_at.desc())
+                    .first()
+                )
+                if row is None:
+                    return ("none", None)
+                if row.payment_session_id != RESERVING_SESSION_SENTINEL or row.status == "SUCCESS":
+                    _authorize_attempt_access(row, current_user, db=poll_db)
+                    return ("ready", _to_response(row, reused=True))
+                return ("waiting", None)
+        state, resp = await run_in_threadpool(_check)
+        if state == "none":
+            return None
+        if state == "ready":
+            return resp
+    return None
+
+
+def _abort_reserved_attempt(db: Session, attempt_id: uuid.UUID, err_code: str, err_msg: str) -> None:
+    """Release partial-unique draft reservation cleanly if Cashfree order creation failed."""
+    att = db.query(PaymentAttempt).filter(PaymentAttempt.id == attempt_id).with_for_update().first()
+    if att and att.status == "CREATED" and att.payment_session_id == RESERVING_SESSION_SENTINEL:
+        transition_payment_status(att, "FAILED")
+        att.gateway_order_status = "FAILED"
+        att.error_code = (err_code or "GATEWAY_ERROR")[:80]
+        att.error_message = (err_msg or "Payment gateway order creation failed")[:250]
+        db.commit()
+
+
+def _finalize_reserved_attempt(
+    db: Session,
+    attempt_id: uuid.UUID,
+    gw_order: Dict[str, Any],
+    *,
+    actor_user_id: uuid.UUID,
     audit_event: str,
     audit_after: Dict[str, Any],
 ) -> CashfreePaymentResponse:
-    """Persist new PaymentAttempt atomically; on concurrent unique-constraint race, reuse winning row."""
+    """Persist Cashfree payment_session_id into reserved attempt (never downgrades fast-webhook SUCCESS)."""
+    att = db.query(PaymentAttempt).filter(PaymentAttempt.id == attempt_id).with_for_update().first()
+    if not att:
+        raise HTTPException(status_code=500, detail="Reserved payment attempt missing")
+    session_id = str(gw_order.get("payment_session_id") or "").strip()
+    if session_id and att.payment_session_id == RESERVING_SESSION_SENTINEL:
+        att.payment_session_id = session_id
+    if gw_order.get("order_id"):
+        att.cashfree_order_id = str(gw_order["order_id"])
+    if att.status == "CREATED":
+        att.gateway_order_status = str(gw_order.get("order_status") or "ACTIVE")
+        transition_payment_status(att, "PENDING")
+    att.last_verified_at = datetime.now(timezone.utc)
+    audit_service.log(
+        db,
+        audit_event,
+        actor_user_id=actor_user_id,
+        entity_type="payment_attempt",
+        entity_id=att.id,
+        after={**audit_after, "order_id": att.cashfree_order_id},
+    )
+    db.commit()
+    db.refresh(att)
+    return _to_response(att, reused=False)
+
+
+def _commit_and_reuse_attempt(
+    db: Session,
+    clinic_id: uuid.UUID,
+    draft_id: str,
+    attempt_template: PaymentAttempt,
+    current_user,
+) -> tuple[bool, Any]:
+    """
+    Insert `CREATED` reservation row atomically and commit immediately (no lock held over HTTP!).
+    Returns (won_reservation=True, attempt.id) or (False, winning_attempt_or_None).
+    """
     try:
-        db.add(attempt)
-        db.flush()
-        audit_service.log(
-            db,
-            audit_event,
-            actor_user_id=current_user.id,
-            entity_type="payment_attempt",
-            entity_id=attempt.id,
-            after=audit_after,
-        )
+        db.add(attempt_template)
         db.commit()
-        db.refresh(attempt)
-        return _to_response(attempt, reused=False)
-    except IntegrityError as exc:
+        return True, attempt_template.id
+    except IntegrityError:
         db.rollback()
         winner = (
             db.query(PaymentAttempt)
@@ -754,30 +923,23 @@ def _save_new_attempt_or_reuse_on_race(
         )
         if winner is not None:
             _authorize_attempt_access(winner, current_user, db=db)
-            return _to_response(winner, reused=True)
-        raise HTTPException(status_code=409, detail="Concurrent payment creation conflict. Please retry.") from exc
+            if winner.payment_session_id != RESERVING_SESSION_SENTINEL or winner.status == "SUCCESS":
+                return False, _to_response(winner, reused=True)
+            return False, "__WAIT__"
+        raise HTTPException(status_code=409, detail="Concurrent payment creation conflict. Please retry.")
 
 
-def create_or_reuse_upi_order(
+def _prepare_upi_order_phase1(
     db: Session,
     payload: CashfreeOrderRequest,
     current_user,
     *,
     idempotency_key: str,
-) -> CashfreePaymentResponse:
-    """
-    Create or safely reuse a Cashfree dynamic UPI QR order for a Patient Add draft.
-    Guarantees at most ONE active Cashfree order per draft & exact server-side pricing.
-    """
-    try:
-        settings.require_cashfree_config()
-    except ValueError as cfg_err:
-        raise HTTPException(status_code=503, detail=str(cfg_err))
-
+) -> Dict[str, Any]:
+    """Phase 1 (short DB TX): validate billing, inspect/reserve active attempt, emit next action without calling Cashfree."""
     clinic_id = resolve_clinic_id(current_user)
     _acquire_draft_lock(db, clinic_id, payload.registration_draft_id)
 
-    # 1. Authoritative server-side billing calculation (never trust frontend amounts)
     price_map = test_repo.get_current_prices(db, payload.test_ids)
     if len(price_map) != len(payload.test_ids):
         missing = [str(t) for t in payload.test_ids if str(t) not in price_map]
@@ -809,7 +971,6 @@ def create_or_reuse_upi_order(
         currency="INR",
     )
 
-    # 2. Lock and inspect existing attempts for this draft
     existing_attempts = (
         db.query(PaymentAttempt)
         .filter(
@@ -817,17 +978,13 @@ def create_or_reuse_upi_order(
             PaymentAttempt.registration_draft_id == payload.registration_draft_id,
         )
         .order_by(PaymentAttempt.created_at.desc())
-        .with_for_update()
         .all()
     )
     if existing_attempts:
         role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", ""))
         scope_val = getattr(getattr(current_user, "view_scope", None), "value", getattr(current_user, "view_scope", "own"))
         if role_val != "admin" and scope_val != "all" and any(a.cashier_user_id != current_user.id for a in existing_attempts):
-            raise HTTPException(
-                status_code=403,
-                detail="This registration draft belongs to another staff session.",
-            )
+            raise HTTPException(status_code=403, detail="This registration draft belongs to another staff session.")
 
     primary_success = next(
         (a for a in existing_attempts if a.status == "SUCCESS" and not a.overpayment_flag),
@@ -835,75 +992,56 @@ def create_or_reuse_upi_order(
     )
     if primary_success is not None:
         if primary_success.patient_id is not None:
-            raise HTTPException(
-                status_code=409,
-                detail="Payment is already completed and linked to a registered patient.",
-            )
-        # Paid but registration DB write hasn't completed yet -> return verified success without creating another order
-        return _to_response(primary_success, reused=True)
+            raise HTTPException(status_code=409, detail="Payment is already completed and linked to a registered patient.")
+        return {"action": "return", "response": _to_response(primary_success, reused=True)}
 
-    active_attempt = next(
-        (a for a in existing_attempts if a.status in ("CREATED", "PENDING")),
-        None,
-    )
     now = datetime.now(timezone.utc)
-
+    active_attempt = next((a for a in existing_attempts if a.status in ("CREATED", "PENDING")), None)
     if active_attempt is not None:
+        is_reserving = active_attempt.payment_session_id == RESERVING_SESSION_SENTINEL
+        res_age = (now - (_as_utc(active_attempt.created_at) or now)).total_seconds()
+        if is_reserving and res_age < 20:
+            db.commit()
+            return {"action": "wait", "clinic_id": clinic_id, "draft_id": payload.registration_draft_id}
+
         needs_reconcile = (
-            (active_attempt.expires_at and _as_utc(active_attempt.expires_at) <= now)
+            is_reserving
+            or (active_attempt.expires_at and _as_utc(active_attempt.expires_at) <= now)
             or not active_attempt.last_verified_at
             or (now - _as_utc(active_attempt.last_verified_at)).total_seconds() >= 4
         )
         if needs_reconcile:
-            _reconcile_locked_attempt(db, active_attempt, actor_user_id=current_user.id)
-            if active_attempt.status == "SUCCESS":
-                db.commit()
-                _flush_whatsapp_events(db)
-                return _to_response(active_attempt, reused=True)
+            db.commit()
+            return {
+                "action": "reconcile_then_retry",
+                "attempt_id": active_attempt.id,
+                "status": active_attempt.status,
+                "cashfree_order_id": active_attempt.cashfree_order_id,
+            }
 
-        if active_attempt.status in ("CREATED", "PENDING"):
-            if active_attempt.bill_hash == bill_hash and (not active_attempt.expires_at or _as_utc(active_attempt.expires_at) > now):
-                db.commit()
-                return _to_response(active_attempt, reused=True)
+        if active_attempt.bill_hash == bill_hash and (not active_attempt.expires_at or _as_utc(active_attempt.expires_at) > now):
+            db.commit()
+            return {"action": "return", "response": _to_response(active_attempt, reused=True)}
 
-            # Amount/tests changed -> reconcile again & terminate superseded order before issuing a new one
-            _reconcile_locked_attempt(db, active_attempt, actor_user_id=current_user.id)
-            if active_attempt.status == "SUCCESS":
-                db.commit()
-                return _to_response(active_attempt, reused=True)
+        if not payload.force_new_if_amount_changed:
+            raise HTTPException(
+                status_code=409,
+                detail="Pending UPI QR exists for a different amount. Verify or cancel it before recreating.",
+            )
+        db.commit()
+        return {
+            "action": "terminate_then_retry",
+            "attempt_id": active_attempt.id,
+            "cashfree_order_id": active_attempt.cashfree_order_id,
+            "term_key": f"term-{active_attempt.id}-{bill_hash[:10]}",
+        }
 
-            if active_attempt.status in ("CREATED", "PENDING"):
-                if not payload.force_new_if_amount_changed:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Pending UPI QR exists for a different amount. Verify or cancel it before recreating.",
-                    )
-                try:
-                    cashfree_gateway.terminate_order(
-                        active_attempt.cashfree_order_id,
-                        idempotency_key=f"term-{active_attempt.id}-{bill_hash[:10]}",
-                    )
-                    active_attempt.gateway_order_status = "TERMINATED"
-                    transition_payment_status(active_attempt, "CANCELLED")
-                    active_attempt.reconciliation_note = "Superseded due to billing amount/test update"
-                except cashfree_gateway.CashfreeGatewayError as term_err:
-                    # Do NOT leave two live payable QRs if gateway says tx is active
-                    active_attempt.reconciliation_note = f"Supersede terminate failed: {term_err.message}"
-                    db.commit()
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Cannot replace pending UPI order because a gateway transaction is active or unreachable. Please refresh payment status.",
-                    ) from term_err
-            db.flush()
-
-    # 3. Create new Cashfree order
     next_revision = max((a.invoice_revision for a in existing_attempts), default=0) + 1
     order_id = f"AKR{now.strftime('%y%m%d')}_{uuid.uuid4().hex[:18].upper()}"
     expiry_mins = max(15, int(settings.CASHFREE_ORDER_EXPIRY_MINUTES or 30))
     expires_at = now + timedelta(minutes=expiry_mins)
     expiry_iso = expires_at.astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat(timespec="seconds")
 
-    # Send ONLY minimal non-medical customer identifier/phone to Cashfree
     phone = "".join(c for c in str(payload.customer_phone or settings.LAB_PHONE or "9999999999") if c.isdigit())[-10:]
     if len(phone) != 10 or phone[0] not in "6789":
         phone = "9999999999"
@@ -915,38 +1053,19 @@ def create_or_reuse_upi_order(
         f"{base_url}/api/webhooks/cashfree" if base_url.startswith("https://") else None
     )
 
-    try:
-        gw_order = cashfree_gateway.create_order(
-            order_id=order_id,
-            amount=float(payable_amt),
-            currency="INR",
-            customer_id=customer_id,
-            customer_phone=phone,
-            return_url=None,
-            notify_url=notify_url,
-            expiry_iso=expiry_iso,
-            idempotency_key=f"ord-{bill_hash[:28]}-r{next_revision}",
-        )
-    except cashfree_gateway.CashfreeGatewayError as gw_err:
-        raise HTTPException(status_code=gw_err.status_code, detail=gw_err.message)
-
-    session_id = gw_order.get("payment_session_id")
-    if not session_id:
-        raise HTTPException(status_code=502, detail="Payment gateway did not return a payment_session_id")
-
-    attempt = PaymentAttempt(
+    reservation = PaymentAttempt(
         clinic_id=clinic_id,
         registration_draft_id=payload.registration_draft_id,
         invoice_ref=f"INV-DRAFT-{payload.registration_draft_id[:36]}",
         cashier_user_id=current_user.id,
         provider="cashfree",
-        cashfree_order_id=str(gw_order.get("order_id") or order_id),
-        payment_session_id=str(session_id),
+        cashfree_order_id=order_id,
+        payment_session_id=RESERVING_SESSION_SENTINEL,
         amount=payable_amt,
         currency="INR",
         payment_method="upi_qr",
-        status="PENDING",
-        gateway_order_status=str(gw_order.get("order_status") or "ACTIVE"),
+        status="CREATED",
+        gateway_order_status="RESERVING",
         idempotency_key=idempotency_key,
         invoice_revision=next_revision,
         bill_hash=bill_hash,
@@ -959,21 +1078,252 @@ def create_or_reuse_upi_order(
         expires_at=expires_at,
         last_verified_at=now,
     )
-    return _save_new_attempt_or_reuse_on_race(
-        db,
-        attempt,
-        clinic_id=clinic_id,
-        draft_id=payload.registration_draft_id,
-        current_user=current_user,
-        audit_event="payment.order_created",
-        audit_after={
-            "order_id": attempt.cashfree_order_id,
-            "draft_id": attempt.registration_draft_id,
+    won, res_or_id = _commit_and_reuse_attempt(
+        db, clinic_id, payload.registration_draft_id, reservation, current_user
+    )
+    if not won:
+        if res_or_id == "__WAIT__":
+            return {"action": "wait", "clinic_id": clinic_id, "draft_id": payload.registration_draft_id}
+        return {"action": "return", "response": res_or_id}
+
+    return {
+        "action": "create_gateway",
+        "attempt_id": res_or_id,
+        "order_id": order_id,
+        "amount": float(payable_amt),
+        "customer_id": customer_id,
+        "customer_phone": phone,
+        "notify_url": notify_url,
+        "expiry_iso": expiry_iso,
+        "gw_idem_key": f"ord-{bill_hash[:28]}-r{next_revision}",
+        "audit_after": {
+            "draft_id": payload.registration_draft_id,
             "amount": str(payable_amt),
             "revision": next_revision,
             "env": settings.CASHFREE_ENV,
         },
-    )
+    }
+
+
+def _apply_terminate_supersede_locked(
+    db: Session,
+    attempt_id: uuid.UUID,
+    term_ok: bool,
+    term_err_msg: Optional[str],
+    note: str,
+) -> None:
+    att = db.query(PaymentAttempt).filter(PaymentAttempt.id == attempt_id).with_for_update().first()
+    if not att:
+        return
+    if term_ok and att.status in ("CREATED", "PENDING"):
+        att.gateway_order_status = "TERMINATED"
+        transition_payment_status(att, "CANCELLED")
+        att.reconciliation_note = note
+        db.commit()
+    elif not term_ok and att.status in ("CREATED", "PENDING"):
+        att.reconciliation_note = f"Supersede terminate failed: {term_err_msg}"
+        db.commit()
+
+
+def create_or_reuse_upi_order(
+    db: Session,
+    payload: CashfreeOrderRequest,
+    current_user,
+    *,
+    idempotency_key: str,
+) -> CashfreePaymentResponse:
+    """
+    Create or safely reuse a Cashfree dynamic UPI QR order for a Patient Add draft.
+    Zero DB connections or row locks are held while waiting on Cashfree HTTP calls.
+    """
+    try:
+        settings.require_cashfree_config()
+    except ValueError as cfg_err:
+        raise HTTPException(status_code=503, detail=str(cfg_err))
+
+    for _ in range(4):
+        plan = _prepare_upi_order_phase1(db, payload, current_user, idempotency_key=idempotency_key)
+        act = plan["action"]
+        if act == "return":
+            return plan["response"]
+        if act == "wait":
+            waited = _wait_for_reserving_sync(db, plan["clinic_id"], plan["draft_id"], current_user)
+            if waited is not None:
+                return waited
+            continue
+        if act == "reconcile_then_retry":
+            snap = _fetch_reconcile_snapshot(plan["status"], plan["cashfree_order_id"])
+            att = db.query(PaymentAttempt).filter(PaymentAttempt.id == plan["attempt_id"]).with_for_update().first()
+            if att:
+                _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+                db.commit()
+                _flush_whatsapp_events(db)
+                if att.status == "SUCCESS":
+                    return _to_response(att, reused=True)
+            continue
+        if act == "terminate_then_retry":
+            snap = _fetch_reconcile_snapshot("PENDING", plan["cashfree_order_id"])
+            att = db.query(PaymentAttempt).filter(PaymentAttempt.id == plan["attempt_id"]).with_for_update().first()
+            if att:
+                _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+                db.commit()
+                if att.status == "SUCCESS":
+                    return _to_response(att, reused=True)
+                still_active = att.status in ("CREATED", "PENDING")
+            else:
+                still_active = False
+            if still_active:
+                try:
+                    cashfree_gateway.terminate_order(plan["cashfree_order_id"], idempotency_key=plan["term_key"])
+                    _apply_terminate_supersede_locked(db, plan["attempt_id"], True, None, "Superseded due to billing amount/test update")
+                except cashfree_gateway.CashfreeGatewayError as term_err:
+                    _apply_terminate_supersede_locked(db, plan["attempt_id"], False, term_err.message, "")
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cannot replace pending UPI order because a gateway transaction is active or unreachable. Please refresh payment status.",
+                    ) from term_err
+            continue
+        if act == "create_gateway":
+            try:
+                gw_order = cashfree_gateway.create_order(
+                    order_id=plan["order_id"],
+                    amount=plan["amount"],
+                    currency="INR",
+                    customer_id=plan["customer_id"],
+                    customer_phone=plan["customer_phone"],
+                    return_url=None,
+                    notify_url=plan["notify_url"],
+                    expiry_iso=plan["expiry_iso"],
+                    idempotency_key=plan["gw_idem_key"],
+                )
+            except cashfree_gateway.CashfreeGatewayError as gw_err:
+                _abort_reserved_attempt(db, plan["attempt_id"], gw_err.code, gw_err.message)
+                raise HTTPException(status_code=gw_err.status_code, detail=gw_err.message)
+            if not gw_order.get("payment_session_id"):
+                _abort_reserved_attempt(db, plan["attempt_id"], "MISSING_SESSION_ID", "Payment gateway did not return a payment_session_id")
+                raise HTTPException(status_code=502, detail="Payment gateway did not return a payment_session_id")
+            return _finalize_reserved_attempt(
+                db,
+                plan["attempt_id"],
+                gw_order,
+                actor_user_id=current_user.id,
+                audit_event="payment.order_created",
+                audit_after=plan["audit_after"],
+            )
+    raise HTTPException(status_code=409, detail="Concurrent payment attempt in progress. Please retry.")
+
+
+async def acreate_or_reuse_upi_order(
+    payload: CashfreeOrderRequest,
+    current_user,
+    *,
+    idempotency_key: str,
+) -> CashfreePaymentResponse:
+    """
+    Async non-blocking version for FastAPI routes:
+    Holds ZERO DB connections and ZERO OS threads while awaiting Cashfree HTTP.
+    """
+    try:
+        settings.require_cashfree_config()
+    except ValueError as cfg_err:
+        raise HTTPException(status_code=503, detail=str(cfg_err))
+
+    def _p1():
+        with SessionLocal() as db:
+            return _prepare_upi_order_phase1(db, payload, current_user, idempotency_key=idempotency_key)
+
+    for _ in range(4):
+        plan = await run_in_threadpool(_p1)
+        act = plan["action"]
+        if act == "return":
+            return plan["response"]
+        if act == "wait":
+            waited = await _await_for_reserving_async(plan["clinic_id"], plan["draft_id"], current_user)
+            if waited is not None:
+                return waited
+            continue
+        if act == "reconcile_then_retry":
+            snap = await _afetch_reconcile_snapshot(plan["status"], plan["cashfree_order_id"])
+            def _apply_rec():
+                with SessionLocal() as db:
+                    att = db.query(PaymentAttempt).filter(PaymentAttempt.id == plan["attempt_id"]).with_for_update().first()
+                    if not att:
+                        return None
+                    _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+                    db.commit()
+                    _flush_whatsapp_events(db)
+                    return _to_response(att, reused=True) if att.status == "SUCCESS" else None
+            done_resp = await run_in_threadpool(_apply_rec)
+            if done_resp is not None:
+                return done_resp
+            continue
+        if act == "terminate_then_retry":
+            snap = await _afetch_reconcile_snapshot("PENDING", plan["cashfree_order_id"])
+            def _check_term():
+                with SessionLocal() as db:
+                    att = db.query(PaymentAttempt).filter(PaymentAttempt.id == plan["attempt_id"]).with_for_update().first()
+                    if not att:
+                        return None, False
+                    _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+                    db.commit()
+                    if att.status == "SUCCESS":
+                        return _to_response(att, reused=True), False
+                    return None, att.status in ("CREATED", "PENDING")
+            done_resp, still_active = await run_in_threadpool(_check_term)
+            if done_resp is not None:
+                return done_resp
+            if still_active:
+                try:
+                    await cashfree_gateway.aterminate_order(plan["cashfree_order_id"], idempotency_key=plan["term_key"])
+                    await run_in_threadpool(
+                        lambda: _tx_run(lambda db: _apply_terminate_supersede_locked(db, plan["attempt_id"], True, None, "Superseded due to billing amount/test update"))
+                    )
+                except cashfree_gateway.CashfreeGatewayError as term_err:
+                    await run_in_threadpool(
+                        lambda: _tx_run(lambda db: _apply_terminate_supersede_locked(db, plan["attempt_id"], False, term_err.message, ""))
+                    )
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cannot replace pending UPI order because a gateway transaction is active or unreachable. Please refresh payment status.",
+                    ) from term_err
+            continue
+        if act == "create_gateway":
+            try:
+                gw_order = await cashfree_gateway.acreate_order(
+                    order_id=plan["order_id"],
+                    amount=plan["amount"],
+                    currency="INR",
+                    customer_id=plan["customer_id"],
+                    customer_phone=plan["customer_phone"],
+                    return_url=None,
+                    notify_url=plan["notify_url"],
+                    expiry_iso=plan["expiry_iso"],
+                    idempotency_key=plan["gw_idem_key"],
+                )
+            except cashfree_gateway.CashfreeGatewayError as gw_err:
+                await run_in_threadpool(lambda: _tx_run(lambda db: _abort_reserved_attempt(db, plan["attempt_id"], gw_err.code, gw_err.message)))
+                raise HTTPException(status_code=gw_err.status_code, detail=gw_err.message)
+            if not gw_order.get("payment_session_id"):
+                await run_in_threadpool(lambda: _tx_run(lambda db: _abort_reserved_attempt(db, plan["attempt_id"], "MISSING_SESSION_ID", "Payment gateway did not return a payment_session_id")))
+                raise HTTPException(status_code=502, detail="Payment gateway did not return a payment_session_id")
+            return await run_in_threadpool(
+                lambda: _tx_run(
+                    lambda db: _finalize_reserved_attempt(
+                        db,
+                        plan["attempt_id"],
+                        gw_order,
+                        actor_user_id=current_user.id,
+                        audit_event="payment.order_created",
+                        audit_after=plan["audit_after"],
+                    )
+                )
+            )
+    raise HTTPException(status_code=409, detail="Concurrent payment attempt in progress. Please retry.")
+
+
+def _tx_run(fn):
+    with SessionLocal() as db:
+        return fn(db)
 
 
 def get_payment_status(
@@ -983,66 +1333,67 @@ def get_payment_status(
     *,
     reconcile: bool = True,
 ) -> CashfreePaymentResponse:
-    attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+    attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).first()
     if not attempt:
         raise HTTPException(status_code=404, detail="Payment record not found")
     _authorize_attempt_access(attempt, current_user, db=db)
 
     if reconcile and attempt.status in ("CREATED", "PENDING", "REQUIRES_REVIEW", "REFUND_PENDING"):
-        _reconcile_locked_attempt(db, attempt, actor_user_id=current_user.id)
-        db.commit()
-        _flush_whatsapp_events(db)
+        st, oid = attempt.status, attempt.cashfree_order_id
+        snap = _fetch_reconcile_snapshot(st, oid)
+        locked = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+        if locked:
+            _apply_reconcile_snapshot_locked(db, locked, snap, actor_user_id=current_user.id)
+            db.commit()
+            _flush_whatsapp_events(db)
+            return _to_response(locked, reused=True)
     return _to_response(attempt, reused=True)
 
 
-def get_draft_payment_state(
-    db: Session,
-    registration_draft_id: str,
+async def aget_payment_status(
+    payment_id: uuid.UUID,
     current_user,
     *,
     reconcile: bool = True,
-) -> CashfreeDraftStatusResponse:
-    clinic_id = resolve_clinic_id(current_user)
-    _acquire_draft_lock(db, clinic_id, registration_draft_id)
+) -> CashfreePaymentResponse:
+    def _read():
+        with SessionLocal() as db:
+            attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).first()
+            if not attempt:
+                raise HTTPException(status_code=404, detail="Payment record not found")
+            _authorize_attempt_access(attempt, current_user, db=db)
+            needs_rec = reconcile and attempt.status in ("CREATED", "PENDING", "REQUIRES_REVIEW", "REFUND_PENDING")
+            return attempt.status, attempt.cashfree_order_id, needs_rec, _to_response(attempt, reused=True)
 
-    attempts = (
-        db.query(PaymentAttempt)
-        .filter(
-            PaymentAttempt.clinic_id == clinic_id,
-            PaymentAttempt.registration_draft_id == registration_draft_id,
-        )
-        .order_by(PaymentAttempt.created_at.desc())
-        .with_for_update()
-        .all()
-    )
-    if not attempts:
-        return CashfreeDraftStatusResponse(has_attempt=False, blocks_cash_payment=False)
+    st, oid, needs_rec, initial_resp = await run_in_threadpool(_read)
+    if not needs_rec:
+        return initial_resp
 
-    role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", ""))
-    scope_val = getattr(getattr(current_user, "view_scope", None), "value", getattr(current_user, "view_scope", "own"))
-    if role_val != "admin" and scope_val != "all" and any(a.cashier_user_id != current_user.id for a in attempts):
-        raise HTTPException(status_code=403, detail="This registration draft belongs to another staff session.")
+    snap = await _afetch_reconcile_snapshot(st, oid)
 
-    changed = False
-    for att in attempts:
-        if att.status in ("CREATED", "PENDING") and reconcile and settings.cashfree_configured:
-            _reconcile_locked_attempt(db, att, actor_user_id=current_user.id)
-            changed = True
-    if changed:
-        db.commit()
-        _flush_whatsapp_events(db)
+    def _apply():
+        with SessionLocal() as db:
+            locked = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+            if not locked:
+                raise HTTPException(status_code=404, detail="Payment record not found")
+            _apply_reconcile_snapshot_locked(db, locked, snap, actor_user_id=current_user.id)
+            db.commit()
+            _flush_whatsapp_events(db)
+            return _to_response(locked, reused=True)
 
+    return await run_in_threadpool(_apply)
+
+
+def _build_draft_status_response(attempts: List[PaymentAttempt]) -> CashfreeDraftStatusResponse:
     success_att = next((a for a in attempts if a.status == "SUCCESS" and not a.overpayment_flag), None)
     active_att = next((a for a in attempts if a.status in ("CREATED", "PENDING")), None)
     latest_att = attempts[0]
-
     blocks_cash = bool(success_att or active_att)
     msg = None
     if success_att:
         msg = "A Cashfree UPI payment has already succeeded for this draft."
     elif active_att:
         msg = "An active Cashfree UPI QR payment is pending for this draft."
-
     return CashfreeDraftStatusResponse(
         has_attempt=True,
         active_attempt=_to_response(active_att, reused=True) if active_att else None,
@@ -1053,62 +1404,249 @@ def get_draft_payment_state(
     )
 
 
+def get_draft_payment_state(
+    db: Session,
+    registration_draft_id: str,
+    current_user,
+    *,
+    reconcile: bool = True,
+) -> CashfreeDraftStatusResponse:
+    clinic_id = resolve_clinic_id(current_user)
+    attempts = (
+        db.query(PaymentAttempt)
+        .filter(
+            PaymentAttempt.clinic_id == clinic_id,
+            PaymentAttempt.registration_draft_id == registration_draft_id,
+        )
+        .order_by(PaymentAttempt.created_at.desc())
+        .all()
+    )
+    if not attempts:
+        return CashfreeDraftStatusResponse(has_attempt=False, blocks_cash_payment=False)
+
+    role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", ""))
+    scope_val = getattr(getattr(current_user, "view_scope", None), "value", getattr(current_user, "view_scope", "own"))
+    if role_val != "admin" and scope_val != "all" and any(a.cashier_user_id != current_user.id for a in attempts):
+        raise HTTPException(status_code=403, detail="This registration draft belongs to another staff session.")
+
+    if reconcile and settings.cashfree_configured:
+        targets = [(a.id, a.status, a.cashfree_order_id) for a in attempts if a.status in ("CREATED", "PENDING")]
+        snaps = [(aid, _fetch_reconcile_snapshot(st, oid)) for aid, st, oid in targets]
+        if snaps:
+            _acquire_draft_lock(db, clinic_id, registration_draft_id)
+            for aid, snap in snaps:
+                locked = db.query(PaymentAttempt).filter(PaymentAttempt.id == aid).with_for_update().first()
+                if locked and locked.status in ("CREATED", "PENDING"):
+                    _apply_reconcile_snapshot_locked(db, locked, snap, actor_user_id=current_user.id)
+            db.commit()
+            _flush_whatsapp_events(db)
+            attempts = (
+                db.query(PaymentAttempt)
+                .filter(
+                    PaymentAttempt.clinic_id == clinic_id,
+                    PaymentAttempt.registration_draft_id == registration_draft_id,
+                )
+                .order_by(PaymentAttempt.created_at.desc())
+                .all()
+            )
+    return _build_draft_status_response(attempts)
+
+
+async def aget_draft_payment_state(
+    registration_draft_id: str,
+    current_user,
+    *,
+    reconcile: bool = True,
+) -> CashfreeDraftStatusResponse:
+    clinic_id = resolve_clinic_id(current_user)
+
+    def _read():
+        with SessionLocal() as db:
+            attempts = (
+                db.query(PaymentAttempt)
+                .filter(
+                    PaymentAttempt.clinic_id == clinic_id,
+                    PaymentAttempt.registration_draft_id == registration_draft_id,
+                )
+                .order_by(PaymentAttempt.created_at.desc())
+                .all()
+            )
+            if not attempts:
+                return None, []
+            role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", ""))
+            scope_val = getattr(getattr(current_user, "view_scope", None), "value", getattr(current_user, "view_scope", "own"))
+            if role_val != "admin" and scope_val != "all" and any(a.cashier_user_id != current_user.id for a in attempts):
+                raise HTTPException(status_code=403, detail="This registration draft belongs to another staff session.")
+            targets = [(a.id, a.status, a.cashfree_order_id) for a in attempts if a.status in ("CREATED", "PENDING")]
+            return _build_draft_status_response(attempts), targets
+
+    initial_resp, targets = await run_in_threadpool(_read)
+    if initial_resp is None:
+        return CashfreeDraftStatusResponse(has_attempt=False, blocks_cash_payment=False)
+    if not (reconcile and settings.cashfree_configured and targets):
+        return initial_resp
+
+    snaps = await asyncio.gather(*(_afetch_reconcile_snapshot(st, oid) for _, st, oid in targets))
+    paired = [(targets[idx][0], snaps[idx]) for idx in range(len(targets))]
+
+    def _apply():
+        with SessionLocal() as db:
+            _acquire_draft_lock(db, clinic_id, registration_draft_id)
+            for aid, snap in paired:
+                locked = db.query(PaymentAttempt).filter(PaymentAttempt.id == aid).with_for_update().first()
+                if locked and locked.status in ("CREATED", "PENDING"):
+                    _apply_reconcile_snapshot_locked(db, locked, snap, actor_user_id=current_user.id)
+            db.commit()
+            _flush_whatsapp_events(db)
+            attempts = (
+                db.query(PaymentAttempt)
+                .filter(
+                    PaymentAttempt.clinic_id == clinic_id,
+                    PaymentAttempt.registration_draft_id == registration_draft_id,
+                )
+                .order_by(PaymentAttempt.created_at.desc())
+                .all()
+            )
+            return _build_draft_status_response(attempts)
+
+    return await run_in_threadpool(_apply)
+
+
 def cancel_pending_attempt(
     db: Session,
     payment_id: uuid.UUID,
     reason: str,
     current_user,
 ) -> CashfreePaymentResponse:
-    """Verify gateway status first; cancel active unpaid UPI order only if gateway confirms unpaid."""
-    attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+    """Verify gateway status first; cancel active unpaid UPI order outside DB locks."""
+    attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).first()
     if not attempt:
         raise HTTPException(status_code=404, detail="Payment record not found")
     _authorize_attempt_access(attempt, current_user, db=db)
 
     if attempt.status == "SUCCESS":
-        raise HTTPException(
-            status_code=409,
-            detail="Cannot cancel a payment that has already succeeded.",
-        )
+        raise HTTPException(status_code=409, detail="Cannot cancel a payment that has already succeeded.")
 
     if attempt.status in ("CREATED", "PENDING"):
         if settings.cashfree_configured:
-            _reconcile_locked_attempt(db, attempt, actor_user_id=current_user.id)
-            if attempt.status == "SUCCESS":
+            snap = _fetch_reconcile_snapshot(attempt.status, attempt.cashfree_order_id)
+            locked = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+            if locked:
+                _apply_reconcile_snapshot_locked(db, locked, snap, actor_user_id=current_user.id)
                 db.commit()
-                return _to_response(attempt, reused=True)
-            if attempt.status in ("CREATED", "PENDING"):
+                if locked.status == "SUCCESS":
+                    return _to_response(locked, reused=True)
+                still_active = locked.status in ("CREATED", "PENDING")
+                oid = locked.cashfree_order_id
+            else:
+                still_active, oid = False, ""
+
+            if still_active:
                 try:
                     cashfree_gateway.terminate_order(
-                        attempt.cashfree_order_id,
-                        idempotency_key=f"cancel-{attempt.id}-{uuid.uuid4().hex[:8]}",
+                        oid,
+                        idempotency_key=f"cancel-{payment_id}-{uuid.uuid4().hex[:8]}",
                     )
-                    attempt.gateway_order_status = "TERMINATED"
+                    gw_term = True
                 except cashfree_gateway.CashfreeGatewayError as exc:
-                    db.commit()
                     raise HTTPException(status_code=409, detail=f"Unable to terminate pending UPI order on gateway: {exc.message}")
-        if attempt.status in ("CREATED", "PENDING"):
-            transition_payment_status(attempt, "CANCELLED")
-            attempt.reconciliation_note = reason[:250]
+            else:
+                gw_term = False
+        else:
+            gw_term = False
+
+        locked = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+        if locked and locked.status in ("CREATED", "PENDING"):
+            if gw_term:
+                locked.gateway_order_status = "TERMINATED"
+            transition_payment_status(locked, "CANCELLED")
+            locked.reconciliation_note = reason[:250]
             audit_service.log(
                 db,
                 "payment.cancelled",
                 actor_user_id=current_user.id,
                 entity_type="payment_attempt",
-                entity_id=attempt.id,
-                after={"order_id": attempt.cashfree_order_id, "reason": reason[:200]},
+                entity_id=locked.id,
+                after={"order_id": locked.cashfree_order_id, "reason": reason[:200]},
             )
-        db.commit()
+            db.commit()
+            return _to_response(locked, reused=True)
+        if locked:
+            return _to_response(locked, reused=True)
     return _to_response(attempt, reused=True)
 
 
-def initiate_refund(
+async def acancel_pending_attempt(
+    payment_id: uuid.UUID,
+    reason: str,
+    current_user,
+) -> CashfreePaymentResponse:
+    def _read():
+        with SessionLocal() as db:
+            att = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).first()
+            if not att:
+                raise HTTPException(status_code=404, detail="Payment record not found")
+            _authorize_attempt_access(att, current_user, db=db)
+            if att.status == "SUCCESS":
+                raise HTTPException(status_code=409, detail="Cannot cancel a payment that has already succeeded.")
+            return att.status, att.cashfree_order_id, _to_response(att, reused=True)
+
+    st, oid, resp0 = await run_in_threadpool(_read)
+    if st not in ("CREATED", "PENDING"):
+        return resp0
+
+    gw_term = False
+    if settings.cashfree_configured:
+        snap = await _afetch_reconcile_snapshot(st, oid)
+        def _pre_cancel():
+            with SessionLocal() as db:
+                locked = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+                if not locked:
+                    raise HTTPException(status_code=404, detail="Payment record not found")
+                _apply_reconcile_snapshot_locked(db, locked, snap, actor_user_id=current_user.id)
+                db.commit()
+                if locked.status == "SUCCESS":
+                    return True, _to_response(locked, reused=True)
+                return locked.status not in ("CREATED", "PENDING"), _to_response(locked, reused=True)
+        done, resp1 = await run_in_threadpool(_pre_cancel)
+        if done:
+            return resp1
+        try:
+            await cashfree_gateway.aterminate_order(oid, idempotency_key=f"cancel-{payment_id}-{uuid.uuid4().hex[:8]}")
+            gw_term = True
+        except cashfree_gateway.CashfreeGatewayError as exc:
+            raise HTTPException(status_code=409, detail=f"Unable to terminate pending UPI order on gateway: {exc.message}")
+
+    def _finish():
+        with SessionLocal() as db:
+            locked = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+            if not locked:
+                raise HTTPException(status_code=404, detail="Payment record not found")
+            if locked.status in ("CREATED", "PENDING"):
+                if gw_term:
+                    locked.gateway_order_status = "TERMINATED"
+                transition_payment_status(locked, "CANCELLED")
+                locked.reconciliation_note = reason[:250]
+                audit_service.log(
+                    db,
+                    "payment.cancelled",
+                    actor_user_id=current_user.id,
+                    entity_type="payment_attempt",
+                    entity_id=locked.id,
+                    after={"order_id": locked.cashfree_order_id, "reason": reason[:200]},
+                )
+                db.commit()
+            return _to_response(locked, reused=True)
+
+    return await run_in_threadpool(_finish)
+
+
+def _claim_patient_refund_phase1(
     db: Session,
     payment_id: uuid.UUID,
     payload: CashfreeRefundRequest,
     current_admin,
-) -> CashfreePaymentResponse:
-    """Admin-only Cashfree refund initiation. Leaves state REFUND_PENDING until gateway confirms REFUNDED."""
+) -> Dict[str, Any]:
     attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
     if not attempt:
         raise HTTPException(status_code=404, detail="Payment record not found")
@@ -1124,31 +1662,53 @@ def initiate_refund(
         raise HTTPException(status_code=400, detail="Refund amount must be > 0 and <= paid amount")
 
     refund_id = f"REF_{attempt.cashfree_order_id[-12:]}_{uuid.uuid4().hex[:10].upper()}"
-    try:
-        gw_ref = cashfree_gateway.create_refund(
-            order_id=attempt.cashfree_order_id,
-            refund_id=refund_id,
-            refund_amount=float(refund_amt),
-            refund_note=payload.refund_reason,
-            idempotency_key=f"ref-{attempt.id}",
-        )
-    except cashfree_gateway.CashfreeGatewayError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message)
-
+    # Claim REFUND_PENDING upfront inside short lock so double-refund cannot race while HTTP runs
+    transition_payment_status(attempt, "REFUND_PENDING")
     attempt.refund_id = refund_id
-    attempt.cf_refund_id = str(gw_ref.get("cf_refund_id") or "") or None
     attempt.refund_amount = refund_amt
     attempt.refund_reason = payload.refund_reason
+    attempt.refund_status = "INITIATING"
+    oid = attempt.cashfree_order_id
+    db.commit()
+    return {
+        "order_id": oid,
+        "refund_id": refund_id,
+        "refund_amt": refund_amt,
+        "idem_key": f"ref-{payment_id}",
+    }
+
+
+def _rollback_patient_refund_claim(db: Session, payment_id: uuid.UUID) -> None:
+    attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+    if attempt and attempt.status == "REFUND_PENDING" and attempt.refund_status == "INITIATING":
+        transition_payment_status(attempt, "SUCCESS")
+        attempt.refund_status = "FAILED"
+        db.commit()
+
+
+def _finalize_patient_refund_phase3(
+    db: Session,
+    payment_id: uuid.UUID,
+    gw_ref: Dict[str, Any],
+    payload: CashfreeRefundRequest,
+    current_admin,
+) -> CashfreePaymentResponse:
+    attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
+    if not attempt:
+        raise HTTPException(status_code=404, detail="Payment record not found")
+
+    attempt.cf_refund_id = str(gw_ref.get("cf_refund_id") or "") or None
     gw_ref_status = str(gw_ref.get("refund_status") or "PENDING").upper()
     attempt.refund_status = gw_ref_status
-    transition_payment_status(attempt, "REFUNDED" if gw_ref_status == "SUCCESS" else "REFUND_PENDING")
+    if gw_ref_status == "SUCCESS" and attempt.status in ("SUCCESS", "REFUND_PENDING"):
+        transition_payment_status(attempt, "REFUNDED")
+
     _sync_patient_on_refund(
         db,
         attempt,
         actor_user_id=current_admin.id,
         cancel_order=payload.cancel_order,
     )
-
     audit_service.log(
         db,
         "payment.refund_initiated",
@@ -1157,8 +1717,8 @@ def initiate_refund(
         entity_id=attempt.id,
         after={
             "order_id": attempt.cashfree_order_id,
-            "refund_id": refund_id,
-            "refund_amount": str(refund_amt),
+            "refund_id": attempt.refund_id,
+            "refund_amount": str(attempt.refund_amount),
             "refund_status": attempt.refund_status,
             "reason": payload.refund_reason,
         },
@@ -1167,6 +1727,75 @@ def initiate_refund(
     db.commit()
     _flush_whatsapp_events(db)
     return _to_response(attempt, reused=True)
+
+
+def initiate_refund(
+    db: Session,
+    payment_id: uuid.UUID,
+    payload: CashfreeRefundRequest,
+    current_admin,
+) -> CashfreePaymentResponse:
+    """Admin-only Cashfree refund initiation without holding DB locks over Cashfree HTTP."""
+    claim = _claim_patient_refund_phase1(db, payment_id, payload, current_admin)
+    try:
+        gw_ref = cashfree_gateway.create_refund(
+            order_id=claim["order_id"],
+            refund_id=claim["refund_id"],
+            refund_amount=float(claim["refund_amt"]),
+            refund_note=payload.refund_reason,
+            idempotency_key=claim["idem_key"],
+        )
+    except cashfree_gateway.CashfreeGatewayError as exc:
+        if not exc.retryable:
+            _rollback_patient_refund_claim(db, payment_id)
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    return _finalize_patient_refund_phase3(db, payment_id, gw_ref, payload, current_admin)
+
+
+async def ainitiate_refund(
+    payment_id: uuid.UUID,
+    payload: CashfreeRefundRequest,
+    current_admin,
+) -> CashfreePaymentResponse:
+    claim = await run_in_threadpool(lambda: _tx_run(lambda db: _claim_patient_refund_phase1(db, payment_id, payload, current_admin)))
+    try:
+        gw_ref = await cashfree_gateway.acreate_refund(
+            order_id=claim["order_id"],
+            refund_id=claim["refund_id"],
+            refund_amount=float(claim["refund_amt"]),
+            refund_note=payload.refund_reason,
+            idempotency_key=claim["idem_key"],
+        )
+    except cashfree_gateway.CashfreeGatewayError as exc:
+        if not exc.retryable:
+            await run_in_threadpool(lambda: _tx_run(lambda db: _rollback_patient_refund_claim(db, payment_id)))
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    return await run_in_threadpool(
+        lambda: _tx_run(lambda db: _finalize_patient_refund_phase3(db, payment_id, gw_ref, payload, current_admin))
+    )
+
+
+def process_cashfree_webhook_stateless(
+    headers: Dict[str, str],
+    raw_body: bytes,
+) -> tuple[Dict[str, Any], List[Dict[str, Any]], List[Dict[str, Any]], List[tuple]]:
+    """
+    Verify HMAC signature in-memory BEFORE acquiring any DB connection, run DB transaction
+    quickly with deferred notifications, close DB, and return side-effect batches for BackgroundTasks.
+    """
+    lower_hdrs = {k.lower(): v for k, v in (headers or {}).items()}
+    ts = lower_hdrs.get("x-webhook-timestamp", "")
+    sig = lower_hdrs.get("x-webhook-signature", "")
+    if not cashfree_gateway.verify_webhook_signature(ts, raw_body, sig):
+        raise HTTPException(status_code=401, detail="Invalid Cashfree webhook signature")
+
+    from backend.app.services import corporate_email_service
+    with SessionLocal() as db:
+        db.info["_defer_notifications"] = True
+        res = process_cashfree_webhook(db, headers, raw_body)
+        receipts, refunds = corporate_email_service.pop_pending_corporate_emails(db)
+        wa_events = list(db.info.pop("_deferred_whatsapp_events", None) or [])
+        return res, receipts, refunds, wa_events
 
 
 def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: bytes) -> Dict[str, Any]:
@@ -1179,12 +1808,13 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
     sig = lower_hdrs.get("x-webhook-signature", "")
 
     if not cashfree_gateway.verify_webhook_signature(ts, raw_body, sig):
-        audit_service.log_synchronous(
+        audit_service.log(
             db,
             "payment.webhook_invalid_signature",
             entity_type="payment_webhook",
             after={"has_timestamp": bool(ts), "has_signature": bool(sig)},
         )
+        db.commit()
         raise HTTPException(status_code=401, detail="Invalid Cashfree webhook signature")
 
     try:
@@ -1331,8 +1961,9 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
                     wh_event.processing_status = "processed"
                     wh_event.processed_at = datetime.now(timezone.utc)
                 db.commit()
-                from backend.app.services import corporate_email_service
-                corporate_email_service.flush_all_corporate_emails(db)
+                if not db.info.get("_defer_notifications"):
+                    from backend.app.services import corporate_email_service
+                    corporate_email_service.flush_all_corporate_emails(db)
                 return {"status": "processed", "order_id": order_id, "link_status": corp_link.status}
         if wh_event:
             wh_event.processing_status = "unmatched"
@@ -1427,27 +2058,17 @@ def _compute_patient_balances(patient: Patient) -> tuple[Decimal, Decimal, Decim
     return total, discount, net_payable, paid, due
 
 
-def create_or_reuse_patient_due_order(
+def _prepare_patient_due_phase1(
     db: Session,
     patient_id: uuid.UUID,
     payload: PatientDueOrderRequest,
     current_user,
     *,
     idempotency_key: str,
-) -> CashfreePaymentResponse:
-    """
-    Create or reuse an active Cashfree UPI QR order for settling an existing patient's dues.
-    Keyed deterministically to patient_id + current amount_paid so modal reopen or QR/Cash toggle reuses the active order.
-    """
-    try:
-        settings.require_cashfree_config()
-    except ValueError as cfg_err:
-        raise HTTPException(status_code=503, detail=str(cfg_err))
-
+) -> Dict[str, Any]:
     patient = (
         db.query(Patient)
         .filter(Patient.id == patient_id, Patient.deleted_at.is_(None))
-        .with_for_update()
         .first()
     )
     if not patient:
@@ -1486,7 +2107,6 @@ def create_or_reuse_patient_due_order(
             PaymentAttempt.registration_draft_id == draft_id,
         )
         .order_by(PaymentAttempt.created_at.desc())
-        .with_for_update()
         .all()
     )
 
@@ -1498,58 +2118,48 @@ def create_or_reuse_patient_due_order(
         _apply_due_credit_locked(db, primary_success, actor_user_id=current_user.id, source="due_order_reuse")
         db.commit()
         _flush_whatsapp_events(db)
-        return _to_response(primary_success, reused=True)
+        return {"action": "return", "response": _to_response(primary_success, reused=True)}
 
-    active_attempt = next(
-        (a for a in existing_attempts if a.status in ("CREATED", "PENDING")),
-        None,
-    )
     now = datetime.now(timezone.utc)
+    active_attempt = next((a for a in existing_attempts if a.status in ("CREATED", "PENDING")), None)
     if active_attempt is not None:
+        is_reserving = active_attempt.payment_session_id == RESERVING_SESSION_SENTINEL
+        res_age = (now - (_as_utc(active_attempt.created_at) or now)).total_seconds()
+        if is_reserving and res_age < 20:
+            db.commit()
+            return {"action": "wait", "clinic_id": clinic_id, "draft_id": draft_id}
+
         needs_reconcile = (
-            (active_attempt.expires_at and _as_utc(active_attempt.expires_at) <= now)
+            is_reserving
+            or (active_attempt.expires_at and _as_utc(active_attempt.expires_at) <= now)
             or not active_attempt.last_verified_at
             or (now - _as_utc(active_attempt.last_verified_at)).total_seconds() >= 4
         )
         if needs_reconcile:
-            _reconcile_locked_attempt(db, active_attempt, actor_user_id=current_user.id)
-            if active_attempt.status == "SUCCESS":
-                db.commit()
-                _flush_whatsapp_events(db)
-                return _to_response(active_attempt, reused=True)
+            db.commit()
+            return {
+                "action": "reconcile_then_retry",
+                "attempt_id": active_attempt.id,
+                "status": active_attempt.status,
+                "cashfree_order_id": active_attempt.cashfree_order_id,
+            }
 
-        if active_attempt.status in ("CREATED", "PENDING"):
-            if active_attempt.bill_hash == bill_hash and (not active_attempt.expires_at or _as_utc(active_attempt.expires_at) > now):
-                db.commit()
-                return _to_response(active_attempt, reused=True)
+        if active_attempt.bill_hash == bill_hash and (not active_attempt.expires_at or _as_utc(active_attempt.expires_at) > now):
+            db.commit()
+            return {"action": "return", "response": _to_response(active_attempt, reused=True)}
 
-            _reconcile_locked_attempt(db, active_attempt, actor_user_id=current_user.id)
-            if active_attempt.status == "SUCCESS":
-                db.commit()
-                return _to_response(active_attempt, reused=True)
-
-            if active_attempt.status in ("CREATED", "PENDING"):
-                if not payload.force_new_if_amount_changed:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Pending UPI QR exists for a different due amount. Verify or cancel it first.",
-                    )
-                try:
-                    cashfree_gateway.terminate_order(
-                        active_attempt.cashfree_order_id,
-                        idempotency_key=f"term-due-{active_attempt.id}-{bill_hash[:10]}",
-                    )
-                    active_attempt.gateway_order_status = "TERMINATED"
-                    transition_payment_status(active_attempt, "CANCELLED")
-                    active_attempt.reconciliation_note = "Superseded due to updated due collection amount"
-                except cashfree_gateway.CashfreeGatewayError as term_err:
-                    active_attempt.reconciliation_note = f"Supersede terminate failed: {term_err.message}"
-                    db.commit()
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Cannot replace pending UPI order because a gateway transaction is active or unreachable. Please verify status first.",
-                    ) from term_err
-            db.flush()
+        if not payload.force_new_if_amount_changed:
+            raise HTTPException(
+                status_code=409,
+                detail="Pending UPI QR exists for a different due amount. Verify or cancel it first.",
+            )
+        db.commit()
+        return {
+            "action": "terminate_then_retry",
+            "attempt_id": active_attempt.id,
+            "cashfree_order_id": active_attempt.cashfree_order_id,
+            "term_key": f"term-due-{active_attempt.id}-{bill_hash[:10]}",
+        }
 
     next_revision = max((a.invoice_revision for a in existing_attempts), default=0) + 1
     order_id = f"AKRD{now.strftime('%y%m%d')}_{uuid.uuid4().hex[:18].upper()}"
@@ -1567,39 +2177,20 @@ def create_or_reuse_patient_due_order(
         f"{base_url}/api/webhooks/cashfree" if base_url.startswith("https://") else None
     )
 
-    try:
-        gw_order = cashfree_gateway.create_order(
-            order_id=order_id,
-            amount=float(payable_amt),
-            currency="INR",
-            customer_id=customer_id,
-            customer_phone=phone,
-            return_url=None,
-            notify_url=notify_url,
-            expiry_iso=expiry_iso,
-            idempotency_key=f"due-ord-{bill_hash[:28]}-r{next_revision}",
-        )
-    except cashfree_gateway.CashfreeGatewayError as gw_err:
-        raise HTTPException(status_code=gw_err.status_code, detail=gw_err.message)
-
-    session_id = gw_order.get("payment_session_id")
-    if not session_id:
-        raise HTTPException(status_code=502, detail="Payment gateway did not return a payment_session_id")
-
-    attempt = PaymentAttempt(
+    reservation = PaymentAttempt(
         clinic_id=clinic_id,
         registration_draft_id=draft_id,
         invoice_ref=patient.patient_code,
         patient_id=patient.id,
         cashier_user_id=current_user.id,
         provider="cashfree",
-        cashfree_order_id=str(gw_order.get("order_id") or order_id),
-        payment_session_id=str(session_id),
+        cashfree_order_id=order_id,
+        payment_session_id=RESERVING_SESSION_SENTINEL,
         amount=payable_amt,
         currency="INR",
         payment_method="upi_qr",
-        status="PENDING",
-        gateway_order_status=str(gw_order.get("order_status") or "ACTIVE"),
+        status="CREATED",
+        gateway_order_status="RESERVING",
         idempotency_key=idempotency_key,
         invoice_revision=next_revision,
         bill_hash=bill_hash,
@@ -1613,73 +2204,226 @@ def create_or_reuse_patient_due_order(
         expires_at=expires_at,
         last_verified_at=now,
     )
-    return _save_new_attempt_or_reuse_on_race(
-        db,
-        attempt,
-        clinic_id=clinic_id,
-        draft_id=draft_id,
-        current_user=current_user,
-        audit_event="payment.due_order_created",
-        audit_after={
+    won, res_or_id = _commit_and_reuse_attempt(db, clinic_id, draft_id, reservation, current_user)
+    if not won:
+        if res_or_id == "__WAIT__":
+            return {"action": "wait", "clinic_id": clinic_id, "draft_id": draft_id}
+        return {"action": "return", "response": res_or_id}
+
+    return {
+        "action": "create_gateway",
+        "attempt_id": res_or_id,
+        "order_id": order_id,
+        "amount": float(payable_amt),
+        "customer_id": customer_id,
+        "customer_phone": phone,
+        "notify_url": notify_url,
+        "expiry_iso": expiry_iso,
+        "gw_idem_key": f"due-ord-{bill_hash[:28]}-r{next_revision}",
+        "audit_after": {
             "patient_id": str(patient.id),
             "patient_code": patient.patient_code,
-            "order_id": attempt.cashfree_order_id,
             "amount": str(payable_amt),
             "revision": next_revision,
         },
-    )
+    }
 
 
-def get_patient_due_state(
+def create_or_reuse_patient_due_order(
     db: Session,
     patient_id: uuid.UUID,
+    payload: PatientDueOrderRequest,
     current_user,
     *,
-    reconcile: bool = True,
-) -> PatientDueStatusResponse:
-    patient = (
-        db.query(Patient)
-        .filter(Patient.id == patient_id, Patient.deleted_at.is_(None))
-        .with_for_update()
-        .first()
-    )
-    if not patient:
-        raise HTTPException(status_code=404, detail="Patient not found")
-    check_patient_access(current_user, patient)
+    idempotency_key: str,
+) -> CashfreePaymentResponse:
+    """Create or reuse active Cashfree UPI QR order for patient dues without holding DB locks over HTTP."""
+    try:
+        settings.require_cashfree_config()
+    except ValueError as cfg_err:
+        raise HTTPException(status_code=503, detail=str(cfg_err))
 
-    clinic_id = resolve_clinic_id(current_user)
+    for _ in range(4):
+        plan = _prepare_patient_due_phase1(db, patient_id, payload, current_user, idempotency_key=idempotency_key)
+        act = plan["action"]
+        if act == "return":
+            return plan["response"]
+        if act == "wait":
+            waited = _wait_for_reserving_sync(db, plan["clinic_id"], plan["draft_id"], current_user)
+            if waited is not None:
+                return waited
+            continue
+        if act == "reconcile_then_retry":
+            snap = _fetch_reconcile_snapshot(plan["status"], plan["cashfree_order_id"])
+            att = db.query(PaymentAttempt).filter(PaymentAttempt.id == plan["attempt_id"]).with_for_update().first()
+            if att:
+                _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+                db.commit()
+                _flush_whatsapp_events(db)
+                if att.status == "SUCCESS":
+                    return _to_response(att, reused=True)
+            continue
+        if act == "terminate_then_retry":
+            snap = _fetch_reconcile_snapshot("PENDING", plan["cashfree_order_id"])
+            att = db.query(PaymentAttempt).filter(PaymentAttempt.id == plan["attempt_id"]).with_for_update().first()
+            if att:
+                _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+                db.commit()
+                if att.status == "SUCCESS":
+                    return _to_response(att, reused=True)
+                still_active = att.status in ("CREATED", "PENDING")
+            else:
+                still_active = False
+            if still_active:
+                try:
+                    cashfree_gateway.terminate_order(plan["cashfree_order_id"], idempotency_key=plan["term_key"])
+                    _apply_terminate_supersede_locked(db, plan["attempt_id"], True, None, "Superseded due to updated due collection amount")
+                except cashfree_gateway.CashfreeGatewayError as term_err:
+                    _apply_terminate_supersede_locked(db, plan["attempt_id"], False, term_err.message, "")
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cannot replace pending UPI order because a gateway transaction is active or unreachable. Please verify status first.",
+                    ) from term_err
+            continue
+        if act == "create_gateway":
+            try:
+                gw_order = cashfree_gateway.create_order(
+                    order_id=plan["order_id"],
+                    amount=plan["amount"],
+                    currency="INR",
+                    customer_id=plan["customer_id"],
+                    customer_phone=plan["customer_phone"],
+                    return_url=None,
+                    notify_url=plan["notify_url"],
+                    expiry_iso=plan["expiry_iso"],
+                    idempotency_key=plan["gw_idem_key"],
+                )
+            except cashfree_gateway.CashfreeGatewayError as gw_err:
+                _abort_reserved_attempt(db, plan["attempt_id"], gw_err.code, gw_err.message)
+                raise HTTPException(status_code=gw_err.status_code, detail=gw_err.message)
+            if not gw_order.get("payment_session_id"):
+                _abort_reserved_attempt(db, plan["attempt_id"], "MISSING_SESSION_ID", "Payment gateway did not return a payment_session_id")
+                raise HTTPException(status_code=502, detail="Payment gateway did not return a payment_session_id")
+            return _finalize_reserved_attempt(
+                db,
+                plan["attempt_id"],
+                gw_order,
+                actor_user_id=current_user.id,
+                audit_event="payment.due_order_created",
+                audit_after=plan["audit_after"],
+            )
+    raise HTTPException(status_code=409, detail="Concurrent payment attempt in progress. Please retry.")
+
+
+async def acreate_or_reuse_patient_due_order(
+    patient_id: uuid.UUID,
+    payload: PatientDueOrderRequest,
+    current_user,
+    *,
+    idempotency_key: str,
+) -> CashfreePaymentResponse:
+    try:
+        settings.require_cashfree_config()
+    except ValueError as cfg_err:
+        raise HTTPException(status_code=503, detail=str(cfg_err))
+
+    for _ in range(4):
+        plan = await run_in_threadpool(
+            lambda: _tx_run(lambda db: _prepare_patient_due_phase1(db, patient_id, payload, current_user, idempotency_key=idempotency_key))
+        )
+        act = plan["action"]
+        if act == "return":
+            return plan["response"]
+        if act == "wait":
+            waited = await _await_for_reserving_async(plan["clinic_id"], plan["draft_id"], current_user)
+            if waited is not None:
+                return waited
+            continue
+        if act == "reconcile_then_retry":
+            snap = await _afetch_reconcile_snapshot(plan["status"], plan["cashfree_order_id"])
+            def _apply_rec():
+                with SessionLocal() as db:
+                    att = db.query(PaymentAttempt).filter(PaymentAttempt.id == plan["attempt_id"]).with_for_update().first()
+                    if not att:
+                        return None
+                    _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+                    db.commit()
+                    _flush_whatsapp_events(db)
+                    return _to_response(att, reused=True) if att.status == "SUCCESS" else None
+            done_resp = await run_in_threadpool(_apply_rec)
+            if done_resp is not None:
+                return done_resp
+            continue
+        if act == "terminate_then_retry":
+            snap = await _afetch_reconcile_snapshot("PENDING", plan["cashfree_order_id"])
+            def _check_term():
+                with SessionLocal() as db:
+                    att = db.query(PaymentAttempt).filter(PaymentAttempt.id == plan["attempt_id"]).with_for_update().first()
+                    if not att:
+                        return None, False
+                    _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+                    db.commit()
+                    if att.status == "SUCCESS":
+                        return _to_response(att, reused=True), False
+                    return None, att.status in ("CREATED", "PENDING")
+            done_resp, still_active = await run_in_threadpool(_check_term)
+            if done_resp is not None:
+                return done_resp
+            if still_active:
+                try:
+                    await cashfree_gateway.aterminate_order(plan["cashfree_order_id"], idempotency_key=plan["term_key"])
+                    await run_in_threadpool(
+                        lambda: _tx_run(lambda db: _apply_terminate_supersede_locked(db, plan["attempt_id"], True, None, "Superseded due to updated due collection amount"))
+                    )
+                except cashfree_gateway.CashfreeGatewayError as term_err:
+                    await run_in_threadpool(
+                        lambda: _tx_run(lambda db: _apply_terminate_supersede_locked(db, plan["attempt_id"], False, term_err.message, ""))
+                    )
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cannot replace pending UPI order because a gateway transaction is active or unreachable. Please verify status first.",
+                    ) from term_err
+            continue
+        if act == "create_gateway":
+            try:
+                gw_order = await cashfree_gateway.acreate_order(
+                    order_id=plan["order_id"],
+                    amount=plan["amount"],
+                    currency="INR",
+                    customer_id=plan["customer_id"],
+                    customer_phone=plan["customer_phone"],
+                    return_url=None,
+                    notify_url=plan["notify_url"],
+                    expiry_iso=plan["expiry_iso"],
+                    idempotency_key=plan["gw_idem_key"],
+                )
+            except cashfree_gateway.CashfreeGatewayError as gw_err:
+                await run_in_threadpool(lambda: _tx_run(lambda db: _abort_reserved_attempt(db, plan["attempt_id"], gw_err.code, gw_err.message)))
+                raise HTTPException(status_code=gw_err.status_code, detail=gw_err.message)
+            if not gw_order.get("payment_session_id"):
+                await run_in_threadpool(lambda: _tx_run(lambda db: _abort_reserved_attempt(db, plan["attempt_id"], "MISSING_SESSION_ID", "Payment gateway did not return a payment_session_id")))
+                raise HTTPException(status_code=502, detail="Payment gateway did not return a payment_session_id")
+            return await run_in_threadpool(
+                lambda: _tx_run(
+                    lambda db: _finalize_reserved_attempt(
+                        db,
+                        plan["attempt_id"],
+                        gw_order,
+                        actor_user_id=current_user.id,
+                        audit_event="payment.due_order_created",
+                        audit_after=plan["audit_after"],
+                    )
+                )
+            )
+    raise HTTPException(status_code=409, detail="Concurrent payment attempt in progress. Please retry.")
+
+
+def _build_patient_due_response(
+    patient: Patient,
+    attempts: List[PaymentAttempt],
+) -> PatientDueStatusResponse:
     total, discount, net_payable, paid, due = _compute_patient_balances(patient)
     draft_id = _patient_due_draft_id(patient.id, paid)
-    _acquire_draft_lock(db, clinic_id, draft_id)
-
-    attempts = (
-        db.query(PaymentAttempt)
-        .filter(
-            PaymentAttempt.clinic_id == clinic_id,
-            PaymentAttempt.patient_id == patient.id,
-            PaymentAttempt.registration_draft_id.like(f"due_{patient.id}%"),
-        )
-        .order_by(PaymentAttempt.created_at.desc())
-        .with_for_update()
-        .all()
-    )
-
-    changed = False
-    for att in attempts:
-        if att.status in ("CREATED", "PENDING") and reconcile and settings.cashfree_configured:
-            _reconcile_locked_attempt(db, att, actor_user_id=current_user.id)
-            changed = True
-        elif att.status == "SUCCESS" and not att.overpayment_flag:
-            meta = dict(att.registration_payload or {})
-            if meta.get("due_applied") is not True:
-                _apply_due_credit_locked(db, att, actor_user_id=current_user.id, source="due_status_check")
-                changed = True
-    if changed:
-        db.commit()
-        _flush_whatsapp_events(db)
-        db.refresh(patient)
-        total, discount, net_payable, paid, due = _compute_patient_balances(patient)
-
     current_attempts = [a for a in attempts if a.registration_draft_id == draft_id]
     success_att = next((a for a in attempts if a.status == "SUCCESS" and not a.overpayment_flag), None)
     active_att = next((a for a in current_attempts if a.status in ("CREATED", "PENDING")), None)
@@ -1709,6 +2453,159 @@ def get_patient_due_state(
         latest_attempt=_to_response(latest_att, reused=True) if latest_att else None,
         message=msg,
     )
+
+
+def get_patient_due_state(
+    db: Session,
+    patient_id: uuid.UUID,
+    current_user,
+    *,
+    reconcile: bool = True,
+) -> PatientDueStatusResponse:
+    patient = (
+        db.query(Patient)
+        .filter(Patient.id == patient_id, Patient.deleted_at.is_(None))
+        .first()
+    )
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    check_patient_access(current_user, patient)
+
+    clinic_id = resolve_clinic_id(current_user)
+    attempts = (
+        db.query(PaymentAttempt)
+        .filter(
+            PaymentAttempt.clinic_id == clinic_id,
+            PaymentAttempt.patient_id == patient.id,
+            PaymentAttempt.registration_draft_id.like(f"due_{patient.id}%"),
+        )
+        .order_by(PaymentAttempt.created_at.desc())
+        .all()
+    )
+
+    targets = [(a.id, a.status, a.cashfree_order_id) for a in attempts if a.status in ("CREATED", "PENDING")] if (reconcile and settings.cashfree_configured) else []
+    snaps = [(aid, _fetch_reconcile_snapshot(st, oid)) for aid, st, oid in targets]
+    has_unapplied_success = any(
+        a.status == "SUCCESS" and not a.overpayment_flag and dict(a.registration_payload or {}).get("due_applied") is not True
+        for a in attempts
+    )
+
+    if snaps or has_unapplied_success:
+        patient = (
+            db.query(Patient)
+            .filter(Patient.id == patient_id, Patient.deleted_at.is_(None))
+            .with_for_update()
+            .first()
+        )
+        attempts = (
+            db.query(PaymentAttempt)
+            .filter(
+                PaymentAttempt.clinic_id == clinic_id,
+                PaymentAttempt.patient_id == patient.id,
+                PaymentAttempt.registration_draft_id.like(f"due_{patient.id}%"),
+            )
+            .order_by(PaymentAttempt.created_at.desc())
+            .with_for_update()
+            .all()
+        )
+        att_map = {a.id: a for a in attempts}
+        for aid, snap in snaps:
+            att = att_map.get(aid)
+            if att and att.status in ("CREATED", "PENDING"):
+                _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+        for att in attempts:
+            if att.status == "SUCCESS" and not att.overpayment_flag:
+                meta = dict(att.registration_payload or {})
+                if meta.get("due_applied") is not True:
+                    _apply_due_credit_locked(db, att, actor_user_id=current_user.id, source="due_status_check")
+        db.commit()
+        _flush_whatsapp_events(db)
+        db.refresh(patient)
+
+    return _build_patient_due_response(patient, attempts)
+
+
+async def aget_patient_due_state(
+    patient_id: uuid.UUID,
+    current_user,
+    *,
+    reconcile: bool = True,
+) -> PatientDueStatusResponse:
+    clinic_id = resolve_clinic_id(current_user)
+
+    def _read():
+        with SessionLocal() as db:
+            patient = (
+                db.query(Patient)
+                .filter(Patient.id == patient_id, Patient.deleted_at.is_(None))
+                .first()
+            )
+            if not patient:
+                raise HTTPException(status_code=404, detail="Patient not found")
+            check_patient_access(current_user, patient)
+            attempts = (
+                db.query(PaymentAttempt)
+                .filter(
+                    PaymentAttempt.clinic_id == clinic_id,
+                    PaymentAttempt.patient_id == patient.id,
+                    PaymentAttempt.registration_draft_id.like(f"due_{patient.id}%"),
+                )
+                .order_by(PaymentAttempt.created_at.desc())
+                .all()
+            )
+            targets = [(a.id, a.status, a.cashfree_order_id) for a in attempts if a.status in ("CREATED", "PENDING")] if (reconcile and settings.cashfree_configured) else []
+            has_unapplied = any(
+                a.status == "SUCCESS" and not a.overpayment_flag and dict(a.registration_payload or {}).get("due_applied") is not True
+                for a in attempts
+            )
+            if not targets and not has_unapplied:
+                return _build_patient_due_response(patient, attempts), [], False
+            return None, targets, has_unapplied
+
+    quick_resp, targets, has_unapplied = await run_in_threadpool(_read)
+    if quick_resp is not None:
+        return quick_resp
+
+    snaps = await asyncio.gather(*(_afetch_reconcile_snapshot(st, oid) for _, st, oid in targets)) if targets else []
+    paired = [(targets[idx][0], snaps[idx]) for idx in range(len(targets))]
+
+    def _apply():
+        with SessionLocal() as db:
+            patient = (
+                db.query(Patient)
+                .filter(Patient.id == patient_id, Patient.deleted_at.is_(None))
+                .with_for_update()
+                .first()
+            )
+            if not patient:
+                raise HTTPException(status_code=404, detail="Patient not found")
+            attempts = (
+                db.query(PaymentAttempt)
+                .filter(
+                    PaymentAttempt.clinic_id == clinic_id,
+                    PaymentAttempt.patient_id == patient.id,
+                    PaymentAttempt.registration_draft_id.like(f"due_{patient.id}%"),
+                )
+                .order_by(PaymentAttempt.created_at.desc())
+                .with_for_update()
+                .all()
+            )
+            att_map = {a.id: a for a in attempts}
+            for aid, snap in paired:
+                att = att_map.get(aid)
+                if att and att.status in ("CREATED", "PENDING"):
+                    _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
+            for att in attempts:
+                if att.status == "SUCCESS" and not att.overpayment_flag:
+                    meta = dict(att.registration_payload or {})
+                    if meta.get("due_applied") is not True:
+                        _apply_due_credit_locked(db, att, actor_user_id=current_user.id, source="due_status_check")
+            db.commit()
+            _flush_whatsapp_events(db)
+            db.refresh(patient)
+            return _build_patient_due_response(patient, attempts)
+
+    return await run_in_threadpool(_apply)
 
 
 def settle_patient_due(

@@ -3,7 +3,7 @@ Database engine, session factory, and base model.
 """
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
-from sqlalchemy.pool import QueuePool
+from sqlalchemy.pool import NullPool, QueuePool
 import sys
 import os
 
@@ -41,7 +41,7 @@ logger = logging.getLogger("akriti.db")
 is_sqlite = settings.DATABASE_URL.startswith("sqlite")
 
 engine_kwargs = {
-    "poolclass": QueuePool if not is_sqlite else None,
+    "poolclass": QueuePool if not is_sqlite else (NullPool if settings.DATABASE_URL not in ("sqlite://", "sqlite:///:memory:") else None),
     "echo": False,
 }
 
@@ -109,7 +109,7 @@ if not is_sqlite:
     })
 else:
     engine_kwargs.update({
-        "connect_args": {"check_same_thread": False}
+        "connect_args": {"check_same_thread": False, "timeout": 30}
     })
 
 engine = create_engine(settings.DATABASE_URL, **engine_kwargs)
@@ -167,7 +167,7 @@ def get_pool_status() -> dict:
 
 
 def set_db_rls_context(db, current_user) -> None:
-    """Bind current authenticated user identity and role into transaction-local PostgreSQL GUCs."""
+    """Bind current authenticated user identity and role into transaction-local PostgreSQL GUCs in 1 round trip."""
     if current_user is None or is_sqlite:
         return
     try:
@@ -175,9 +175,15 @@ def set_db_rls_context(db, current_user) -> None:
         uid = str(getattr(current_user, "id", "") or "")
         role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", "")) or ""
         scope_val = getattr(getattr(current_user, "view_scope", None), "value", getattr(current_user, "view_scope", "own")) or "own"
-        db.execute(_rls_text("SELECT set_config('app.current_user_id', :uid, true)"), {"uid": uid})
-        db.execute(_rls_text("SELECT set_config('app.current_role', :r, true)"), {"r": str(role_val)})
-        db.execute(_rls_text("SELECT set_config('app.current_view_scope', :s, true)"), {"s": str(scope_val)})
+        db.execute(
+            _rls_text(
+                "SELECT "
+                "set_config('app.current_user_id', :uid, true), "
+                "set_config('app.current_role', :r, true), "
+                "set_config('app.current_view_scope', :s, true)"
+            ),
+            {"uid": uid, "r": str(role_val), "s": str(scope_val)},
+        )
     except Exception:
         pass
 
@@ -208,7 +214,7 @@ def init_db():
         return
 
     from backend.app.models import (  # noqa: F401 — import all models for metadata
-        user, face_embedding, attendance_event, patient, patient_test,
+        user, patient, patient_test,
         test, test_price_history, doctor, franchise, report, expense,
         login_history, active_session, audit_log, otp_request,
         test_parameter, patient_test_result, cached_patient_registration,

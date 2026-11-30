@@ -44,26 +44,3 @@ class AuditLogResponse(BaseModel):
 
     class Config:
         from_attributes = True
-
-
-class AttendanceResponse(BaseModel):
-    id: uuid.UUID
-    user_name: str
-    event_type: str
-    matched_confidence: float
-    event_time: datetime
-    source: str
-
-    class Config:
-        from_attributes = True
-
-
-class AttendanceReportEntry(BaseModel):
-    user_id: uuid.UUID
-    user_name: str
-    date: str
-    check_in: Optional[str]
-    check_out: Optional[str]
-    hours_present: Optional[float]
-    is_late: bool
-    is_early_leave: bool

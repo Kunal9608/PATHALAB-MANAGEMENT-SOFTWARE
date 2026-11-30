@@ -35,12 +35,12 @@ from backend.app.middleware.error_handler import (
     generic_exception_handler,
 )
 from backend.app.routers import (
-    auth_router, staff_router, attendance_router,
+    auth_router, staff_router,
     patient_router, test_router, report_router,
     finance_router, security_router, copilot_router,
     whatsapp_router, offline_patient_router,
     vault_router, corporate_billing_router,
-    markify_attendance, payment_router,
+    payment_router,
 )
 from backend.app.core.db import init_db, get_db
 from sqlalchemy.orm import Session
@@ -92,6 +92,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"  [WARN] Stale syncing recovery on startup: {e}")
 
+    # Tune AnyIO worker threadpool for high-concurrency mixed sync endpoints
+    try:
+        import anyio.to_thread
+        limiter_threads = anyio.to_thread.current_default_thread_limiter()
+        limiter_threads.total_tokens = max(40, int(getattr(settings, "ANYIO_THREADPOOL_TOKENS", 128) or 128))
+    except Exception as e:
+        logger.debug(f"AnyIO threadpool tuning notice: {e}")
+
     # Start durable transactional audit outbox & background job workers
     try:
         from backend.app.services.audit_service import start_audit_worker, stop_audit_worker
@@ -106,6 +114,12 @@ async def lifespan(app: FastAPI):
     try:
         stop_audit_worker()
         stop_jobs_worker()
+    except Exception:
+        pass
+
+    try:
+        from backend.app.services.cashfree_gateway import aclose_http_clients
+        await aclose_http_clients()
     except Exception:
         pass
 
@@ -305,7 +319,6 @@ app.add_exception_handler(Exception, generic_exception_handler)
 API_PREFIX = "/api/v1"
 app.include_router(auth_router.router, prefix=API_PREFIX)
 app.include_router(staff_router.router, prefix=API_PREFIX)
-app.include_router(attendance_router.router, prefix=API_PREFIX)
 app.include_router(patient_router.router, prefix=API_PREFIX)
 app.include_router(test_router.router, prefix=API_PREFIX)
 app.include_router(report_router.router, prefix=API_PREFIX)
@@ -316,8 +329,6 @@ app.include_router(whatsapp_router.router, prefix=API_PREFIX)
 app.include_router(offline_patient_router.router, prefix=API_PREFIX)
 app.include_router(vault_router.router, prefix=API_PREFIX)
 app.include_router(corporate_billing_router.router, prefix=API_PREFIX)
-app.include_router(markify_attendance.router)
-app.include_router(payment_router.router)
 app.include_router(payment_router.router)
 
 

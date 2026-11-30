@@ -6,13 +6,15 @@ import uuid
 import io
 from typing import Optional, List
 from datetime import date
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
-from backend.app.core.db import get_db
-from backend.app.core.limiter import limiter
-from backend.app.dependencies import get_idempotency_key, require_admin
+from backend.app.config import settings
+from backend.app.core.db import SessionLocal, get_db
+from backend.app.core.limiter import get_payment_rate_limit_key, limiter
+from backend.app.dependencies import get_idempotency_key, require_admin, require_admin_stateless
 from backend.app.models.user import User
 from backend.app.schemas.corporate_billing import (
     CompanyCreateSchema, CompanyUpdateSchema, CompanyResponseSchema,
@@ -395,42 +397,40 @@ def get_email_preview(
 
 
 @router.post("/invoices/{invoice_id}/payment-link", response_model=CorporatePaymentLinkResponse)
-@limiter.limit("120/minute")
-def generate_invoice_payment_link(
+@limiter.limit(lambda: settings.CORP_LINK_RATE_LIMIT, key_func=get_payment_rate_limit_key)
+async def generate_invoice_payment_link(
     invoice_id: uuid.UUID,
     request: Request,
+    background_tasks: BackgroundTasks,
     payload: CorporatePaymentLinkGenerateRequest | None = None,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin),
+    current_user: User = Depends(require_admin_stateless),
     idempotency_key: str | None = Depends(get_idempotency_key),
 ):
-    """Admin only: Generate or reuse a live Cashfree payment link for a corporate invoice."""
+    """Admin only: Generate or reuse a live Cashfree payment link without holding DB connections during HTTP."""
     req = payload or CorporatePaymentLinkGenerateRequest()
-    if idempotency_key:
-        req_hash = idempotency_service.compute_request_hash(
-            req.model_dump(mode="json"), endpoint=f"POST:/corporate-billing/invoices/{invoice_id}/payment-link"
+    op = f"POST:/corporate-billing/invoices/{invoice_id}/payment-link"
+
+    async def _run():
+        resp, rc, rf = await corp_link_service.acreate_or_reuse_corporate_payment_link(
+            invoice_id,
+            amount=req.amount,
+            recipient_email=req.recipient_email,
+            current_user=current_user,
         )
-        return idempotency_service.with_idempotency(
+        if rc or rf:
+            background_tasks.add_task(email_service.dispatch_corporate_email_batch, rc, rf)
+        return resp
+
+    if idempotency_key:
+        req_hash = idempotency_service.compute_request_hash(req.model_dump(mode="json"), endpoint=op)
+        return await idempotency_service.awith_idempotency(
             idempotency_key,
             str(current_user.id),
-            lambda: corp_link_service.create_or_reuse_corporate_payment_link(
-                db,
-                invoice_id,
-                amount=req.amount,
-                recipient_email=req.recipient_email,
-                current_user=current_user,
-            ),
-            db=db,
-            operation=f"POST:/corporate-billing/invoices/{invoice_id}/payment-link",
+            _run,
+            operation=op,
             request_hash=req_hash,
         )
-    return corp_link_service.create_or_reuse_corporate_payment_link(
-        db,
-        invoice_id,
-        amount=req.amount,
-        recipient_email=req.recipient_email,
-        current_user=current_user,
-    )
+    return await _run()
 
 
 @router.post("/invoices/{invoice_id}/send-email", response_model=EmailLogResponseSchema)

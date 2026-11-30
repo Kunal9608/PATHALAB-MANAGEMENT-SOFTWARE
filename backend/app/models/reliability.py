@@ -36,6 +36,19 @@ class YearlyStaffCounter(Base):
     )
 
 
+class YearlyAdminCounter(Base):
+    __tablename__ = "yearly_admin_counters"
+
+    year = Column(Integer, primary_key=True)
+    last_seq = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=text("now()"),
+        nullable=False,
+    )
+
+
 class IdempotencyRecord(Base):
     __tablename__ = "idempotency_records"
 

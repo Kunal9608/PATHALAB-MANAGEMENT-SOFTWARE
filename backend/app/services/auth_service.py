@@ -178,6 +178,64 @@ def _finalize_reset_token_consumption(token_identifier: str, owner_id: Optional[
     return finalized
 
 
+def verify_short_lived_verification_token(token: str, expected_purpose: str, expected_user_id: uuid.UUID) -> tuple[str, int]:
+    """Decode and validate a short-lived single-use verification token bound to actor and purpose."""
+    if not token or not str(token).strip():
+        raise PermissionError("OTP verification is required before proceeding.")
+    try:
+        payload = decode_token(token)
+        if payload.get("type") != "short" or payload.get("purpose") != expected_purpose:
+            raise ValueError("Invalid verification token type or purpose")
+        if str(payload.get("sub") or "") != str(expected_user_id):
+            raise ValueError("Verification token does not belong to current user")
+    except Exception:
+        raise PermissionError("Invalid or expired OTP verification token. Please verify a fresh OTP.")
+
+    jti = payload.get("jti")
+    token_identifier = f"{expected_purpose}:{jti or hash_token(token)}"
+    exp_claim = payload.get("exp")
+    if exp_claim:
+        duration = max(60, int(float(exp_claim) - datetime.now(timezone.utc).timestamp()))
+    else:
+        duration = 600
+
+    # Check if already consumed/reserved without reserving yet
+    r = get_redis()
+    if r:
+        try:
+            if r.get(f"used_reset_token:{token_identifier}") is not None:
+                raise PermissionError("OTP verification token has already been used. Please verify a fresh OTP.")
+        except PermissionError:
+            raise
+        except Exception:
+            pass
+    else:
+        now = time.time()
+        with _auth_lock:
+            stored = _consumed_reset_tokens.get(token_identifier)
+            if stored is not None:
+                exp = stored[0] if isinstance(stored, tuple) else stored
+                if now < exp:
+                    raise PermissionError("OTP verification token has already been used. Please verify a fresh OTP.")
+
+    return token_identifier, duration
+
+
+def acquire_single_use_token_reservation(token_identifier: str, duration_seconds: int = 600) -> Optional[str]:
+    """Reserve a verified short-lived token for atomic single-use consumption."""
+    return _acquire_reset_token_reservation(token_identifier, duration_seconds=duration_seconds)
+
+
+def release_single_use_token_reservation(token_identifier: str, owner_id: Optional[str]) -> bool:
+    """Release an unconsumed reservation if validation/persistence failed before commit."""
+    return _release_reset_token_reservation(token_identifier, owner_id)
+
+
+def finalize_single_use_token_consumption(token_identifier: str, owner_id: Optional[str], duration_seconds: int = 600) -> bool:
+    """Finalize single-use token consumption after commit."""
+    return _finalize_reset_token_consumption(token_identifier, owner_id, duration_seconds=duration_seconds)
+
+
 def _is_reservation_held_by(token_identifier: str, owner_id: str) -> bool:
     """
     Verify whether the reservation is actively held by owner_id in Redis/memory.
@@ -504,6 +562,7 @@ def request_otp(db: Session, email: str, purpose: str, ip: str) -> bool:
         "password_reset": "password_reset",
         "password_change": "password_change",
         "delete_verify": "delete_verify",
+        "admin_create": "admin_create",
     }
     event_type = event_type_map.get(purpose, "otp")
 
@@ -681,7 +740,7 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
         raise PermissionError("Account is locked by administrator. Please contact support.")
 
     # Strict OTP Purpose Allowlist (HIGH-01 Remediation)
-    VALID_OTP_PURPOSES = {"login", "password_reset", "delete_verify", "password_change"}
+    VALID_OTP_PURPOSES = {"login", "password_reset", "delete_verify", "password_change", "admin_create"}
     if purpose_val not in VALID_OTP_PURPOSES:
         db.commit()
         raise ValueError(f"Invalid or unauthorized OTP purpose: '{purpose_val}'")
@@ -696,7 +755,7 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
             "user": {"id": str(user.id), "name": user.name, "role": user.role},
         }
 
-    if purpose_val in ("delete_verify", "password_change"):
+    if purpose_val in ("delete_verify", "password_change", "admin_create"):
         verification_token = create_short_lived_token(str(user.id), purpose_val)
         db.commit()
         return {
@@ -769,7 +828,7 @@ def reset_password(db: Session, reset_token: str, new_password: str) -> bool:
     # 2. Database update wrapped in atomic transaction with row locking and replay defense
     try:
         if not validate_password_policy(new_password):
-            raise ValueError("Passphrase must be 12–128 characters with at least one letter and one digit and not a common password")
+            raise ValueError("Password must be between 6 and 15 characters")
 
         uid_obj = uuid.UUID(user_id)
 

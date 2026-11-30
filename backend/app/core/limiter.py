@@ -1,9 +1,32 @@
 """Distributed SlowAPI rate limiter — strictly Redis-backed in production (fails closed on Redis outage)."""
 import logging
 import os
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from slowapi import Limiter
 from backend.app.dependencies import get_client_ip
+
+
+def get_payment_rate_limit_key(request: Request) -> str:
+    """
+    Rate-limit authenticated payment calls per verified user ID instead of shared clinic NAT IP
+    so busy hospitals/clinics behind one router never cross-throttle cashiers.
+    """
+    try:
+        token = None
+        auth = request.headers.get("Authorization") or ""
+        if auth.lower().startswith("bearer "):
+            token = auth.split(" ", 1)[1].strip()
+        if not token:
+            token = request.cookies.get("access_token")
+        if token:
+            from backend.app.core.security import decode_token
+            payload = decode_token(token)
+            sub = payload.get("sub")
+            if sub:
+                return f"usr:{sub}"
+    except Exception:
+        pass
+    return f"ip:{get_client_ip(request)}"
 
 _logger = logging.getLogger("akriti.limiter")
 

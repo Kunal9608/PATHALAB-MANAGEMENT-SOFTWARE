@@ -5,12 +5,20 @@ from __future__ import annotations
 
 import uuid
 from typing import Optional
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Header, Query, Request, Response
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
+from backend.app.config import settings
 from backend.app.core.db import get_db
-from backend.app.core.limiter import limiter
-from backend.app.dependencies import get_current_user, get_idempotency_key, require_admin
+from backend.app.core.limiter import get_payment_rate_limit_key, limiter
+from backend.app.dependencies import (
+    get_current_user,
+    get_current_user_stateless,
+    get_idempotency_key,
+    require_admin,
+    require_admin_stateless,
+)
 from backend.app.schemas.corporate_billing import CorporatePaymentLinkResponse
 from backend.app.schemas.payment import (
     AdminCorporatePaymentListResponse,
@@ -26,121 +34,129 @@ from backend.app.schemas.payment import (
     PatientDueSettleResponse,
     PatientDueStatusResponse,
 )
-from backend.app.services import corporate_payment_link_service, idempotency_service, payment_service
+from backend.app.services import (
+    corporate_email_service,
+    corporate_payment_link_service,
+    idempotency_service,
+    payment_service,
+)
 
 router = APIRouter(tags=["Cashfree Payments"])
 
 
 @router.post("/api/payments/cashfree/order", response_model=CashfreePaymentResponse)
-@limiter.limit("120/minute")
-def create_or_get_cashfree_order(
+@limiter.limit(lambda: settings.PAYMENT_ORDER_RATE_LIMIT, key_func=get_payment_rate_limit_key)
+async def create_or_get_cashfree_order(
     payload: CashfreeOrderRequest,
     request: Request,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user_stateless),
     idempotency_key: str | None = Depends(get_idempotency_key),
 ):
     """
-    Create or safely reuse an active Cashfree UPI QR order for a Patient Add registration draft.
-    Never creates duplicate gateway orders for unchanged bills during UPI/Cash toggling or retries.
+    Create or safely reuse an active Cashfree UPI QR order for a Patient Add draft.
+    Non-blocking async I/O with zero DB connections held during Cashfree API calls.
     """
     req_hash = idempotency_service.compute_request_hash(
         payload.model_dump(mode="json"), endpoint="POST:/api/payments/cashfree/order"
     )
     idem_key = idempotency_key or f"cf-{payload.registration_draft_id}-{req_hash[:16]}"
-    # Orchestrate directly against PostgreSQL advisory lock & partial unique indexes so live
-    # webhook/reconciliation status transitions (PENDING -> SUCCESS) are never masked by stale cache.
-    return payment_service.create_or_reuse_upi_order(
-        db, payload, current_user, idempotency_key=idem_key
+    return await payment_service.acreate_or_reuse_upi_order(
+        payload, current_user, idempotency_key=idem_key
     )
 
 
 @router.get("/api/payments/draft/{registration_draft_id}/active", response_model=CashfreeDraftStatusResponse)
-@limiter.limit("240/minute")
-def get_draft_payment_status(
+@limiter.limit(lambda: settings.PAYMENT_STATUS_RATE_LIMIT, key_func=get_payment_rate_limit_key)
+async def get_draft_payment_status(
     registration_draft_id: str,
     request: Request,
     reconcile: bool = True,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user_stateless),
 ):
     """Recover existing pending/successful UPI payment for a draft on page reload or Cash toggle."""
-    return payment_service.get_draft_payment_state(db, registration_draft_id, current_user, reconcile=reconcile)
+    return await payment_service.aget_draft_payment_state(registration_draft_id, current_user, reconcile=reconcile)
 
 
 @router.get("/api/payments/{payment_id}/status", response_model=CashfreePaymentResponse)
-@limiter.limit("300/minute")
-def get_payment_status(
+@limiter.limit(lambda: settings.PAYMENT_STATUS_RATE_LIMIT, key_func=get_payment_rate_limit_key)
+async def get_payment_status(
     payment_id: uuid.UUID,
     request: Request,
     reconcile: bool = True,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user_stateless),
 ):
     """Authorize staff ownership and return server-verified (reconciled) payment status."""
-    return payment_service.get_payment_status(db, payment_id, current_user, reconcile=reconcile)
+    return await payment_service.aget_payment_status(payment_id, current_user, reconcile=reconcile)
 
 
 @router.post("/api/payments/{payment_id}/reconcile", response_model=CashfreePaymentResponse)
-@limiter.limit("60/minute")
-def reconcile_payment_status(
+@limiter.limit(lambda: settings.PAYMENT_ADMIN_RATE_LIMIT, key_func=get_payment_rate_limit_key)
+async def reconcile_payment_status(
     payment_id: uuid.UUID,
     request: Request,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user_stateless),
 ):
     """Explicit server-side reconciliation against Cashfree API (never accepts client payment truth)."""
-    return payment_service.get_payment_status(db, payment_id, current_user, reconcile=True)
+    return await payment_service.aget_payment_status(payment_id, current_user, reconcile=True)
 
 
 @router.post("/api/payments/{payment_id}/cancel", response_model=CashfreePaymentResponse)
-@limiter.limit("60/minute")
-def cancel_pending_payment(
+@limiter.limit(lambda: settings.PAYMENT_ADMIN_RATE_LIMIT, key_func=get_payment_rate_limit_key)
+async def cancel_pending_payment(
     payment_id: uuid.UUID,
     request: Request,
     payload: CashfreeCancelRequest | None = None,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user_stateless),
 ):
     """Verify payment isn't already paid before terminating an active unpaid Cashfree order."""
     reason = payload.reason if payload and payload.reason else "Cancelled by staff"
-    return payment_service.cancel_pending_attempt(db, payment_id, reason, current_user)
+    return await payment_service.acancel_pending_attempt(payment_id, reason, current_user)
 
 
 @router.post("/api/payments/{payment_id}/refund", response_model=CashfreePaymentResponse)
-@limiter.limit("30/minute")
-def refund_payment(
+@limiter.limit("120/minute", key_func=get_payment_rate_limit_key)
+async def refund_payment(
     payment_id: uuid.UUID,
     payload: CashfreeRefundRequest,
     request: Request,
-    current_admin=Depends(require_admin),
-    db: Session = Depends(get_db),
+    current_admin=Depends(require_admin_stateless),
 ):
     """Admin only: initiate verified Cashfree refund (tracked as REFUND_PENDING until confirmed)."""
-    return payment_service.initiate_refund(db, payment_id, payload, current_admin)
+    return await payment_service.ainitiate_refund(payment_id, payload, current_admin)
 
 
 @router.post("/api/webhooks/cashfree")
 async def cashfree_webhook(
     request: Request,
-    db: Session = Depends(get_db),
+    background_tasks: BackgroundTasks,
 ):
     """
     Public Cashfree webhook receiver.
-    Authenticated strictly via HMAC-SHA256 verification on exact raw request bytes before JSON parsing.
+    Verifies HMAC-SHA256 signature in memory before acquiring a DB session, executes DB update
+    in threadpool, and offloads PDF/email/WhatsApp side effects to BackgroundTasks.
     """
     raw_body = await request.body()
-    return payment_service.process_cashfree_webhook(db, dict(request.headers), raw_body)
+    if len(raw_body) > 1048576:
+        raise HTTPException(status_code=413, detail="Webhook payload too large")
+    res, receipts, refunds, wa_events = await run_in_threadpool(
+        payment_service.process_cashfree_webhook_stateless,
+        dict(request.headers),
+        raw_body,
+    )
+    if receipts or refunds:
+        background_tasks.add_task(corporate_email_service.dispatch_corporate_email_batch, receipts, refunds)
+    if wa_events:
+        background_tasks.add_task(payment_service._dispatch_whatsapp_events_list, wa_events)
+    return res
 
 
 @router.post("/api/payments/patient-due/{patient_id}/order", response_model=CashfreePaymentResponse)
-@limiter.limit("120/minute")
-def create_or_get_patient_due_order(
+@limiter.limit(lambda: settings.PAYMENT_ORDER_RATE_LIMIT, key_func=get_payment_rate_limit_key)
+async def create_or_get_patient_due_order(
     patient_id: uuid.UUID,
     request: Request,
     payload: PatientDueOrderRequest | None = None,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user_stateless),
     idempotency_key: str | None = Depends(get_idempotency_key),
 ):
     """Create or reuse an active Cashfree UPI QR order for collecting an existing patient's dues."""
@@ -149,22 +165,21 @@ def create_or_get_patient_due_order(
         req_payload.model_dump(mode="json"), endpoint=f"POST:/api/payments/patient-due/{patient_id}/order"
     )
     idem_key = idempotency_key or f"cf-due-{patient_id}-{req_hash[:16]}"
-    return payment_service.create_or_reuse_patient_due_order(
-        db, patient_id, req_payload, current_user, idempotency_key=idem_key
+    return await payment_service.acreate_or_reuse_patient_due_order(
+        patient_id, req_payload, current_user, idempotency_key=idem_key
     )
 
 
 @router.get("/api/payments/patient-due/{patient_id}/status", response_model=PatientDueStatusResponse)
-@limiter.limit("240/minute")
-def get_patient_due_status(
+@limiter.limit(lambda: settings.PAYMENT_STATUS_RATE_LIMIT, key_func=get_payment_rate_limit_key)
+async def get_patient_due_status(
     patient_id: uuid.UUID,
     request: Request,
     reconcile: bool = True,
-    current_user=Depends(get_current_user),
-    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user_stateless),
 ):
     """Return patient's current due balance + reconciled active/successful Cashfree due QR session."""
-    return payment_service.get_patient_due_state(db, patient_id, current_user, reconcile=reconcile)
+    return await payment_service.aget_patient_due_state(patient_id, current_user, reconcile=reconcile)
 
 
 @router.post("/api/payments/patient-due/{patient_id}/settle", response_model=PatientDueSettleResponse)
@@ -342,13 +357,18 @@ def cancel_corporate_link(
 
 
 @router.post("/api/payments/corporate/links/{link_record_id}/refund", response_model=CorporatePaymentLinkResponse)
-@limiter.limit("30/minute")
-def refund_corporate_link(
+@limiter.limit("120/minute", key_func=get_payment_rate_limit_key)
+async def refund_corporate_link(
     link_record_id: uuid.UUID,
     payload: CashfreeRefundRequest,
     request: Request,
-    current_admin=Depends(require_admin),
-    db: Session = Depends(get_db),
+    background_tasks: BackgroundTasks,
+    current_admin=Depends(require_admin_stateless),
 ):
-    """Admin only: initiate Cashfree refund for a paid corporate payment link and rebalance invoice."""
-    return corporate_payment_link_service.initiate_corporate_refund(db, link_record_id, payload, current_admin)
+    """Admin only: initiate Cashfree refund for a paid corporate payment link without blocking on email I/O."""
+    resp, rc, rf = await corporate_payment_link_service.ainitiate_corporate_refund(
+        link_record_id, payload, current_admin
+    )
+    if rc or rf:
+        background_tasks.add_task(corporate_email_service.dispatch_corporate_email_batch, rc, rf)
+    return resp

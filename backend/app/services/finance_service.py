@@ -161,7 +161,6 @@ def get_dashboard_stats(db: Session) -> dict:
     import time
     from backend.app.core.redis_client import get_redis
     from backend.app.repositories.patient_repo import get_today_stats
-    from backend.app.repositories.attendance_repo import get_today_present_user_ids
     from backend.app.repositories.user_repo import count_active_staff
 
     today = date.today()
@@ -190,7 +189,6 @@ def get_dashboard_stats(db: Session) -> dict:
         month_start = today.replace(day=1)
 
         pl = get_profit_loss(db, month_start, today)
-        present_ids = get_today_present_user_ids(db)
         total_staff = count_active_staff(db)
 
         result = {
@@ -198,7 +196,7 @@ def get_dashboard_stats(db: Session) -> dict:
             "today_patients": today_stats["count"],
             "pending_reports": today_stats["pending"],
             "outstanding_due": today_stats["due"],
-            "staff_present": len(present_ids),
+            "staff_present": 0,
             "staff_total": total_staff,
             "monthly_revenue": pl["total_revenue"],
             "monthly_expenses": pl["total_expenses"],

@@ -69,108 +69,124 @@
       fill: var(--color-primary) !important;
     }
 
-    /* ── Biometric Face Enrollment Section ───────────────────────────── */
-    .face-enroll-card {
-      margin-top: 14px;
-      padding: 16px;
-      border: 1.5px solid var(--color-border);
-      border-radius: var(--radius-md);
-      background: var(--color-surface-subtle, rgba(148, 163, 184, 0.05));
+    /* Staff & Admin Directory Controls */
+    .role-subchip {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--color-ink-muted);
     }
-    .face-enroll-header {
+    .admin-security-panel {
+      margin-top: 12px;
+      padding: 14px 16px;
+      border: 1px solid var(--color-border);
+      border-left: 3px solid var(--color-ink);
+      border-radius: var(--radius-md);
+      background: var(--surface-elevated, var(--color-surface));
+    }
+    .admin-security-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--color-ink);
+      margin: 0 0 4px;
+    }
+    .admin-security-sub {
+      font-size: 12px;
+      color: var(--color-ink-muted);
+      margin: 0 0 12px;
+      line-height: 1.45;
+    }
+    .perm-toggle-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 13px;
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm);
+      background: var(--color-surface);
+      cursor: pointer;
+      margin-bottom: 12px;
+    }
+    .perm-toggle-card input[type="checkbox"] {
+      margin-top: 2px;
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      accent-color: var(--primary-action, #111827);
+    }
+    .perm-toggle-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--color-ink);
+      display: block;
+    }
+    .perm-toggle-hint {
+      font-size: 11.5px;
+      color: var(--color-ink-muted);
+      display: block;
+      margin-top: 2px;
+      line-height: 1.4;
+    }
+    .otp-action-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .otp-code-input {
+      width: 140px;
+      max-width: 100%;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.16em;
+      font-weight: 700;
+      text-align: center;
+    }
+    .role-readonly-banner {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      margin-bottom: 12px;
       flex-wrap: wrap;
-    }
-    .face-enroll-title {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-weight: 600;
-      font-size: 13.5px;
-      color: var(--color-ink);
-    }
-    .face-enroll-body {
-      display: grid;
-      grid-template-columns: 200px 1fr;
-      gap: 16px;
-      align-items: center;
-    }
-    @media (max-width: 600px) {
-      .face-enroll-body { grid-template-columns: 1fr; }
-    }
-    .face-viewport {
-      position: relative;
-      width: 200px;
-      height: 160px;
-      border-radius: var(--radius-md);
-      overflow: hidden;
-      background: #0b111e;
-      border: 1.5px solid var(--color-border);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 0 auto;
-    }
-    .face-viewport video,
-    .face-viewport img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: none;
-    }
-    .face-viewport video.mirror {
-      transform: scaleX(-1);
-    }
-    .face-placeholder {
-      text-align: center;
-      color: #94a3b8;
-      font-size: 12px;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-    }
-    .face-guide-oval {
-      position: absolute;
-      inset: 14px 36px;
-      border: 2px dashed rgba(96, 165, 250, 0.7);
-      border-radius: 50%;
-      pointer-events: none;
-      display: none;
-    }
-    .face-controls {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .face-btn-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .face-status-msg {
-      font-size: 12px;
-      line-height: 1.4;
-      color: var(--color-ink-muted);
-      padding: 8px 10px;
-      border-radius: var(--radius-sm);
-      background: var(--color-surface);
+      padding: 10px 14px;
+      margin-bottom: 14px;
       border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm);
+      background: var(--surface-elevated, var(--color-surface));
     }
-    .face-status-msg.is-success {
-      border-color: var(--color-success);
-      color: var(--color-success);
-      background: var(--color-success-tint);
+    .role-readonly-note {
+      font-size: 11.5px;
+      color: var(--color-ink-muted);
+      line-height: 1.35;
     }
-    .face-status-msg.is-error {
-      border-color: var(--color-error);
-      color: var(--color-error);
-      background: var(--color-error-tint);
+
+    #staff-modal .modal-body {
+      max-height: calc(100dvh - 170px);
+      overflow-y: auto;
+    }
+
+    @media (max-width: 640px) {
+      .filters-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .filters-bar .topbar-search {
+        min-width: 100% !important;
+        max-width: 100% !important;
+      }
+      .filters-bar .form-select {
+        flex: 1 1 135px;
+        min-width: 0 !important;
+      }
+      .otp-action-row .otp-code-input {
+        flex: 1 1 120px;
+        width: auto;
+      }
+      .otp-action-row .btn {
+        flex: 1 1 auto;
+      }
     }
   </style>
 </head>
@@ -193,22 +209,27 @@
     <main class="page-content">
       <div class="page-header">
         <div>
-          <h2 class="page-title">Manage Staff</h2>
-          <p class="page-subtitle">Add, edit, and manage staff accounts and credentials</p>
+          <h2 class="page-title">Manage Staff &amp; Admins</h2>
+          <p class="page-subtitle">Add, edit, and manage staff and administrator accounts and credentials</p>
         </div>
         <div class="page-actions">
           <button class="btn btn-primary" id="add-staff-btn">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            Add Staff
+            Add Account
           </button>
         </div>
       </div>
 
       <div class="filters-bar">
-        <div class="topbar-search" style="flex:1; min-width:150px; max-width:240px;">
+        <div class="topbar-search" style="flex:1; min-width:150px; max-width:260px;">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input type="text" id="search-staff" placeholder="Name or email…" autocomplete="off">
+          <input type="text" id="search-staff" placeholder="Name, email, or ID (ADM / STAFF)…" autocomplete="off">
         </div>
+        <select class="form-select" id="filter-role" style="height:36px;min-width:130px;font-size:13px">
+          <option value="">All Roles</option>
+          <option value="staff">Staff Only</option>
+          <option value="admin">Admins Only</option>
+        </select>
         <select class="form-select" id="filter-active" style="height:36px;min-width:130px;font-size:13px">
           <option value="">All Status</option>
           <option value="true">Active</option>
@@ -233,6 +254,29 @@
     <div class="modal-body">
       <form id="staff-form" novalidate>
         <input type="hidden" id="staff-id">
+
+        <!-- Role Indicator on Edit (Immutable) -->
+        <div class="role-readonly-banner" id="edit-role-banner" style="display:none">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span id="edit-role-badge" class="badge badge-neutral">Staff</span>
+            <span id="edit-code-badge" class="tabular fw-600 text-sm"></span>
+          </div>
+          <span class="role-readonly-note">Role is locked and cannot be upgraded or downgraded.</span>
+        </div>
+
+        <!-- Role Selection (Shown only when adding a new account) -->
+        <div class="form-row mb-3" id="create-role-row">
+          <div class="form-field">
+            <label class="form-label" for="staff-role">Account Role <span class="required">*</span></label>
+            <select class="form-select" id="staff-role">
+              <option value="staff">Staff</option>
+              <option value="admin">Admin</option>
+            </select>
+            <span class="form-hint" id="role-permission-note" style="display:none"></span>
+          </div>
+          <div class="form-field"></div>
+        </div>
+
         <div class="form-row mb-3">
           <div class="form-field">
             <label class="form-label" for="staff-name">Full Name <span class="required">*</span></label>
@@ -265,9 +309,38 @@
               <option value="own">Own Patients Only</option>
               <option value="all">All Patients</option>
             </select>
+            <span class="form-hint" id="staff-scope-hint" style="display:none">Administrators always have All Patients access.</span>
           </div>
         </div>
-        <!-- Status Row (Shown only on edit) -->
+
+        <!-- Admin-Specific Privilege & OTP Verification (Create with role=admin) -->
+        <div class="admin-security-panel" id="admin-create-options" style="display:none">
+          <div class="admin-security-title">Administrator Privileges &amp; Verification</div>
+          <p class="admin-security-sub">Creating an Admin generates a unique <strong>ADM</strong> ID, sends temporary login credentials by email, and requires OTP approval from your current Admin email.</p>
+
+          <label class="perm-toggle-card" for="staff-can-create-admins">
+            <input type="checkbox" id="staff-can-create-admins">
+            <span>
+              <span class="perm-toggle-title">Allow this admin to create new admin accounts</span>
+              <span class="perm-toggle-hint">When checked, this new administrator can register future Admin accounts (with OTP verification). Leave unchecked for standard admin operations only.</span>
+            </span>
+          </label>
+
+          <div id="admin-otp-panel">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <span style="font-size:12.5px;font-weight:700;color:var(--color-ink)">Current Admin OTP Verification <span class="required">*</span></span>
+              <span id="admin-otp-status" class="badge badge-neutral">Not Verified</span>
+            </div>
+            <div class="otp-action-row">
+              <button type="button" class="btn btn-sm btn-ghost" id="send-admin-otp-btn">Send OTP to My Email</button>
+              <input class="form-input otp-code-input" type="text" id="admin-create-otp" placeholder="6-digit OTP" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+              <button type="button" class="btn btn-sm btn-primary" id="verify-admin-otp-btn">Verify OTP</button>
+            </div>
+            <span class="form-hint" id="admin-otp-hint" style="display:block;margin-top:6px">Request an OTP sent to your registered admin email before registering this admin.</span>
+          </div>
+        </div>
+
+        <!-- Status & Admin Privilege Row (Shown only on edit) -->
         <div class="form-row mb-3" id="edit-status-row" style="display:none">
           <div class="form-field">
             <label class="form-label" for="staff-status">Account Status</label>
@@ -276,50 +349,15 @@
               <option value="false">Inactive (Blocked)</option>
             </select>
           </div>
-          <div class="form-field"></div>
-        </div>
-
-        <!-- Biometric Face Enrollment Section (Markify) -->
-        <div class="face-enroll-card" id="face-enroll-section">
-          <div class="face-enroll-header">
-            <div class="face-enroll-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
-              <span>Biometric Face Registration (Markify Attendance)</span>
-            </div>
-            <span class="badge badge-neutral" id="face-status-badge">Not Captured</span>
-          </div>
-
-          <div id="face-already-enrolled-banner" class="face-status-msg is-success" style="display:none; margin-bottom:10px;">
-            Biometric face template is already registered in Markify for attendance.
-          </div>
-
-          <div class="face-enroll-body" id="face-capture-controls-wrap">
-            <div class="face-viewport">
-              <video id="face-video" class="mirror" autoplay playsinline muted></video>
-              <img id="face-preview-img" alt="Captured face preview">
-              <div class="face-guide-oval" id="face-guide-oval"></div>
-              <div class="face-placeholder" id="face-placeholder">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                <span>Start camera or upload clear front-face photo</span>
-              </div>
-              <canvas id="face-canvas" style="display:none"></canvas>
-            </div>
-
-            <div class="face-controls">
-              <div class="face-btn-row">
-                <button type="button" class="btn btn-secondary btn-sm" id="face-start-cam-btn">Start Camera</button>
-                <button type="button" class="btn btn-primary btn-sm" id="face-capture-btn" style="display:none">Capture Photo</button>
-                <button type="button" class="btn btn-ghost btn-sm" id="face-retake-btn" style="display:none">Retake</button>
-                <label class="btn btn-ghost btn-sm" style="cursor:pointer; margin:0;">
-                  Upload Photo
-                  <input type="file" id="face-file-input" accept="image/jpeg,image/png,image/webp" style="display:none">
-                </label>
-                <button type="button" class="btn btn-secondary btn-sm" id="face-verify-btn" disabled>Verify Face</button>
-              </div>
-              <div class="face-status-msg" id="face-status-msg">
-                Optional during draft, recommended for attendance: capture a clear, well-lit front photo and click <strong>Verify Face</strong> before saving.
-              </div>
-            </div>
+          <div class="form-field" id="edit-admin-perm-wrap" style="display:none">
+            <label class="form-label">Admin Creation Permission</label>
+            <label class="perm-toggle-card" for="edit-can-create-admins" style="margin-bottom:0">
+              <input type="checkbox" id="edit-can-create-admins">
+              <span>
+                <span class="perm-toggle-title">Can create new admins</span>
+                <span class="perm-toggle-hint">Allow registering future Admin accounts</span>
+              </span>
+            </label>
           </div>
         </div>
       </form>
@@ -342,7 +380,8 @@
 <script src="/assets/js/shell.js"></script>
 <script>
 (async function() {
-  await Shell.init({ role: 'admin', pageTitle: 'Staff' });
+  const currentUser = await Shell.init({ role: 'admin', pageTitle: 'Staff & Admins' });
+  const canCreateAdmins = Boolean(currentUser && currentUser.can_create_admins);
 
   // Initialize Flatpickr Custom Date Picker for DOB
   if (typeof flatpickr !== 'undefined') {
@@ -354,216 +393,133 @@
   }
 
   let editingId = null;
+  let editingRole = 'staff';
   let editingStaffCode = null;
-  let editingFaceRegistered = false;
-  let faceStream = null;
-  let capturedFaceBase64 = null;
-  let faceVerified = false;
+  let adminVerificationToken = null;
+  let otpCooldownTimer = null;
 
-  const videoEl      = document.getElementById('face-video');
-  const previewImg   = document.getElementById('face-preview-img');
-  const canvasEl     = document.getElementById('face-canvas');
-  const guideOval    = document.getElementById('face-guide-oval');
-  const placeholder  = document.getElementById('face-placeholder');
-  const startCamBtn  = document.getElementById('face-start-cam-btn');
-  const captureBtn   = document.getElementById('face-capture-btn');
-  const retakeBtn    = document.getElementById('face-retake-btn');
-  const fileInputEl  = document.getElementById('face-file-input');
-  const verifyBtn    = document.getElementById('face-verify-btn');
-  const statusBadge  = document.getElementById('face-status-badge');
-  const statusMsgEl  = document.getElementById('face-status-msg');
-  const enrolledBanner = document.getElementById('face-already-enrolled-banner');
-
-  function stopCamera() {
-    if (faceStream) {
-      faceStream.getTracks().forEach(t => t.stop());
-      faceStream = null;
+  function resetAdminOtpState() {
+    adminVerificationToken = null;
+    const otpInput = document.getElementById('admin-create-otp');
+    const statusEl = document.getElementById('admin-otp-status');
+    const hintEl = document.getElementById('admin-otp-hint');
+    if (otpInput) otpInput.value = '';
+    if (statusEl) {
+      statusEl.className = 'badge badge-neutral';
+      statusEl.textContent = 'Not Verified';
     }
-    if (videoEl) {
-      videoEl.srcObject = null;
-      videoEl.style.display = 'none';
+    if (hintEl) {
+      hintEl.textContent = 'Request an OTP sent to your registered admin email before registering this admin.';
     }
-    if (guideOval) guideOval.style.display = 'none';
-  }
-  window.stopStaffFaceCamera = stopCamera;
-
-  function setFaceStatus(badgeText, badgeCls, msgText, msgType = '') {
-    statusBadge.className = `badge ${badgeCls}`;
-    statusBadge.textContent = badgeText;
-    statusMsgEl.className = `face-status-msg${msgType ? ' ' + msgType : ''}`;
-    statusMsgEl.innerHTML = msgText;
   }
 
-  function resetFaceCapture({ alreadyEnrolled = false } = {}) {
-    stopCamera();
-    capturedFaceBase64 = null;
-    faceVerified = false;
-    previewImg.style.display = 'none';
-    previewImg.src = '';
-    placeholder.style.display = 'flex';
-    startCamBtn.style.display = '';
-    startCamBtn.textContent = 'Start Camera';
-    captureBtn.style.display = 'none';
-    retakeBtn.style.display = 'none';
+  function syncRoleUI() {
+    const roleVal = document.getElementById('staff-role').value;
+    const isAdminCreate = !editingId && roleVal === 'admin';
+    const scopeEl = document.getElementById('staff-scope');
+    const scopeHint = document.getElementById('staff-scope-hint');
+    const adminOptions = document.getElementById('admin-create-options');
+    const saveBtn = document.getElementById('staff-save-btn');
+
+    adminOptions.style.display = isAdminCreate ? '' : 'none';
+    if (isAdminCreate) {
+      scopeEl.value = 'all';
+      scopeEl.disabled = true;
+      scopeHint.style.display = 'block';
+      saveBtn.textContent = 'Save Admin Account';
+    } else if (!editingId) {
+      scopeEl.disabled = false;
+      scopeHint.style.display = 'none';
+      saveBtn.textContent = 'Save Staff Member';
+    }
+  }
+
+  function startOtpCooldown(seconds = 60) {
+    const btn = document.getElementById('send-admin-otp-btn');
+    if (otpCooldownTimer) clearInterval(otpCooldownTimer);
+    let rem = seconds;
+    btn.disabled = true;
+    btn.textContent = `Resend (${rem}s)`;
+    otpCooldownTimer = setInterval(() => {
+      rem -= 1;
+      if (rem <= 0) {
+        clearInterval(otpCooldownTimer);
+        otpCooldownTimer = null;
+        btn.disabled = false;
+        btn.textContent = 'Send OTP to My Email';
+      } else {
+        btn.textContent = `Resend (${rem}s)`;
+      }
+    }, 1000);
+  }
+
+  async function verifyAdminOtpCode(otpVal) {
+    const verifyBtn = document.getElementById('verify-admin-otp-btn');
+    const statusEl = document.getElementById('admin-otp-status');
     verifyBtn.disabled = true;
-    fileInputEl.value = '';
-    enrolledBanner.style.display = alreadyEnrolled ? '' : 'none';
-    if (alreadyEnrolled) {
-      setFaceStatus('Enrolled', 'badge-success', 'Face is already registered in Markify. You can optionally capture a photo if re-enrolling.');
-    } else {
-      setFaceStatus('Not Captured', 'badge-neutral', 'Capture a clear, well-lit front photo and click <strong>Verify Face</strong> before saving.');
-    }
-  }
-
-  startCamBtn.addEventListener('click', async () => {
-    if (faceStream) {
-      stopCamera();
-      startCamBtn.textContent = 'Start Camera';
-      captureBtn.style.display = 'none';
-      if (!capturedFaceBase64) placeholder.style.display = 'flex';
-      return;
-    }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      Toast.show('Camera API unavailable in this browser. Please upload a photo instead.', 'warning');
-      return;
-    }
+    verifyBtn.textContent = 'Verifying…';
     try {
-      faceStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-        audio: false,
-      });
-      videoEl.srcObject = faceStream;
-      videoEl.style.display = 'block';
-      previewImg.style.display = 'none';
-      placeholder.style.display = 'none';
-      guideOval.style.display = 'block';
-      captureBtn.style.display = '';
-      retakeBtn.style.display = 'none';
-      startCamBtn.textContent = 'Stop Camera';
-      setFaceStatus('Camera Active', 'badge-info', 'Align face inside the oval guide and click <strong>Capture Photo</strong>.');
+      const res = await API.post('/api/v1/staff/admin-otp/verify', { otp: otpVal });
+      adminVerificationToken = res.verification_token;
+      statusEl.className = 'badge badge-success';
+      statusEl.textContent = 'Verified';
+      Toast.show('Admin OTP verified', 'success');
+      return adminVerificationToken;
     } catch (err) {
-      Toast.show('Could not access camera: ' + (err.message || 'Permission denied'), 'error');
-    }
-  });
-
-  captureBtn.addEventListener('click', () => {
-    if (!videoEl.videoWidth || !videoEl.videoHeight) {
-      Toast.show('Camera is still warming up. Please try again.', 'warning');
-      return;
-    }
-    canvasEl.width = videoEl.videoWidth;
-    canvasEl.height = videoEl.videoHeight;
-    const ctx = canvasEl.getContext('2d');
-    ctx.translate(canvasEl.width, 0);
-    ctx.scale(-1, 1);
-    ctx.drawImage(videoEl, 0, 0, canvasEl.width, canvasEl.height);
-    capturedFaceBase64 = canvasEl.toDataURL('image/jpeg', 0.92);
-    faceVerified = false;
-    stopCamera();
-    previewImg.src = capturedFaceBase64;
-    previewImg.style.display = 'block';
-    placeholder.style.display = 'none';
-    captureBtn.style.display = 'none';
-    retakeBtn.style.display = '';
-    startCamBtn.style.display = 'none';
-    verifyBtn.disabled = false;
-    setFaceStatus('Captured', 'badge-warning', 'Photo captured! Click <strong>Verify Face</strong> to validate liveness & uniqueness.');
-  });
-
-  retakeBtn.addEventListener('click', () => {
-    resetFaceCapture({ alreadyEnrolled: editingFaceRegistered });
-    startCamBtn.click();
-  });
-
-  fileInputEl.addEventListener('change', (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      Toast.show('Image size must be under 5 MB', 'error');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 800;
-        let w = img.width, h = img.height;
-        if (w > maxDim || h > maxDim) {
-          const ratio = Math.min(maxDim / w, maxDim / h);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-        }
-        canvasEl.width = w;
-        canvasEl.height = h;
-        const ctx = canvasEl.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        capturedFaceBase64 = canvasEl.toDataURL('image/jpeg', 0.92);
-        faceVerified = false;
-        stopCamera();
-        previewImg.src = capturedFaceBase64;
-        previewImg.style.display = 'block';
-        placeholder.style.display = 'none';
-        captureBtn.style.display = 'none';
-        retakeBtn.style.display = '';
-        startCamBtn.style.display = '';
-        startCamBtn.textContent = 'Use Camera';
-        verifyBtn.disabled = false;
-        setFaceStatus('Uploaded', 'badge-warning', 'Photo ready. Click <strong>Verify Face</strong> to validate before saving.');
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
-
-  verifyBtn.addEventListener('click', async () => {
-    if (!capturedFaceBase64) return;
-    verifyBtn.setAttribute('aria-busy', 'true');
-    verifyBtn.disabled = true;
-    const origText = verifyBtn.innerHTML;
-    verifyBtn.innerHTML = `<span class="btn-loading-spinner"></span> Verifying...`;
-    try {
-      const res = await API.post('/api/pathlab-attendance/staff/verify-face', { image: capturedFaceBase64 }, { silent: true });
-      faceVerified = true;
-      setFaceStatus('Verified', 'badge-success', escapeHtml(res.message || 'Face verified successfully and ready to register.'), 'is-success');
-      Toast.show(res.message || 'Face verified successfully', 'success');
-    } catch (err) {
-      faceVerified = false;
-      const errMsg = err.message || 'Face verification failed';
-      setFaceStatus('Failed', 'badge-error', escapeHtml(errMsg), 'is-error');
-      Toast.show(errMsg, 'error');
+      adminVerificationToken = null;
+      statusEl.className = 'badge badge-error';
+      statusEl.textContent = 'Invalid OTP';
+      throw err;
     } finally {
-      verifyBtn.removeAttribute('aria-busy');
       verifyBtn.disabled = false;
-      verifyBtn.innerHTML = origText;
+      verifyBtn.textContent = 'Verify OTP';
     }
-  });
+  }
 
-  // ── Staff Table ───────────────────────────────────────────────────────────
+  // ── Directory Table (Staff + Admins) ──────────────────────────────────────
   const table = new DataTable({
     containerId: 'staff-table-container',
     columns: [
-      { key: null,               label: 'S.No.',          width: '60px',  render: (_, __, idx) => `<span class="tabular">${idx}</span>` },
-      { key: 'staff_code',       label: 'Staff ID',       width: '110px', render: v => v ? `<span class="tabular fw-600 text-primary">${escapeHtml(v)}</span>` : '—' },
-      { key: 'name',             label: 'Name',           render: (v, row) => `<div class="fw-600">${escapeHtml(v)}</div><div class="text-xs text-muted">${escapeHtml(row.email||'')}</div>` },
-      { key: 'mobile',           label: 'Mobile',         width: '120px' },
-      { key: 'aadhar_last4',     label: 'Aadhar',         width: '125px', render: v => v ? `XXXX-XXXX-${escapeHtml(v)}` : '—' },
-      { key: 'face_registered',  label: 'Biometric',      width: '115px', render: v => v ? `<span class="badge badge-success"><span class="badge-dot"></span>Enrolled</span>` : `<span class="badge badge-neutral">Pending</span>` },
-      { key: 'is_active',        label: 'Status',         width: '105px', render: v => v ? `<span class="badge badge-success">Active</span>` : `<span class="badge badge-neutral">Inactive</span>` },
-      { key: 'view_scope',       label: 'Scope',          width: '105px', render: v => v === 'all' ? 'All Patients' : 'Own Only' },
-      { key: null,               label: 'Actions',        width: '220px', render: (_, row) => `
-        <div style="display:flex;gap:5px;flex-wrap:wrap">
-          <button class="btn btn-sm btn-ghost js-edit-staff" data-id="${escapeHtml(String(row.id))}">Edit</button>
-          ${!row.face_registered ? `<button class="btn btn-sm btn-secondary js-verify-face-staff" data-id="${escapeHtml(String(row.id))}">Verify Face</button>` : ''}
-          ${row.is_active ? `<button class="btn btn-sm btn-danger js-deactivate-staff" data-id="${escapeHtml(String(row.id))}" data-name="${escapeHtml(row.name || '')}">Deactivate</button>` : ''}
-        </div>
-      ` },
+      { key: null,               label: 'S.No.',     width: '56px',  render: (_, __, idx) => `<span class="tabular">${idx}</span>` },
+      { key: 'staff_code',       label: 'Member ID', width: '115px', render: v => v ? `<span class="tabular fw-600 text-primary">${escapeHtml(v)}</span>` : '—' },
+      { key: 'role',             label: 'Role',      width: '125px', render: (v, row) => {
+          const isAdmin = String(v).toLowerCase() === 'admin';
+          const badge = isAdmin
+            ? `<span class="badge badge-info">Admin</span>`
+            : `<span class="badge badge-neutral">Staff</span>`;
+          const permChip = isAdmin && row.can_create_admins
+            ? `<div><span class="role-subchip">Can Create Admins</span></div>`
+            : '';
+          return `${badge}${permChip}`;
+      }},
+      { key: 'name',             label: 'Name',      render: (v, row) => `<div class="fw-600">${escapeHtml(v)}</div><div class="text-xs text-muted">${escapeHtml(row.email||'')}</div>` },
+      { key: 'mobile',           label: 'Mobile',    width: '115px' },
+      { key: 'aadhar_last4',     label: 'Aadhar',    width: '125px', render: v => v ? `XXXX-XXXX-${escapeHtml(v)}` : '—' },
+      { key: 'is_active',        label: 'Status',    width: '100px', render: v => v ? `<span class="badge badge-success">Active</span>` : `<span class="badge badge-neutral">Inactive</span>` },
+      { key: 'view_scope',       label: 'Scope',     width: '105px', render: (v, row) => (String(row.role).toLowerCase() === 'admin' || v === 'all') ? 'All Patients' : 'Own Only' },
+      { key: null,               label: 'Actions',   width: '175px', render: (_, row) => {
+          const isSelf = currentUser && String(row.id) === String(currentUser.id);
+          const isProtectedSuperAdmin = String(row.role).toLowerCase() === 'admin' && Boolean(row.can_create_admins) && !canCreateAdmins && !isSelf;
+          return `
+            <div style="display:flex;gap:5px;flex-wrap:wrap">
+              ${!isProtectedSuperAdmin ? `<button class="btn btn-sm btn-ghost js-edit-staff" data-id="${escapeHtml(String(row.id))}">Edit</button>` : '<span class="text-xs text-muted">Protected</span>'}
+              ${row.is_active && !isSelf && !isProtectedSuperAdmin ? `<button class="btn btn-sm btn-danger js-deactivate-staff" data-id="${escapeHtml(String(row.id))}" data-name="${escapeHtml(row.name || '')}">Deactivate</button>` : ''}
+            </div>
+          `;
+      }},
     ],
     fetchFn: async (params, options = {}) => {
-      const qs = new URLSearchParams({ page: params.page, page_size: params.page_size, ...(params.q && {q:params.q}), ...(params.is_active !== undefined && params.is_active !== '' && {is_active:params.is_active}) });
+      const qs = new URLSearchParams({
+        page: params.page,
+        page_size: params.page_size,
+        ...(params.q && { q: params.q }),
+        ...(params.role && { role: params.role }),
+        ...(params.is_active !== undefined && params.is_active !== '' && { is_active: params.is_active }),
+      });
       return await API.get(`/api/v1/staff?${qs}`, { skipBackgroundRefresh: typeof options !== 'undefined' ? options.silent : false });
     },
     pageSize: 20,
-    emptyMessage: 'No staff members found',
+    emptyMessage: 'No staff or admin accounts found',
   });
   table.load();
 
@@ -573,54 +529,139 @@
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => { table.setFilter('q', e.target.value); table.load(); }, 400);
   });
+  document.getElementById('filter-role').addEventListener('change', e => { table.setFilter('role', e.target.value); table.load(); });
   document.getElementById('filter-active').addEventListener('change', e => { table.setFilter('is_active', e.target.value); table.load(); });
 
-  // ── Add Staff ─────────────────────────────────────────────────────────────
+  // ── Role Selector + Admin OTP Handlers ────────────────────────────────────
+  document.getElementById('staff-role').addEventListener('change', () => {
+    resetAdminOtpState();
+    syncRoleUI();
+  });
+
+  document.getElementById('admin-create-otp').addEventListener('input', () => {
+    if (adminVerificationToken) {
+      adminVerificationToken = null;
+      const statusEl = document.getElementById('admin-otp-status');
+      statusEl.className = 'badge badge-neutral';
+      statusEl.textContent = 'Not Verified';
+    }
+  });
+
+  document.getElementById('send-admin-otp-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('send-admin-otp-btn');
+    btn.disabled = true;
+    btn.textContent = 'Sending…';
+    try {
+      const res = await API.post('/api/v1/staff/admin-otp/request', {});
+      document.getElementById('admin-otp-hint').textContent = res.message || 'OTP sent to your registered admin email.';
+      Toast.show(res.message || 'OTP sent to your admin email', 'success');
+      startOtpCooldown(60);
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = 'Send OTP to My Email';
+      Toast.show(err.message || 'Failed to send OTP', 'error');
+    }
+  });
+
+  document.getElementById('verify-admin-otp-btn').addEventListener('click', async () => {
+    const otpVal = document.getElementById('admin-create-otp').value.trim();
+    if (!/^\d{6}$/.test(otpVal)) {
+      Toast.show('Enter the 6-digit OTP sent to your admin email', 'warning');
+      return;
+    }
+    try {
+      await verifyAdminOtpCode(otpVal);
+    } catch (err) {
+      Toast.show(err.message || 'OTP verification failed', 'error');
+    }
+  });
+
+  // ── Add Account ───────────────────────────────────────────────────────────
   document.getElementById('add-staff-btn').addEventListener('click', () => {
     editingId = null;
+    editingRole = 'staff';
     editingStaffCode = null;
-    editingFaceRegistered = false;
-    document.getElementById('staff-modal-title').textContent = 'Add Staff Member';
+    document.getElementById('staff-modal-title').textContent = 'Add Staff / Admin Account';
     document.getElementById('staff-form').reset();
     document.getElementById('staff-id').value = '';
     document.getElementById('staff-aadhar').placeholder = '12-digit Aadhar';
-    document.getElementById('edit-status-row').style.display = 'none';
     document.getElementById('staff-email').disabled = false;
-    resetFaceCapture({ alreadyEnrolled: false });
+
+    document.getElementById('edit-role-banner').style.display = 'none';
+    document.getElementById('create-role-row').style.display = '';
+    document.getElementById('edit-status-row').style.display = 'none';
+    document.getElementById('edit-admin-perm-wrap').style.display = 'none';
+
+    const roleSelect = document.getElementById('staff-role');
+    const adminOpt = roleSelect.querySelector('option[value="admin"]');
+    const permNote = document.getElementById('role-permission-note');
+    roleSelect.value = 'staff';
+    if (adminOpt) adminOpt.disabled = !canCreateAdmins;
+    if (!canCreateAdmins) {
+      permNote.style.display = 'block';
+      permNote.textContent = 'Your admin account does not have permission to create other admins.';
+    } else {
+      permNote.style.display = 'none';
+      permNote.textContent = '';
+    }
+
+    resetAdminOtpState();
+    syncRoleUI();
     Modal.open('staff-modal');
   });
 
-  window.openEdit = async function(id, focusFace = false) {
+  window.openEdit = async function(id) {
     editingId = id;
+    editingRole = 'staff';
     editingStaffCode = null;
-    editingFaceRegistered = false;
-    document.getElementById('staff-modal-title').textContent = focusFace ? 'Verify & Enroll Staff Face' : 'Edit Staff Member';
+    resetAdminOtpState();
+
+    document.getElementById('staff-modal-title').textContent = 'Edit Account';
+    document.getElementById('create-role-row').style.display = 'none';
+    document.getElementById('admin-create-options').style.display = 'none';
+    document.getElementById('edit-role-banner').style.display = 'flex';
     document.getElementById('edit-status-row').style.display = '';
-    document.getElementById('staff-email').disabled = true; // Email cannot be changed during edit
-    resetFaceCapture({ alreadyEnrolled: false });
+    document.getElementById('staff-email').disabled = true;
+    document.getElementById('staff-save-btn').textContent = 'Save Changes';
+
     Modal.open('staff-modal');
     try {
       const s = await API.get(`/api/v1/staff/${id}`, { cache: false });
       editingStaffCode = s.staff_code || null;
-      editingFaceRegistered = !!s.face_registered;
+      editingRole = String(s.role || 'staff').toLowerCase();
+      const isAdminRow = editingRole === 'admin';
+      const isSelf = currentUser && String(s.id) === String(currentUser.id);
+
+      const roleBadge = document.getElementById('edit-role-badge');
+      roleBadge.className = isAdminRow ? 'badge badge-info' : 'badge badge-neutral';
+      roleBadge.textContent = isAdminRow ? 'Admin' : 'Staff';
+      document.getElementById('edit-code-badge').textContent = s.staff_code || '';
+
       document.getElementById('staff-name').value   = s.name || '';
       document.getElementById('staff-email').value  = s.email || '';
       document.getElementById('staff-mobile').value = s.mobile || '';
-      document.getElementById('staff-dob').value    = s.dob ? s.dob.substring(0,10) : '';
-      document.getElementById('staff-scope').value  = s.view_scope || 'own';
+      document.getElementById('staff-dob').value    = s.dob ? s.dob.substring(0, 10) : '';
+      document.getElementById('staff-scope').value  = isAdminRow ? 'all' : (s.view_scope || 'own');
+      document.getElementById('staff-scope').disabled = isAdminRow;
+      document.getElementById('staff-scope-hint').style.display = isAdminRow ? 'block' : 'none';
       document.getElementById('staff-status').value = s.is_active ? 'true' : 'false';
+      document.getElementById('staff-status').disabled = isSelf;
       document.getElementById('staff-aadhar').value = '';
-      document.getElementById('staff-aadhar').placeholder = s.aadhar_last4 ? `Ends in ${s.aadhar_last4} (enter 12 digits if enrolling face)` : '12-digit Aadhar';
-      resetFaceCapture({ alreadyEnrolled: editingFaceRegistered });
-      if (focusFace) {
-        const faceCard = document.getElementById('face-enroll-section');
-        if (faceCard) {
-          faceCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          faceCard.style.borderColor = 'var(--color-primary)';
-        }
-        startCamBtn.focus();
+      document.getElementById('staff-aadhar').placeholder = s.aadhar_last4 ? `Ends in ${s.aadhar_last4} (leave blank to keep)` : '12-digit Aadhar';
+
+      const permWrap = document.getElementById('edit-admin-perm-wrap');
+      const permCheck = document.getElementById('edit-can-create-admins');
+      if (isAdminRow && canCreateAdmins && !isSelf) {
+        permWrap.style.display = '';
+        permCheck.checked = Boolean(s.can_create_admins);
+      } else {
+        permWrap.style.display = 'none';
+        permCheck.checked = false;
       }
-    } catch { Toast.show('Failed to load staff data', 'error'); stopCamera(); Modal.close('staff-modal'); }
+    } catch (err) {
+      Toast.show(err.message || 'Failed to load account data', 'error');
+      Modal.close('staff-modal');
+    }
   };
 
   document.getElementById('staff-save-btn').addEventListener('click', async () => {
@@ -630,75 +671,70 @@
     const dob    = document.getElementById('staff-dob').value;
     const aadhar = document.getElementById('staff-aadhar').value.trim();
     const scope  = document.getElementById('staff-scope').value;
+    const roleVal = editingId ? editingRole : document.getElementById('staff-role').value;
 
     if (!name || !email || !mobile || !dob) { Toast.show('Please fill all required fields', 'warning'); return; }
     if (!/^[6-9]\d{9}$/.test(mobile)) { Toast.show('Enter a valid 10-digit Indian mobile number', 'error'); return; }
     if (!editingId && (!aadhar || !/^\d{12}$/.test(aadhar))) { Toast.show('Aadhar must be exactly 12 digits', 'error'); return; }
     if (editingId && aadhar && !/^\d{12}$/.test(aadhar)) { Toast.show('Aadhar must be exactly 12 digits', 'error'); return; }
-    if (editingId && capturedFaceBase64 && !editingFaceRegistered && !aadhar) {
-      Toast.show('Please enter the 12-digit Aadhar number to complete Markify biometric enrollment.', 'warning');
+
+    const isAdminCreate = !editingId && roleVal === 'admin';
+    if (isAdminCreate && !canCreateAdmins) {
+      Toast.show('You are not authorized to create admin accounts', 'error');
       return;
     }
 
     const btn = document.getElementById('staff-save-btn');
-    btn.setAttribute('aria-busy','true');
+    const idleLabel = editingId ? 'Save Changes' : (isAdminCreate ? 'Save Admin Account' : 'Save Staff Member');
+    btn.setAttribute('aria-busy', 'true');
     btn.disabled = true;
     btn.innerHTML = `<span class="btn-loading-spinner"></span> Saving...`;
 
     try {
-      const payload = { name, email, mobile, dob, view_scope: scope };
-      if (aadhar) payload.aadhar = aadhar;
-      if (editingId) {
-        payload.is_active = document.getElementById('staff-status').value === 'true';
+      if (isAdminCreate && !adminVerificationToken) {
+        const otpVal = document.getElementById('admin-create-otp').value.trim();
+        if (!/^\d{6}$/.test(otpVal)) {
+          Toast.show('Request and verify the 6-digit OTP from your admin email first', 'warning');
+          return;
+        }
+        await verifyAdminOtpCode(otpVal);
       }
+
+      const payload = {
+        name,
+        email,
+        mobile,
+        dob,
+        view_scope: roleVal === 'admin' ? 'all' : scope,
+      };
+      if (aadhar) payload.aadhar = aadhar;
 
       let savedStaff = null;
       if (editingId) {
+        payload.is_active = document.getElementById('staff-status').value === 'true';
+        const permWrap = document.getElementById('edit-admin-perm-wrap');
+        if (permWrap.style.display !== 'none') {
+          payload.can_create_admins = document.getElementById('edit-can-create-admins').checked;
+        }
         savedStaff = await API.patch(`/api/v1/staff/${editingId}`, payload);
       } else {
-        savedStaff = await API.post('/api/v1/staff', payload);
-      }
-
-      const staffId = savedStaff?.id || editingId;
-      const empCode = savedStaff?.staff_code || editingStaffCode;
-
-      if (capturedFaceBase64 && (!editingId || !editingFaceRegistered)) {
-        btn.innerHTML = `<span class="btn-loading-spinner"></span> Enrolling Face...`;
-        try {
-          await API.post('/api/pathlab-attendance/staff', {
-            pathlab_staff_id: staffId,
-            name,
-            employee_code: empCode,
-            dob,
-            role: scope === 'all' ? 'SENIOR_STAFF' : 'STAFF',
-            aadhaar: aadhar,
-            contact: mobile,
-            email,
-            salary: 0,
-            image: capturedFaceBase64,
-          }, { silent: true });
-          Toast.show(
-            editingId
-              ? 'Staff updated & biometric face enrolled in Markify!'
-              : `Staff created (${empCode}) & face registered in Markify!`,
-            'success'
-          );
-        } catch (markifyErr) {
-          Toast.show(
-            `${editingId ? 'Staff updated' : `Staff created (${empCode})`}, but Markify face registration failed: ${markifyErr.message || 'Biometric error'}`,
-            'warning'
-          );
+        payload.role = roleVal;
+        if (isAdminCreate) {
+          payload.can_create_admins = document.getElementById('staff-can-create-admins').checked;
+          payload.admin_verification_token = adminVerificationToken;
         }
-      } else {
-        Toast.show(
-          editingId
-            ? 'Staff member updated'
-            : `Staff member created (${empCode || 'New'}). Credentials have been emailed.`,
-          'success'
-        );
+        savedStaff = await API.post('/api/v1/staff', payload);
+        resetAdminOtpState();
       }
 
-      stopCamera();
+      const empCode = savedStaff?.staff_code || editingStaffCode;
+      Toast.show(
+        editingId
+          ? 'Account updated'
+          : `${roleVal === 'admin' ? 'Admin' : 'Staff'} account created (${empCode || 'New'}). Credentials have been emailed.`,
+        'success'
+      );
+
       Modal.close('staff-modal');
       table.refresh();
     } catch (err) {
@@ -706,39 +742,32 @@
     } finally {
       btn.removeAttribute('aria-busy');
       btn.disabled = false;
-      btn.innerHTML = 'Save Staff Member';
+      btn.innerHTML = idleLabel;
     }
   });
 
   function closeStaffModal() {
-    stopCamera();
     Modal.close('staff-modal');
   }
   document.getElementById('staff-cancel-btn').addEventListener('click', closeStaffModal);
   document.getElementById('staff-modal-close').addEventListener('click', closeStaffModal);
-  document.getElementById('staff-modal').addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'staff-modal') stopCamera();
-  });
-  window.addEventListener('beforeunload', stopCamera);
 
   document.getElementById('staff-table-container').addEventListener('click', (e) => {
     const editBtn = e.target.closest('.js-edit-staff');
-    if (editBtn) { openEdit(editBtn.dataset.id, false); return; }
-    const faceBtn = e.target.closest('.js-verify-face-staff');
-    if (faceBtn) { openEdit(faceBtn.dataset.id, true); return; }
+    if (editBtn) { openEdit(editBtn.dataset.id); return; }
     const deactBtn = e.target.closest('.js-deactivate-staff');
     if (deactBtn) { deactivateStaff(deactBtn.dataset.id, deactBtn.dataset.name || ''); }
   });
 
   // ── Deactivate ────────────────────────────────────────────────────────────
   window.deactivateStaff = async function(id, name) {
-    const ok = await Modal.confirm('Deactivate Staff', `Deactivate ${escapeHtml(name)}? They will lose access immediately. Their historical records remain intact.`, { confirmText: 'Deactivate', danger: true });
+    const ok = await Modal.confirm('Deactivate Account', `Deactivate ${escapeHtml(name)}? They will lose access immediately. Their historical records remain intact.`, { confirmText: 'Deactivate', danger: true });
     if (!ok) return;
     try {
       await API.patch(`/api/v1/staff/${id}`, { is_active: false });
       Toast.show(`${name} deactivated`, 'success');
       table.refresh();
-    } catch { Toast.show('Failed to deactivate', 'error'); }
+    } catch (err) { Toast.show(err.message || 'Failed to deactivate', 'error'); }
   };
 })();
 </script>

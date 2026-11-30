@@ -1,7 +1,5 @@
 """Models package — import all for SQLAlchemy metadata registration."""
 from backend.app.models.user import User, RoleEnum, ViewScopeEnum
-from backend.app.models.face_embedding import FaceEmbedding
-from backend.app.models.attendance_event import AttendanceEvent, EventTypeEnum, AttendanceSourceEnum
 from backend.app.models.patient import Patient, GenderEnum, CollectionTypeEnum, PatientStatusEnum
 from backend.app.models.patient_test import PatientTest
 from backend.app.models.test import Test
@@ -33,6 +31,7 @@ from backend.app.models.corporate_billing import (
 from backend.app.models.reliability import (
     YearlyPatientCounter,
     YearlyStaffCounter,
+    YearlyAdminCounter,
     IdempotencyRecord,
     AuditOutbox,
     BackgroundJob,
@@ -46,8 +45,6 @@ from backend.app.models.payment import (
 
 __all__ = [
     "User", "RoleEnum", "ViewScopeEnum",
-    "FaceEmbedding",
-    "AttendanceEvent", "EventTypeEnum", "AttendanceSourceEnum",
     "Patient", "GenderEnum", "CollectionTypeEnum", "PatientStatusEnum",
     "PatientTest",
     "Test",
@@ -76,6 +73,7 @@ __all__ = [
     "CorporatePaymentLink",
     "YearlyPatientCounter",
     "YearlyStaffCounter",
+    "YearlyAdminCounter",
     "IdempotencyRecord",
     "AuditOutbox",
     "BackgroundJob",

@@ -300,7 +300,7 @@
               <div class="form-field">
                 <label class="form-label" for="new-pw">New Password <span class="required">*</span></label>
                 <div class="pw-input-wrap">
-                  <input class="form-input" type="password" id="new-pw" placeholder="Min 12 chars, letter + digit" autocomplete="new-password">
+                  <input class="form-input" type="password" id="new-pw" minlength="6" maxlength="15" placeholder="6 to 15 characters" autocomplete="new-password">
                   <button type="button" class="password-toggle-btn" data-target="new-pw" aria-label="Show password">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                   </button>
@@ -313,7 +313,7 @@
                   <span class="pw-seg"></span>
                 </div>
                 <div class="pw-strength-row">
-                  <span>Use 6+ chars with letters &amp; digits</span>
+                  <span>6–15 characters (any letters, digits, or symbols)</span>
                   <strong id="pw-strength-label">Enter a password</strong>
                 </div>
               </div>
@@ -321,7 +321,7 @@
               <div class="form-field">
                 <label class="form-label" for="confirm-pw">Confirm New Password <span class="required">*</span></label>
                 <div class="pw-input-wrap">
-                  <input class="form-input" type="password" id="confirm-pw" placeholder="Repeat new password" autocomplete="new-password">
+                  <input class="form-input" type="password" id="confirm-pw" minlength="6" maxlength="15" placeholder="Repeat new password" autocomplete="new-password">
                   <button type="button" class="password-toggle-btn" data-target="confirm-pw" aria-label="Show password">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                   </button>
@@ -564,12 +564,8 @@
     if (method === 'otp' && !otpCode) { Toast.show('OTP verification code is required', 'warning'); return; }
     if (!newPw || !confirmPw) { Toast.show('New password fields are required', 'warning'); return; }
     if (newPw !== confirmPw) { Toast.show('New passwords do not match', 'error'); return; }
-    if (newPw.length < 12 || newPw.length > 128) {
-      Toast.show('Passphrase must be between 12 and 128 characters', 'error');
-      return;
-    }
-    if (!/[A-Za-z]/.test(newPw) || !/\d/.test(newPw)) {
-      Toast.show('Password must contain at least one letter and one digit', 'error');
+    if (newPw.length < 6 || newPw.length > 15 || !newPw.trim()) {
+      Toast.show('Password must be between 6 and 15 characters', 'error');
       return;
     }
 

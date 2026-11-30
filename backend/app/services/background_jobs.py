@@ -26,7 +26,13 @@ logger = logging.getLogger("akriti.jobs")
 _WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
 _job_handlers: Dict[str, Callable[[Dict[str, Any]], None]] = {}
 _worker_stop = threading.Event()
-_worker_thread: Optional[threading.Thread] = None
+_worker_wake = threading.Event()
+_worker_threads: list[threading.Thread] = []
+
+
+def notify_jobs_worker() -> None:
+    """Wake sleeping background job worker threads immediately after enqueue."""
+    _worker_wake.set()
 
 
 def register_job_handler(job_type: str, handler: Callable[[Dict[str, Any]], None]) -> None:
@@ -180,24 +186,33 @@ def process_pending_jobs(batch_size: int = 20) -> int:
 def _worker_loop() -> None:
     while not _worker_stop.is_set():
         try:
-            cnt = process_pending_jobs(batch_size=25)
+            cnt = process_pending_jobs(batch_size=50)
             if cnt == 0:
-                _worker_stop.wait(2.0)
+                _worker_wake.wait(2.0)
+                _worker_wake.clear()
         except Exception as exc:
             logger.warning(f"Background jobs worker loop warning: {exc}")
-            _worker_stop.wait(5.0)
+            _worker_stop.wait(3.0)
 
 
 def start_jobs_worker() -> None:
-    global _worker_thread
-    if _worker_thread and _worker_thread.is_alive():
-        return
+    from backend.app.config import settings
     _worker_stop.clear()
-    _worker_thread = threading.Thread(target=_worker_loop, name="akriti-jobs-worker", daemon=True)
-    _worker_thread.start()
+    _worker_wake.clear()
+    target_threads = max(1, min(16, int(getattr(settings, "BG_WORKER_CONCURRENCY", 4) or 4)))
+    alive = [t for t in _worker_threads if t.is_alive()]
+    _worker_threads[:] = alive
+    while len(_worker_threads) < target_threads:
+        idx = len(_worker_threads) + 1
+        t = threading.Thread(target=_worker_loop, name=f"akriti-jobs-worker-{idx}", daemon=True)
+        t.start()
+        _worker_threads.append(t)
 
 
 def stop_jobs_worker(timeout: float = 2.0) -> None:
     _worker_stop.set()
-    if _worker_thread and _worker_thread.is_alive():
-        _worker_thread.join(timeout=timeout)
+    _worker_wake.set()
+    for t in list(_worker_threads):
+        if t.is_alive():
+            t.join(timeout=timeout)
+    _worker_threads.clear()

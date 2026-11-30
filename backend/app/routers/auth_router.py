@@ -163,6 +163,13 @@ def request_otp(payload: OtpRequestSchema, request: Request, db: Session = Depen
     require_prod_limiter_ready()
     from backend.app.services.recaptcha_service import verify_recaptcha_token
 
+    purpose_val = getattr(payload.purpose, "value", payload.purpose)
+    if purpose_val == "admin_create":
+        raise HTTPException(
+            status_code=403,
+            detail="Admin creation OTP must be requested from the authenticated admin endpoint.",
+        )
+
     if not verify_recaptcha_token(payload.recaptcha_token):
         raise HTTPException(status_code=400, detail="reCAPTCHA verification failed. Please try again.")
 
@@ -189,6 +196,13 @@ def verify_otp(
     otp_val = payload.otp or payload.otp_code
     if not otp_val:
         raise HTTPException(status_code=400, detail="OTP code is required")
+
+    purpose_val = getattr(payload.purpose, "value", payload.purpose)
+    if purpose_val == "admin_create":
+        raise HTTPException(
+            status_code=403,
+            detail="Admin creation OTP must be verified from the authenticated admin endpoint.",
+        )
 
     ip = get_client_ip(request)
     ua = request.headers.get("User-Agent", "")
@@ -231,7 +245,7 @@ def reset_password(
     if not validate_password_policy(payload.new_password):
         raise HTTPException(
             status_code=400,
-            detail="Passphrase must be between 12 and 128 characters with at least one letter and one digit",
+            detail="Password must be between 6 and 15 characters",
         )
 
     try:
@@ -318,6 +332,7 @@ def get_me(current_user=Depends(get_current_user)):
         "dob": current_user.dob.isoformat() if getattr(current_user, "dob", None) else None,
         "aadhar_last4": getattr(current_user, "aadhar_last4", None),
         "role": current_user.role,
+        "can_create_admins": bool(getattr(current_user, "can_create_admins", False)),
         "view_scope": current_user.view_scope,
         "face_registered": bool(current_user.face_registered),
         "is_active": current_user.is_active,
@@ -384,7 +399,7 @@ def change_my_password(
 
     if not validate_password_policy(payload.new_password):
         raise ValueError(
-            "Passphrase must be between 12 and 128 characters with at least one letter, one digit, and not a common password"
+            "Password must be between 6 and 15 characters"
         )
     new_hash = hash_password(payload.new_password)
     user_repo.update_user(db, current_user.id, password_hash=new_hash, must_reset_password=False)

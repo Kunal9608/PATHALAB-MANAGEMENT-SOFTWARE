@@ -109,16 +109,22 @@ def seed():
         if not existing_admin:
             import secrets
             import string
+            from datetime import datetime, timezone
+            from backend.app.services.staff_service import generate_admin_code
             # Generate a random temporary password
             chars = string.ascii_letters + string.digits
             temp_pwd = "".join(secrets.choice(chars) for _ in range(12))
-            
+            admin_code = generate_admin_code(db, datetime.now(timezone.utc).year)
+
             admin = User(
                 role=RoleEnum.admin,
+                staff_code=admin_code,
                 name="Admin",
                 email=admin_email,
                 password_hash=hash_password(temp_pwd),
+                view_scope="all",
                 is_active=True,
+                can_create_admins=True,
                 must_reset_password=True,  # Force password reset on first login
                 face_registered=False,
             )
@@ -140,6 +146,13 @@ def seed():
                 except Exception:
                     print("  [INFO] Temporary admin password provisioned.")
         else:
+            # Ensure root seed admin retains admin-creation permission if no creator admin exists yet
+            has_creator = db.query(User).filter(
+                User.role == RoleEnum.admin,
+                User.can_create_admins == True,
+            ).first()
+            if not has_creator:
+                existing_admin.can_create_admins = True
             # Do NOT reset or overwrite password or active status on restart if admin already exists
             # Disabled administrative accounts must remain disabled across restarts/seeds
             print(f"  [OK] Admin account verified (status preserved): {admin_email} (is_active={existing_admin.is_active})")

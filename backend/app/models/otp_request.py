@@ -13,6 +13,7 @@ class OtpPurposeEnum(str, enum.Enum):
     password_reset = "password_reset"
     delete_verify = "delete_verify"
     password_change = "password_change"
+    admin_create = "admin_create"
 
 
 class OtpRequest(Base):

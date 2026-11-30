@@ -583,34 +583,6 @@
   box-shadow: 0 20px 44px -12px rgba(42, 42, 42, 0.18), 0 0 0 1px rgba(192, 192, 192, 0.5);
 }
 
-/* ── Kiosk layout ─────────────────────────────────────────────────────── */
-.kiosk-shell {
-  min-height: 100dvh;
-  background: #030407;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-6);
-  gap: var(--space-6);
-}
-
-.kiosk-video-wrap {
-  position: relative;
-  width: 360px;
-  height: 360px;
-  border-radius: 50%;
-  overflow: hidden;
-  border: 3px solid rgba(212, 255, 36, 0.5);
-  box-shadow: 0 0 60px rgba(21, 88, 201, 0.28);
-}
-
-.kiosk-video-wrap video {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
 /* ── Dark mode adjustments (#030407 / #D4FF24 / #1558C9) ────────────────── */
 [data-theme="dark"] .sidebar {
   background: var(--surface-sidebar, #07090F);

@@ -277,31 +277,54 @@ def get_today_stats(db: Session):
     return {"revenue": revenue, "count": int(count), "pending": int(pending), "due": float(due)}
 
 
+import threading as _seq_threading
+
+_SYNCED_PG_PATIENT_SEQ_YEARS: set[int] = set()
+_SEQ_INIT_LOCK = _seq_threading.Lock()
+
+
+def _ensure_pg_patient_seq(db: Session, year_int: int) -> None:
+    if year_int in _SYNCED_PG_PATIENT_SEQ_YEARS:
+        return
+    from sqlalchemy import text
+    seq_name = f"patient_seq_{year_int}"
+    with _SEQ_INIT_LOCK:
+        if year_int in _SYNCED_PG_PATIENT_SEQ_YEARS:
+            return
+        db.execute(text(f"CREATE SEQUENCE IF NOT EXISTS {seq_name} START 1"))
+        row_cnt = db.execute(
+            text("SELECT COALESCE(last_seq, 0) FROM yearly_patient_counters WHERE year = :yr"),
+            {"yr": year_int},
+        ).scalar() or 0
+        if row_cnt > 0:
+            db.execute(
+                text(
+                    f"SELECT CASE WHEN (NOT is_called AND :mv >= 1) OR (is_called AND last_value < :mv) "
+                    f"THEN setval('{seq_name}', :mv, true) ELSE last_value END FROM {seq_name}"
+                ),
+                {"mv": int(row_cnt)},
+            )
+        _SYNCED_PG_PATIENT_SEQ_YEARS.add(year_int)
+
+
 def generate_patient_code(db: Session, year: int) -> str:
     """
-    O(1) concurrency-safe sequential Patient ID via atomic yearly_patient_counters upsert.
-    Eliminates 50M full-table/prefix MAX() scans; rolls back atomically on transaction abort.
+    Lock-free O(1) PostgreSQL SEQUENCE (`nextval`) for 1,000+ TPS patient registrations
+    without single-row contention; safely falls back to YearlyPatientCounter on SQLite.
     """
     from sqlalchemy import text
-    year_short = str(year)[-2:]
+    year_int = int(year)
+    year_short = str(year_int)[-2:]
+    is_pg = bool(getattr(db, "bind", None) and db.bind.dialect.name != "sqlite")
 
-    try:
-        seq_val = db.execute(
-            text(
-                "INSERT INTO yearly_patient_counters (year, last_seq, updated_at) "
-                "VALUES (:yr, 1, now()) "
-                "ON CONFLICT (year) DO UPDATE "
-                "SET last_seq = yearly_patient_counters.last_seq + 1, updated_at = now() "
-                "RETURNING last_seq"
-            ),
-            {"yr": int(year)},
-        ).scalar()
-    except Exception:
-        # Dialect fallback for SQLite unit tests
+    if is_pg:
+        _ensure_pg_patient_seq(db, year_int)
+        seq_val = db.execute(text(f"SELECT nextval('patient_seq_{year_int}')")).scalar()
+    else:
         from backend.app.models.reliability import YearlyPatientCounter
-        row = db.query(YearlyPatientCounter).filter(YearlyPatientCounter.year == int(year)).first()
+        row = db.query(YearlyPatientCounter).filter(YearlyPatientCounter.year == year_int).first()
         if row is None:
-            row = YearlyPatientCounter(year=int(year), last_seq=1)
+            row = YearlyPatientCounter(year=year_int, last_seq=1)
             db.add(row)
             db.flush()
             seq_val = 1

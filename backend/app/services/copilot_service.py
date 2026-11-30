@@ -35,7 +35,6 @@ from backend.app.services.copilot_retriever import (
     retrieve_by_patient_name,
     retrieve_doctors,
     retrieve_corporate_billing,
-    retrieve_attendance_summary,
     retrieve_failed_registrations,
     retrieve_security_activity,
     retrieve_lab_overview,
@@ -82,8 +81,8 @@ TIME & DATE HANDLING RULES:
 Name: {current_user.name}, Email: {getattr(current_user, 'email', 'N/A')}, Role: {role_val}, Staff Code: {getattr(current_user, 'staff_code', 'N/A')}, View Scope: {v_scope}, Registered On: {user_created}.
 
 ROLE BASED ACCESS RULES (STRICT READ-ONLY):
-- Admin has read-only access to all operational lab data: patients, reports, test catalog, referring doctors (including commissions), staff directory & counts, attendance logs, revenue/expenses/dues, corporate billing, active sessions/login history, and audit logs. (Important Documents Vault is always blocked.)
-- Staff has read-only access ONLY to: their authorized patients (all if View Scope is 'all', otherwise only patients they collected), available test catalog & parameters, referring doctors (names & clinics only, NO commissions), their own attendance, their own failed offline registrations, and their own profile/sessions.
+- Admin has read-only access to all operational lab data: patients, reports, test catalog, referring doctors (including commissions), staff directory & counts, revenue/expenses/dues, corporate billing, active sessions/login history, and audit logs. (Important Documents Vault is always blocked.)
+- Staff has read-only access ONLY to: their authorized patients (all if View Scope is 'all', otherwise only patients they collected), available test catalog & parameters, referring doctors (names & clinics only, NO commissions), their own failed offline registrations, and their own profile/sessions.
 - Staff CANNOT view other staff members, revenue/expenses/profit, doctor commissions, corporate billing, or system audit logs.
 - If user lacks permission for restricted data, reply: "You do not have permission to access this information."
 
@@ -104,8 +103,8 @@ You are an expert PathLab AI Assistant for Akriti Diagnostics Center. You expert
    - If a question is completely unrelated to medical, health, pathology, biology, or the lab system (e.g. movies, programming code, cricket scores), politely redirect: "I specialize in Akriti Diagnostics Lab Management and Clinical Pathology. How can I help you with our lab tests or patient records?"
 
 STRICT ANTI-HALLUCINATION POLICY:
-- Backend database is always the ONLY source of truth for all patients, staff, doctors, attendance, and financial data.
-- NEVER invent, assume, or fabricate staff profiles, doctor names, departments, attendance, counts, or credentials.
+- Backend database is always the ONLY source of truth for all patients, staff, doctors, and financial data.
+- NEVER invent, assume, or fabricate staff profiles, doctor names, departments, counts, or credentials.
 - When a specific identifier (like a Patient ID, Staff Code, or Test Code) is NOT found in the backend, reply firmly: "No record found for this identifier in Akriti Diagnostics database."
 - When CRITICAL LIVE DATA is provided below, ALWAYS use those exact verified numbers and records.
 - NEVER output <think> or </think> tags.
@@ -239,8 +238,7 @@ def check_pathlab_domain_scope(message: str) -> Tuple[bool, Optional[str]]:
         "infection", "fever", "pain", "medical", "disease", "health", "symptom",
         "finding", "findings", "parameter", "unit", "mg/dl", "g/dl", "range",
         "corporate", "company", "camp", "camps", "invoice", "invoices", "bulk",
-        "organization", "organizations", "attendance", "present", "absent",
-        "check in", "check out", "checkin", "checkout", "kiosk", "face",
+        "organization", "organizations",
         "session", "sessions", "login", "audit", "expense", "expenses",
         "profit", "loss", "kharcha", "kamai", "aamdani", "udhar", "baki",
         "failed", "offline", "summary", "overview", "dashboard", "vault",
@@ -407,39 +405,6 @@ async def build_copilot_context_async(
                     direct_response = f"**Found {len(items)} staff member(s) matching '{s_cand}':**\n\n" + "\n".join(items)
                     return system_prompt, direct_response, result
 
-    # 0.4 ATTENDANCE SUMMARY & LOOKUP (Admin: all staff; Staff: own only)
-    attendance_keywords = ["attendance", "present", "absent", "check in", "check out", "checkin", "checkout", "kitne staff aaye", "kaun aaya", "aaj kaun"]
-    if any(k in msg_lower for k in attendance_keywords):
-        is_admin = getattr(current_user, 'role', None) == RoleEnum.admin
-        if not is_admin and any(k in msg_lower for k in ["all staff", "other staff", "sabhi staff", "kitne staff aaye", "kaun aaya", "absent"]):
-            return system_prompt, "You do not have permission to view other staff members' attendance.", None
-        result = await retrieve_attendance_summary(db, current_user)
-        if result.status == LookupStatus.success and result.data:
-            d = result.data
-            if d["scope"] == "own":
-                if not d["events"]:
-                    return system_prompt, f"**Your Attendance ({d['date']})**\n\n• Status: Not checked in yet today.", result
-                ev_lines = [f"• {ev['event'].replace('_', ' ').title()}: {ev['time']}" for ev in d["events"]]
-                return system_prompt, f"**Your Attendance ({d['date']})**\n\n" + "\n".join(ev_lines), result
-            else:
-                lines = [
-                    f"**Staff Attendance Summary ({d['date']})**",
-                    f"• Total Active Staff: {d['total_active_staff']}",
-                    f"• Present Today: {d['present_count']}",
-                    f"• Not Checked In: {d['absent_count']}",
-                ]
-                if d["present_staff"]:
-                    lines.append("\n**Checked In Today:**")
-                    for ps in d["present_staff"][:15]:
-                        out_part = f" | Out: {ps['check_out']}" if ps["check_out"] else ""
-                        lines.append(f"• {ps['name']} ({ps['staff_code']}) — In: {ps['check_in']}{out_part}")
-                if d["absent_staff"]:
-                    lines.append("\n**Not Checked In:**")
-                    lines.append("• " + ", ".join(f"{a['name']} ({a['staff_code']})" for a in d["absent_staff"][:15]))
-                return system_prompt, "\n".join(lines), result
-        elif result.message:
-            return system_prompt, result.message, result
-
     # 0.5. ALL STAFF DIRECTORY & STAFF COUNTS (Admin Only)
     staff_list_keywords = [
         "staff list", "all staff", "list of staff", "staff members", "lab staff",
@@ -459,14 +424,13 @@ async def build_copilot_context_async(
             total_cnt = len(result.data)
             active_cnt = sum(1 for s in result.data if s["status"] == "Active")
             inactive_cnt = total_cnt - active_cnt
-            face_cnt = sum(1 for s in result.data if s.get("face_registered"))
             items = [
-                f"• {s['name']} — {s['staff_code']} | {s['status']} | Mobile: {s['mobile']} | Face: {'Enrolled' if s.get('face_registered') else 'Pending'}"
+                f"• {s['name']} — {s['staff_code']} | {s['status']} | Mobile: {s['mobile']}"
                 for s in result.data
             ]
             direct_response = (
                 f"**Akriti Diagnostics Staff Directory**\n\n"
-                f"• Total Staff: {total_cnt} (Active: {active_cnt}, Inactive: {inactive_cnt}, Face Enrolled: {face_cnt})\n\n"
+                f"• Total Staff: {total_cnt} (Active: {active_cnt}, Inactive: {inactive_cnt})\n\n"
                 + "\n".join(items)
             )
             return system_prompt, direct_response, result

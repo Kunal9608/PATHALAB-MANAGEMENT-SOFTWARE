@@ -17,6 +17,7 @@ from typing import Any, Callable, Optional
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.core.redis_client import get_redis, reset_redis
 
@@ -286,3 +287,161 @@ def check_key_exists(
         if rec:
             return rec.response_body
     return None
+
+
+async def awith_idempotency(
+    key: str,
+    user_id: str,
+    async_handler_fn,
+    *,
+    operation: str = "default",
+    request_hash: Optional[str] = None,
+    ttl: int = 86400,
+) -> Any:
+    """
+    Async non-blocking idempotency wrapper: checks Redis / reserves PG row in <3ms,
+    releases DB connection BEFORE awaiting `async_handler_fn`, then finalizes in <2ms.
+    """
+    from backend.app.core.db import SessionLocal
+    from backend.app.models.reliability import IdempotencyRecord
+
+    req_hash = request_hash or compute_request_hash({"key": key}, endpoint=operation)
+    redis_key = f"idem:v2:{operation}:{user_id}:{key}"
+    redis = get_redis()
+
+    if redis:
+        try:
+            cached = redis.get(redis_key)
+            if cached:
+                parsed = json.loads(cached)
+                if parsed.get("status") == "processing":
+                    raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
+                if parsed.get("request_hash") and parsed.get("request_hash") != req_hash:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Idempotency-Key conflict: key already used for a different request payload.",
+                    )
+                if "response_body" in parsed:
+                    return parsed["response_body"]
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.debug(f"Redis idempotency fast check skipped: {exc}")
+            reset_redis()
+
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(seconds=ttl)
+
+    def _reserve():
+        with SessionLocal() as sess:
+            sess.query(IdempotencyRecord).filter(
+                IdempotencyRecord.user_id == str(user_id),
+                IdempotencyRecord.operation == operation,
+                IdempotencyRecord.idempotency_key == key,
+                IdempotencyRecord.expires_at <= now,
+            ).delete(synchronize_session=False)
+            inserted = False
+            try:
+                res = sess.execute(
+                    text(
+                        "INSERT INTO idempotency_records "
+                        "(id, user_id, operation, idempotency_key, request_hash, status, expires_at) "
+                        "VALUES (gen_random_uuid(), :uid, :op, :ikey, :rhash, 'processing', :exp) "
+                        "ON CONFLICT (user_id, operation, idempotency_key) DO NOTHING "
+                        "RETURNING id"
+                    ),
+                    {"uid": str(user_id), "op": operation, "ikey": key, "rhash": req_hash, "exp": expires_at},
+                ).fetchone()
+                inserted = res is not None
+            except Exception:
+                existing_fb = sess.query(IdempotencyRecord).filter(
+                    IdempotencyRecord.user_id == str(user_id),
+                    IdempotencyRecord.operation == operation,
+                    IdempotencyRecord.idempotency_key == key,
+                ).first()
+                if existing_fb is None:
+                    sess.add(IdempotencyRecord(
+                        user_id=str(user_id), operation=operation, idempotency_key=key,
+                        request_hash=req_hash, status="processing", expires_at=expires_at,
+                    ))
+                    sess.flush()
+                    inserted = True
+            if not inserted:
+                existing_q = sess.query(IdempotencyRecord).filter(
+                    IdempotencyRecord.user_id == str(user_id),
+                    IdempotencyRecord.operation == operation,
+                    IdempotencyRecord.idempotency_key == key,
+                )
+                try:
+                    existing = existing_q.with_for_update().first()
+                except Exception:
+                    existing = existing_q.first()
+                if existing is not None:
+                    if existing.request_hash != req_hash:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Idempotency-Key conflict: key already used for a different request payload.",
+                        )
+                    if existing.status == "completed":
+                        return ("replay", existing.response_body)
+                    if existing.status == "processing":
+                        raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
+                    existing.status = "processing"
+                    existing.expires_at = expires_at
+            sess.commit()
+            return ("reserved", None)
+
+    state, replay_body = await run_in_threadpool(_reserve)
+    if state == "replay":
+        if redis:
+            try:
+                redis.setex(
+                    redis_key, min(ttl, 3600),
+                    json.dumps({"status": "completed", "request_hash": req_hash, "response_body": replay_body}, default=str),
+                )
+            except Exception:
+                pass
+        return replay_body
+
+    try:
+        result = await async_handler_fn()
+    except Exception:
+        def _cleanup():
+            with SessionLocal() as sess:
+                sess.query(IdempotencyRecord).filter(
+                    IdempotencyRecord.user_id == str(user_id),
+                    IdempotencyRecord.operation == operation,
+                    IdempotencyRecord.idempotency_key == key,
+                    IdempotencyRecord.status == "processing",
+                ).delete(synchronize_session=False)
+                sess.commit()
+        try:
+            await run_in_threadpool(_cleanup)
+        except Exception:
+            pass
+        raise
+
+    safe_body = _serialize_json_safe(result)
+
+    def _complete():
+        with SessionLocal() as sess:
+            sess.query(IdempotencyRecord).filter(
+                IdempotencyRecord.user_id == str(user_id),
+                IdempotencyRecord.operation == operation,
+                IdempotencyRecord.idempotency_key == key,
+            ).update(
+                {"status": "completed", "response_status": 200, "response_body": safe_body, "expires_at": expires_at},
+                synchronize_session=False,
+            )
+            sess.commit()
+
+    await run_in_threadpool(_complete)
+    if redis:
+        try:
+            redis.setex(
+                redis_key, min(ttl, 3600),
+                json.dumps({"status": "completed", "request_hash": req_hash, "response_body": safe_body}, default=str),
+            )
+        except Exception:
+            pass
+    return result

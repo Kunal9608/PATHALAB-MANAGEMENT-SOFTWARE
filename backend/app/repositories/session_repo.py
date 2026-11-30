@@ -41,16 +41,19 @@ def get_user_sessions(db: Session, user_id: uuid.UUID) -> List[ActiveSession]:
 
 
 def revoke_session(db: Session, session_id: uuid.UUID) -> bool:
+    from backend.app.dependencies import invalidate_cached_auth_session
     session = db.query(ActiveSession).filter(ActiveSession.id == session_id).first()
     if not session:
         return False
     session.revoked_at = datetime.now(timezone.utc)
     db.flush()
+    invalidate_cached_auth_session(session_id)
     return True
 
 
 def revoke_user_session(db: Session, session_id: uuid.UUID, user_id: uuid.UUID) -> bool:
     """Revoke a session only if it belongs to the specified user."""
+    from backend.app.dependencies import invalidate_cached_auth_session
     session = db.query(ActiveSession).filter(
         ActiveSession.id == session_id,
         ActiveSession.user_id == user_id,
@@ -60,11 +63,13 @@ def revoke_user_session(db: Session, session_id: uuid.UUID, user_id: uuid.UUID) 
         return False
     session.revoked_at = datetime.now(timezone.utc)
     db.flush()
+    invalidate_cached_auth_session(session_id)
     return True
 
 
 def revoke_session_by_token_hash(db: Session, token_hash: str, user_id: Optional[uuid.UUID] = None) -> bool:
     """Revoke a session by token hash, optionally verifying user ownership."""
+    from backend.app.dependencies import invalidate_cached_auth_session
     q = db.query(ActiveSession).filter(
         ActiveSession.refresh_token_hash == token_hash,
         ActiveSession.revoked_at.is_(None)
@@ -76,10 +81,13 @@ def revoke_session_by_token_hash(db: Session, token_hash: str, user_id: Optional
         return False
     session.revoked_at = datetime.now(timezone.utc)
     db.flush()
+    invalidate_cached_auth_session(session.id)
     return True
 
 
 def revoke_all_user_sessions(db: Session, user_id: uuid.UUID):
+    from backend.app.dependencies import invalidate_cached_user_sessions
+    invalidate_cached_user_sessions(db, user_id)
     db.query(ActiveSession).filter(
         ActiveSession.user_id == user_id,
         ActiveSession.revoked_at.is_(None)

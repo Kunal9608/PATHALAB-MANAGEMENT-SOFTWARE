@@ -330,8 +330,22 @@ def process_single_registration(
             after={"temp_ref_id": record.temp_ref_id, "reason": sanitized_msg, "retries": record.retry_count},
         )
 
+        is_dup_conflict = (
+            isinstance(exc, HTTPException)
+            and exc.status_code == 409
+            and isinstance(exc.detail, dict)
+            and exc.detail.get("code") == "DUPLICATE_PATIENT"
+        ) or (
+            isinstance(exc, ValueError)
+            and ("already booked test" in str(exc).lower() or "duplicate" in str(exc).lower())
+        )
+
         return {
-            "status": "FAILED",
+            "status": "CONFLICT" if is_dup_conflict else "FAILED",
+            **({
+                "code": "DUPLICATE_PATIENT",
+                "existing_patient": exc.detail.get("existing_patient") if isinstance(exc, HTTPException) and isinstance(exc.detail, dict) else {},
+            } if is_dup_conflict else {}),
             "temp_ref_id": record.temp_ref_id,
             "failure_reason": sanitized_msg,
             "retry_count": record.retry_count,

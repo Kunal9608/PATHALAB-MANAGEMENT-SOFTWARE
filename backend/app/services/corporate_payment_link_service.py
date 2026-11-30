@@ -9,9 +9,11 @@ Handles:
 """
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import logging
+import threading
 import uuid
 from datetime import datetime, time, timedelta, timezone, date
 from decimal import Decimal, ROUND_HALF_UP
@@ -21,9 +23,11 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, selectinload
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.config import settings
 from backend.app.core.crypto_vault import decrypt_vault_text
+from backend.app.core.db import SessionLocal
 from backend.app.models.corporate_billing import (
     CorporateCamp,
     CorporateCompany,
@@ -186,7 +190,7 @@ def _apply_corporate_link_payment_locked(
     link_row.corporate_payment_id = corp_payment.id
     link_row.updated_at = datetime.now(timezone.utc)
 
-    audit_service.log_synchronous(
+    audit_service.log(
         db,
         "corporate_invoice.cashfree_payment_received",
         actor_user_id=actor_user_id or link_row.created_by or invoice.created_by,
@@ -915,8 +919,9 @@ def process_corporate_link_webhook_event(db: Session, payload: Dict[str, Any]) -
         link_row.status = "EXPIRED" if link_status == "EXPIRED" else "CANCELLED"
 
     db.commit()
-    from backend.app.services import corporate_email_service
-    corporate_email_service.flush_all_corporate_emails(db)
+    if not db.info.get("_defer_notifications"):
+        from backend.app.services import corporate_email_service
+        corporate_email_service.flush_all_corporate_emails(db)
     db.refresh(link_row)
     return {"status": "processed", "link_id": link_row.link_id, "link_status": link_row.status}
 
@@ -981,7 +986,7 @@ def initiate_corporate_refund(
 
     if gw_ref_status in ("FAILED", "CANCELLED"):
         link_row.status = "PAID"
-        audit_service.log_synchronous(
+        audit_service.log(
             db,
             "corporate_invoice.cashfree_refund_failed",
             actor_user_id=current_admin.id,
@@ -1026,7 +1031,7 @@ def initiate_corporate_refund(
         r_status=gw_ref_status,
     )
 
-    audit_service.log_synchronous(
+    audit_service.log(
         db,
         "corporate_invoice.cashfree_refund_initiated",
         actor_user_id=current_admin.id,
@@ -1060,6 +1065,493 @@ def initiate_corporate_refund(
     corporate_email_service.flush_all_corporate_emails(db)
     db.refresh(link_row)
     return _to_link_response(link_row, reused=True, message=f"Refund {link_row.refund_status} initiated.")
+
+
+_CORP_INV_LOCKS: Dict[str, threading.Lock] = {}
+_CORP_INV_LOCKS_GUARD = threading.Lock()
+_CORP_INV_ASYNC_LOCKS: Dict[tuple[int, str], asyncio.Lock] = {}
+
+
+def _get_corp_invoice_mutex(invoice_id: uuid.UUID) -> threading.Lock:
+    key = str(invoice_id)
+    with _CORP_INV_LOCKS_GUARD:
+        lk = _CORP_INV_LOCKS.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _CORP_INV_LOCKS[key] = lk
+        return lk
+
+
+def _get_corp_invoice_async_lock(invoice_id: uuid.UUID) -> asyncio.Lock:
+    key = (id(asyncio.get_running_loop()), str(invoice_id))
+    with _CORP_INV_LOCKS_GUARD:
+        lk = _CORP_INV_ASYNC_LOCKS.get(key)
+        if lk is None:
+            lk = asyncio.Lock()
+            _CORP_INV_ASYNC_LOCKS[key] = lk
+        return lk
+
+
+def _tx_corp_run(fn):
+    with SessionLocal() as db:
+        return fn(db)
+
+
+async def acreate_or_reuse_corporate_payment_link(
+    invoice_id: uuid.UUID,
+    *,
+    amount: Optional[Decimal] = None,
+    recipient_email: Optional[str] = None,
+    current_user: User,
+) -> tuple[CorporatePaymentLinkResponse, List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """
+    Async out-of-lock corporate link generator: serializes per-invoice rotation in memory,
+    holds ZERO DB connections during Cashfree HTTP, and defers heavy PDF/email flush to BackgroundTasks.
+    """
+    if not settings.cashfree_configured:
+        raise HTTPException(status_code=503, detail="Cashfree payment gateway is not configured in .env.")
+
+    inv_lock = _get_corp_invoice_async_lock(invoice_id)
+    async with inv_lock:
+        return await _acreate_or_reuse_corporate_payment_link_inner(
+            invoice_id,
+            amount=amount,
+            recipient_email=recipient_email,
+            current_user=current_user,
+        )
+
+
+async def _acreate_or_reuse_corporate_payment_link_inner(
+    invoice_id: uuid.UUID,
+    *,
+    amount: Optional[Decimal] = None,
+    recipient_email: Optional[str] = None,
+    current_user: User,
+) -> tuple[CorporatePaymentLinkResponse, List[Dict[str, Any]], List[Dict[str, Any]]]:
+
+    # Phase 1: check invoice + collect active links needing Cashfree reconciliation
+    def _p1():
+        with SessionLocal() as db:
+            db.info["_defer_notifications"] = True
+            inv = (
+                db.query(CorporateInvoice)
+                .options(selectinload(CorporateInvoice.company), selectinload(CorporateInvoice.camp))
+                .filter(CorporateInvoice.id == invoice_id)
+                .first()
+            )
+            if not inv:
+                raise HTTPException(status_code=404, detail="Corporate invoice not found")
+            if inv.status == InvoiceStatusEnum.draft.value:
+                raise HTTPException(status_code=400, detail="Issue the draft invoice before generating a Cashfree payment link.")
+            if inv.status == InvoiceStatusEnum.cancelled.value:
+                raise HTTPException(status_code=400, detail="Cannot create a payment link for a cancelled invoice.")
+            links = (
+                db.query(CorporatePaymentLink)
+                .filter(
+                    CorporatePaymentLink.invoice_id == inv.id,
+                    CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID")),
+                )
+                .order_by(CorporatePaymentLink.created_at.desc())
+                .all()
+            )
+            return [(l.id, l.link_id, l.status, l.cashfree_order_id) for l in links]
+
+    active_list = await run_in_threadpool(_p1)
+    # Reconcile active links OUTSIDE DB locks using async Cashfree client
+    if active_list:
+        for rec_id, lid, st, oid in active_list:
+            try:
+                gw_link = await cashfree_gateway.aget_payment_link(lid)
+            except cashfree_gateway.CashfreeGatewayError:
+                gw_link = None
+            if gw_link:
+                gw_status = str(gw_link.get("link_status") or "").upper()
+                gw_amt = _q2(gw_link.get("link_amount_paid") or 0)
+                orders_data = []
+                payments_data = []
+                if gw_status == "PAID" or gw_amt > Decimal("0.00"):
+                    try:
+                        orders_data = await cashfree_gateway.aget_payment_link_orders(lid)
+                        paid_o = next((o for o in orders_data if str(o.get("order_status") or "").upper() == "PAID"), orders_data[0] if orders_data else None)
+                        if paid_o and paid_o.get("order_id"):
+                            payments_data = await cashfree_gateway.aget_order_payments(str(paid_o["order_id"]))
+                    except Exception:
+                        pass
+
+                def _apply_rec(rid=rec_id, gl=gw_link, od=orders_data, pd=payments_data):
+                    from backend.app.services import corporate_email_service
+                    with SessionLocal() as db:
+                        db.info["_defer_notifications"] = True
+                        row = _lock_invoice_then_link(db, link_record_id=rid)
+                        if not row or row.status not in ("ACTIVE", "PARTIALLY_PAID"):
+                            return [], []
+                        now_local = datetime.now(timezone.utc)
+                        row.last_verified_at = now_local
+                        gs = str(gl.get("link_status") or "").upper()
+                        if gs:
+                            row.gateway_status = gs
+                        if gl.get("cf_link_id"):
+                            row.cf_link_id = str(gl["cf_link_id"])
+                        ga = _q2(gl.get("link_amount_paid") or 0)
+                        if ga > Decimal("0.00"):
+                            row.amount_paid = ga
+                        if gs == "PAID" or ga > Decimal("0.00"):
+                            if od:
+                                po = next((o for o in od if str(o.get("order_status") or "").upper() == "PAID"), od[0])
+                                if po.get("order_id"):
+                                    row.cashfree_order_id = str(po["order_id"]).strip()
+                            stx = next((p for p in (pd or []) if str(p.get("payment_status") or "").upper() == "SUCCESS"), None)
+                            if stx:
+                                row.cf_payment_id = str(stx.get("cf_payment_id") or row.cf_payment_id or "") or None
+                                row.bank_reference = str(stx.get("bank_reference") or row.bank_reference or "") or None
+                                row.payment_method = str(stx.get("payment_group") or row.payment_method or "cashfree")[:40]
+                                if _q2(row.amount_paid) <= Decimal("0.00"):
+                                    row.amount_paid = _q2(stx.get("payment_amount") or row.amount)
+                            row.status = "PAID" if (gs == "PAID" or ga >= _q2(row.amount)) else "PARTIALLY_PAID"
+                            if not row.paid_at:
+                                row.paid_at = now_local
+                            _apply_corporate_link_payment_locked(db, row, actor_user_id=current_user.id, source="gateway_reconcile")
+                        elif gs in ("EXPIRED", "CANCELLED", "TERMINATED"):
+                            row.status = "EXPIRED" if gs == "EXPIRED" else "CANCELLED"
+                        db.commit()
+                        return corporate_email_service.pop_pending_corporate_emails(db)
+
+                await run_in_threadpool(_apply_rec)
+
+    # Phase 2: evaluate reuse vs cancel+rotate
+    def _p2():
+        from backend.app.services import corporate_email_service
+        with SessionLocal() as db:
+            db.info["_defer_notifications"] = True
+            inv = (
+                db.query(CorporateInvoice)
+                .options(selectinload(CorporateInvoice.company), selectinload(CorporateInvoice.camp))
+                .filter(CorporateInvoice.id == invoice_id)
+                .with_for_update()
+                .first()
+            )
+            if not inv:
+                raise HTTPException(status_code=404, detail="Corporate invoice not found")
+            outstanding = _q2(inv.outstanding_amount)
+            if outstanding <= Decimal("0.00") or inv.status == InvoiceStatusEnum.paid.value:
+                db.commit()
+                rc, rf = corporate_email_service.pop_pending_corporate_emails(db)
+                return {"action": "already_paid", "rc": rc, "rf": rf}
+
+            target_amt = _q2(amount) if amount is not None else outstanding
+            if target_amt <= Decimal("0.00") or target_amt > outstanding:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Payment link amount must be between ₹0.01 and outstanding balance ₹{outstanding}.",
+                )
+
+            links = (
+                db.query(CorporatePaymentLink)
+                .filter(
+                    CorporatePaymentLink.invoice_id == inv.id,
+                    CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID")),
+                )
+                .order_by(CorporatePaymentLink.created_at.desc())
+                .all()
+            )
+            now_local = datetime.now(timezone.utc)
+            reusable = next(
+                (
+                    ex for ex in links
+                    if ex.status == "ACTIVE"
+                    and _q2(ex.amount) == target_amt
+                    and (not ex.expires_at or _as_utc(ex.expires_at) > now_local + timedelta(minutes=10))
+                ),
+                None,
+            )
+            if reusable:
+                if recipient_email and reusable.recipient_email != recipient_email:
+                    reusable.recipient_email = recipient_email
+                db.commit()
+                rc, rf = corporate_email_service.pop_pending_corporate_emails(db)
+                return {
+                    "action": "return",
+                    "resp": _to_link_response(reusable, invoice=inv, company=inv.company, reused=True, message="Reused active Cashfree payment link."),
+                    "rc": rc,
+                    "rf": rf,
+                }
+
+            to_cancel = [
+                (ex.id, ex.link_id, f"cbl-cancel-{ex.id}-{int((target_amt * 100).to_integral_value())}")
+                for ex in links if ex.status == "ACTIVE"
+            ]
+            comp = inv.company
+            cust_email = (recipient_email or (comp.email if comp else None) or settings.MAIL_FROM or "accounts@akritidc.in").strip()
+            cust_name = (comp.contact_person if comp and comp.contact_person else None) or (comp.company_name if comp else "Corporate Client")
+            cust_phone = _extract_customer_phone(comp)
+            link_id = f"CBL_{inv.id.hex[:8].upper()}_{uuid.uuid4().hex[:14].upper()}"
+
+            min_exp = now_local + timedelta(days=7)
+            max_exp = now_local + timedelta(days=30)
+            if inv.due_date:
+                due_dt_utc = datetime.combine(inv.due_date, time(23, 59, 0), tzinfo=IST).astimezone(timezone.utc)
+                exp_dt = max(min_exp, min(max_exp, due_dt_utc))
+            else:
+                exp_dt = min_exp
+            expiry_iso = exp_dt.astimezone(IST).strftime("%Y-%m-%dT%H:%M:%S+05:30")
+            notify_url = (settings.CASHFREE_WEBHOOK_URL or "").strip() or None
+            purpose = f"Invoice {inv.invoice_number or 'Corporate Bill'} - {comp.company_name if comp else 'Akriti PathLab'}"
+            return {
+                "action": "create",
+                "to_cancel": to_cancel,
+                "link_id": link_id,
+                "target_amt": target_amt,
+                "cust_name": cust_name,
+                "cust_email": cust_email,
+                "cust_phone": cust_phone,
+                "purpose": purpose,
+                "expiry_iso": expiry_iso,
+                "exp_dt": exp_dt,
+                "notify_url": notify_url,
+            }
+
+    p2 = await run_in_threadpool(_p2)
+    if p2["action"] == "already_paid":
+        raise HTTPException(status_code=409, detail="This corporate invoice has already been paid in full.")
+    if p2["action"] == "return":
+        return p2["resp"], p2["rc"], p2["rf"]
+
+    # Cancel old active links OUTSIDE DB locks cleanly
+    cancelled_ids: List[uuid.UUID] = []
+    for cid, clid, cidem in p2["to_cancel"]:
+        try:
+            await cashfree_gateway.acancel_payment_link(clid, idempotency_key=cidem)
+            cancelled_ids.append(cid)
+        except cashfree_gateway.CashfreeGatewayError as exc:
+            if cancelled_ids:
+                await run_in_threadpool(lambda: _tx_corp_run(lambda db: _mark_links_cancelled(db, cancelled_ids)))
+            raise HTTPException(
+                status_code=409,
+                detail=f"Unable to cancel existing active Cashfree link ({clid}): {exc.message}. Sync status before creating a new link.",
+            ) from exc
+
+    if cancelled_ids:
+        await run_in_threadpool(lambda: _tx_corp_run(lambda db: _mark_links_cancelled(db, cancelled_ids)))
+
+    # Create new payment link OUTSIDE DB locks cleanly
+    try:
+        gw_res = await cashfree_gateway.acreate_payment_link(
+            link_id=p2["link_id"],
+            link_amount=float(p2["target_amt"]),
+            currency="INR",
+            customer_name=p2["cust_name"],
+            customer_email=p2["cust_email"],
+            customer_phone=p2["cust_phone"],
+            link_purpose=p2["purpose"],
+            expiry_iso=p2["expiry_iso"],
+            return_url=None,
+            notify_url=p2["notify_url"],
+            idempotency_key=f"cbl-create-{p2['link_id']}",
+        )
+    except cashfree_gateway.CashfreeGatewayError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=f"Cashfree Payment Link failed: {exc.message}")
+
+    link_url = str(gw_res.get("link_url") or "").strip()
+    if not link_url:
+        raise HTTPException(status_code=502, detail="Cashfree did not return a payment link URL.")
+
+    def _p3():
+        with SessionLocal() as db:
+            inv = (
+                db.query(CorporateInvoice)
+                .options(selectinload(CorporateInvoice.company), selectinload(CorporateInvoice.camp))
+                .filter(CorporateInvoice.id == invoice_id)
+                .with_for_update()
+                .first()
+            )
+            now_local = datetime.now(timezone.utc)
+            link_row = CorporatePaymentLink(
+                invoice_id=inv.id,
+                company_id=inv.company_id,
+                created_by=current_user.id,
+                provider="cashfree",
+                link_id=p2["link_id"],
+                cf_link_id=str(gw_res.get("cf_link_id") or "") or None,
+                link_url=link_url,
+                amount=p2["target_amt"],
+                amount_paid=Decimal("0.00"),
+                currency=str(gw_res.get("link_currency") or "INR"),
+                status=str(gw_res.get("link_status") or "ACTIVE").upper(),
+                gateway_status=str(gw_res.get("link_status") or "ACTIVE").upper(),
+                recipient_email=p2["cust_email"],
+                expires_at=p2["exp_dt"],
+                last_verified_at=now_local,
+            )
+            db.add(link_row)
+            db.flush()
+            audit_service.log(
+                db,
+                "corporate_invoice.payment_link_created",
+                actor_user_id=current_user.id,
+                entity_type="corporate_payment_link",
+                entity_id=link_row.id,
+                after={
+                    "invoice_id": str(inv.id),
+                    "invoice_number": inv.invoice_number,
+                    "link_id": p2["link_id"],
+                    "amount": str(p2["target_amt"]),
+                    "recipient_email": p2["cust_email"],
+                },
+            )
+            db.commit()
+            db.refresh(link_row)
+            return _to_link_response(
+                link_row, invoice=inv, company=inv.company, reused=False, message="Live Cashfree payment link created."
+            )
+
+    resp = await run_in_threadpool(_p3)
+    return resp, [], []
+
+
+def _mark_links_cancelled(db: Session, ids: List[uuid.UUID]) -> None:
+    if not ids:
+        return
+    rows = db.query(CorporatePaymentLink).filter(CorporatePaymentLink.id.in_(ids)).with_for_update().all()
+    for r in rows:
+        if r.status != "PAID":
+            r.status = "CANCELLED"
+            r.gateway_status = "CANCELLED"
+    db.commit()
+
+
+async def ainitiate_corporate_refund(
+    link_record_id: uuid.UUID,
+    payload: CashfreeRefundRequest,
+    current_admin: User,
+) -> tuple[CorporatePaymentLinkResponse, List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Async out-of-lock corporate refund initiation (releases DB before Cashfree HTTP, BackgroundTasks for email)."""
+    def _p1():
+        with SessionLocal() as db:
+            link_row = _lock_invoice_then_link(db, link_record_id=link_record_id)
+            if not link_row:
+                raise HTTPException(status_code=404, detail="Corporate payment link record not found")
+            if link_row.status in ("REFUND_PENDING", "REFUNDED"):
+                raise HTTPException(status_code=409, detail=f"Refund already in state {link_row.status}")
+            if link_row.status != "PAID":
+                raise HTTPException(status_code=409, detail="Only PAID corporate payment links can be refunded")
+            needs_hydrate = not link_row.cashfree_order_id and settings.cashfree_configured
+            return link_row.link_id, link_row.cashfree_order_id, needs_hydrate
+
+    lid, oid, needs_hydrate = await run_in_threadpool(_p1)
+    if needs_hydrate:
+        orders = await cashfree_gateway.aget_payment_link_orders(lid)
+        if orders:
+            po = next((o for o in orders if str(o.get("order_status") or "").upper() == "PAID"), orders[0])
+            oid = str(po.get("order_id") or "").strip() or None
+
+    def _claim():
+        with SessionLocal() as db:
+            link_row = _lock_invoice_then_link(db, link_record_id=link_record_id)
+            if not link_row:
+                raise HTTPException(status_code=404, detail="Corporate payment link record not found")
+            if link_row.status in ("REFUND_PENDING", "REFUNDED"):
+                raise HTTPException(status_code=409, detail=f"Refund already in state {link_row.status}")
+            if link_row.status != "PAID":
+                raise HTTPException(status_code=409, detail="Only PAID corporate payment links can be refunded")
+            if oid and not link_row.cashfree_order_id:
+                link_row.cashfree_order_id = oid
+            if not link_row.cashfree_order_id:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Cashfree order_id not yet synced for this payment link. Click Sync first before refunding.",
+                )
+            base_amt = _q2(link_row.amount_paid if _q2(link_row.amount_paid) > Decimal("0.00") else link_row.amount)
+            refund_amt = _q2(payload.refund_amount if payload.refund_amount is not None else base_amt)
+            if refund_amt <= Decimal("0.00") or refund_amt > base_amt:
+                raise HTTPException(status_code=400, detail="Refund amount must be > 0 and <= paid amount")
+            refund_id = f"CREF_{link_row.link_id[-8:]}_{uuid.uuid4().hex[:10].upper()}"
+            link_row.status = "REFUND_PENDING"
+            link_row.refund_id = refund_id
+            link_row.refund_amount = refund_amt
+            link_row.refund_reason = payload.refund_reason
+            link_row.refund_status = "INITIATING"
+            db.commit()
+            return link_row.cashfree_order_id, refund_id, refund_amt
+
+    eff_oid, refund_id, refund_amt = await run_in_threadpool(_claim)
+    try:
+        gw_ref = await cashfree_gateway.acreate_refund(
+            order_id=eff_oid,
+            refund_id=refund_id,
+            refund_amount=float(refund_amt),
+            refund_note=payload.refund_reason,
+            idempotency_key=f"cref-{link_record_id}",
+        )
+    except cashfree_gateway.CashfreeGatewayError as exc:
+        if not exc.retryable:
+            def _undo():
+                with SessionLocal() as db:
+                    r = _lock_invoice_then_link(db, link_record_id=link_record_id)
+                    if r and r.status == "REFUND_PENDING" and r.refund_status == "INITIATING":
+                        r.status = "PAID"
+                        r.refund_status = "FAILED"
+                        db.commit()
+            await run_in_threadpool(_undo)
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    def _finish():
+        from backend.app.services import corporate_email_service
+        with SessionLocal() as db:
+            db.info["_defer_notifications"] = True
+            link_row = _lock_invoice_then_link(db, link_record_id=link_record_id)
+            link_row.cf_refund_id = str(gw_ref.get("cf_refund_id") or "") or None
+            gw_ref_status = str(gw_ref.get("refund_status") or "PENDING").upper()
+            gw_ref_arn = str(gw_ref.get("refund_arn") or gw_ref.get("bank_reference") or "") or None
+            link_row.refund_status = gw_ref_status
+            invoice = link_row.invoice
+            if gw_ref_status in ("FAILED", "CANCELLED"):
+                link_row.status = "PAID"
+                audit_service.log(
+                    db,
+                    "corporate_invoice.cashfree_refund_failed",
+                    actor_user_id=current_admin.id,
+                    entity_type="corporate_payment_link",
+                    entity_id=link_row.id,
+                    after={"invoice_id": str(link_row.invoice_id), "link_id": link_row.link_id, "refund_id": refund_id, "refund_status": gw_ref_status},
+                )
+                corporate_email_service.queue_corporate_refund_email(
+                    db, link_record_id=link_row.id, stage="failed", refund_id=refund_id,
+                    cf_refund_id=link_row.cf_refund_id, refund_status=gw_ref_status, refund_amount=refund_amt,
+                    refund_reason=payload.refund_reason, bank_reference=gw_ref_arn, actor_user_id=current_admin.id,
+                )
+                db.commit()
+                rc, rf = corporate_email_service.pop_pending_corporate_emails(db)
+                return _to_link_response(link_row, reused=True, message=f"Refund {gw_ref_status}."), rc, rf
+
+            link_row.status = "REFUNDED" if gw_ref_status == "SUCCESS" else "REFUND_PENDING"
+            _rebalance_invoice_for_refund_locked(
+                db, invoice, refund_amt, deduct=True, refund_reason=payload.refund_reason,
+                actor_user_id=current_admin.id, r_status=gw_ref_status,
+            )
+            audit_service.log(
+                db,
+                "corporate_invoice.cashfree_refund_initiated",
+                actor_user_id=current_admin.id,
+                entity_type="corporate_payment_link",
+                entity_id=link_row.id,
+                after={
+                    "invoice_id": str(link_row.invoice_id), "link_id": link_row.link_id,
+                    "order_id": link_row.cashfree_order_id, "refund_id": refund_id,
+                    "cf_refund_id": link_row.cf_refund_id, "refund_amount": str(refund_amt),
+                    "refund_status": link_row.refund_status, "reason": payload.refund_reason,
+                },
+            )
+            stage = "success" if gw_ref_status == "SUCCESS" else "initiated"
+            corporate_email_service.queue_corporate_refund_email(
+                db, link_record_id=link_row.id, stage=stage, refund_id=refund_id,
+                cf_refund_id=link_row.cf_refund_id, refund_status=gw_ref_status, refund_amount=refund_amt,
+                refund_reason=payload.refund_reason, bank_reference=gw_ref_arn, actor_user_id=current_admin.id,
+            )
+            db.commit()
+            rc, rf = corporate_email_service.pop_pending_corporate_emails(db)
+            return _to_link_response(link_row, reused=True, message=f"Refund {link_row.refund_status} initiated."), rc, rf
+
+    return await run_in_threadpool(_finish)
 
 
 # ── Admin Track Payments: Corporate Section ───────────────────────────────────

@@ -384,7 +384,20 @@ class Settings(BaseSettings):
     CASHFREE_API_VERSION: str = "2025-01-01"
     CASHFREE_ORDER_EXPIRY_MINUTES: int = 30
     CASHFREE_WEBHOOK_URL: str = ""
+    ORPHAN_PAYMENT_AUTO_REFUND_ENABLED: bool = True
+    ORPHAN_PAYMENT_AUTO_REFUND_HOURS: int = 36
+    ORPHAN_PAYMENT_SWEEP_INTERVAL_SECONDS: int = 300
     APP_PUBLIC_BASE_URL: str = "http://localhost:8000"
+
+    @field_validator("ORPHAN_PAYMENT_AUTO_REFUND_HOURS", mode="after")
+    @classmethod
+    def validate_orphan_refund_hours(cls, v: int) -> int:
+        return max(1, int(v or 36))
+
+    @field_validator("ORPHAN_PAYMENT_SWEEP_INTERVAL_SECONDS", mode="after")
+    @classmethod
+    def validate_orphan_sweep_interval(cls, v: int) -> int:
+        return max(30, int(v or 300))
 
     @field_validator("CASHFREE_ENV", mode="after")
     @classmethod

@@ -332,6 +332,58 @@ def _rebalance_invoice_for_refund_locked(
     return invoice
 
 
+def _queue_corporate_refund_whatsapp(
+    db: Session,
+    link_row: CorporatePaymentLink,
+    invoice: Optional[CorporateInvoice],
+    *,
+    refund_status: str,
+    refund_amount: Any,
+    refund_id: Optional[str] = None,
+    bank_reference: Optional[str] = None,
+    refund_reason: Optional[str] = None,
+) -> None:
+    """Queue non-blocking corporate refund WhatsApp alert for company phone if configured."""
+    company = getattr(invoice, "company", None) if invoice else None
+    if company is None and link_row.company_id:
+        company = db.query(CorporateCompany).filter(CorporateCompany.id == link_row.company_id).first()
+    if not company:
+        return
+    raw_phone = company.phone or company.alternate_phone
+    clean_mobile = "".join(filter(str.isdigit, str(raw_phone or "")))
+    if not clean_mobile:
+        return
+    queue = db.info.setdefault("_corp_refund_wa_events", [])
+    evt = (
+        "corporate_refund_update",
+        clean_mobile,
+        {
+            "link_id": link_row.link_id,
+            "invoice_number": invoice.invoice_number if invoice else "INVOICE",
+            "company_name": company.company_name or "Corporate Client",
+            "mobile": clean_mobile,
+            "refund_amount": float(refund_amount or 0),
+            "refund_status": refund_status,
+            "refund_id": refund_id or link_row.refund_id,
+            "bank_reference": bank_reference,
+            "refund_reason": refund_reason or link_row.refund_reason,
+        },
+    )
+    queue.append(evt)
+
+
+def pop_corporate_refund_whatsapp(db: Session) -> list:
+    return list(db.info.pop("_corp_refund_wa_events", None) or [])
+
+
+def flush_corporate_refund_whatsapp(db: Session) -> None:
+    events = pop_corporate_refund_whatsapp(db)
+    if not events:
+        return
+    from backend.app.services import payment_service
+    payment_service._WHATSAPP_EXECUTOR.submit(payment_service._dispatch_whatsapp_events_list, events)
+
+
 def apply_corporate_refund_status_locked(
     db: Session,
     link_row: CorporatePaymentLink,
@@ -347,6 +399,8 @@ def apply_corporate_refund_status_locked(
 ) -> None:
     """Apply authoritative Cashfree refund status to a CorporatePaymentLink & rebalance invoice + queue email."""
     norm_status = str(r_status or "").strip().upper()
+    if norm_status == "SUCCESS" and link_row.status == "REFUNDED" and str(link_row.refund_status or "").upper() == "SUCCESS":
+        return
     if norm_status:
         link_row.refund_status = norm_status
     if refund_id and not link_row.refund_id:
@@ -418,6 +472,11 @@ def apply_corporate_refund_status_locked(
             bank_reference=refund_arn,
             actor_user_id=actor_id,
         )
+        _queue_corporate_refund_whatsapp(
+            db, link_row, invoice,
+            refund_status=norm_status, refund_amount=eff_amt,
+            refund_id=link_row.refund_id, bank_reference=refund_arn,
+        )
     elif norm_status in ("FAILED", "CANCELLED") and link_row.status in ("REFUND_PENDING", "PAID"):
         was_pending = link_row.status == "REFUND_PENDING"
         if was_pending:
@@ -454,6 +513,11 @@ def apply_corporate_refund_status_locked(
             refund_reason=link_row.refund_reason,
             bank_reference=refund_arn,
             actor_user_id=actor_id,
+        )
+        _queue_corporate_refund_whatsapp(
+            db, link_row, invoice,
+            refund_status=norm_status, refund_amount=eff_amt,
+            refund_id=link_row.refund_id, bank_reference=refund_arn,
         )
     elif norm_status in ("PENDING", "ONHOLD") and link_row.status == "PAID":
         _rebalance_invoice_for_refund_locked(
@@ -493,7 +557,11 @@ def reconcile_corporate_link_locked(
 
     now = datetime.now(timezone.utc)
 
-    if link_row.status == "REFUND_PENDING" and link_row.cashfree_order_id:
+    if link_row.status == "REFUND_PENDING":
+        if not link_row.cashfree_order_id:
+            _hydrate_link_order_payment_details(link_row)
+        if not link_row.cashfree_order_id:
+            return link_row
         try:
             refunds = cashfree_gateway.get_refunds(link_row.cashfree_order_id)
         except cashfree_gateway.CashfreeGatewayError:
@@ -1061,8 +1129,21 @@ def initiate_corporate_refund(
         bank_reference=gw_ref_arn,
         actor_user_id=current_admin.id,
     )
+    _queue_corporate_refund_whatsapp(
+        db, link_row, invoice,
+        refund_status=gw_ref_status, refund_amount=refund_amt,
+        refund_id=refund_id, bank_reference=gw_ref_arn, refund_reason=payload.refund_reason,
+    )
+    is_ref_pending = link_row.status == "REFUND_PENDING"
     db.commit()
     corporate_email_service.flush_all_corporate_emails(db)
+    flush_corporate_refund_whatsapp(db)
+    if is_ref_pending:
+        try:
+            from backend.app.services.payment_reconciler import wake_payment_reconciler
+            wake_payment_reconciler()
+        except Exception:
+            pass
     db.refresh(link_row)
     return _to_link_response(link_row, reused=True, message=f"Refund {link_row.refund_status} initiated.")
 
@@ -1547,11 +1628,25 @@ async def ainitiate_corporate_refund(
                 cf_refund_id=link_row.cf_refund_id, refund_status=gw_ref_status, refund_amount=refund_amt,
                 refund_reason=payload.refund_reason, bank_reference=gw_ref_arn, actor_user_id=current_admin.id,
             )
+            _queue_corporate_refund_whatsapp(
+                db, link_row, invoice,
+                refund_status=gw_ref_status, refund_amount=refund_amt,
+                refund_id=refund_id, bank_reference=gw_ref_arn, refund_reason=payload.refund_reason,
+            )
+            wa_evts = pop_corporate_refund_whatsapp(db)
+            is_ref_pending = link_row.status == "REFUND_PENDING"
             db.commit()
             rc, rf = corporate_email_service.pop_pending_corporate_emails(db)
-            return _to_link_response(link_row, reused=True, message=f"Refund {link_row.refund_status} initiated."), rc, rf
+            return _to_link_response(link_row, reused=True, message=f"Refund {link_row.refund_status} initiated."), rc, rf, wa_evts, is_ref_pending
 
-    return await run_in_threadpool(_finish)
+    resp, rc, rf, wa_evts, is_ref_pending = await run_in_threadpool(_finish)
+    if is_ref_pending:
+        try:
+            from backend.app.services.payment_reconciler import wake_payment_reconciler
+            wake_payment_reconciler()
+        except Exception:
+            pass
+    return resp, rc, rf, wa_evts
 
 
 # ── Admin Track Payments: Corporate Section ───────────────────────────────────
@@ -1810,11 +1905,221 @@ def sync_pending_corporate_payments(
     db.commit()
     from backend.app.services import corporate_email_service
     corporate_email_service.flush_all_corporate_emails(db)
+    flush_corporate_refund_whatsapp(db)
     return AdminPaymentBulkSyncResponse(
         checked=len(pending_links),
         updated=updated,
         message=f"Synced {len(pending_links)} corporate payment link(s); {updated} updated.",
     )
+
+
+def reconcile_stale_corporate_links_batch(limit: int = 25) -> tuple[int, bool]:
+    """
+    Out-of-transaction reconciler batch for corporate payment links & refunds.
+    Polls REFUND_PENDING (high priority) and stale ACTIVE/PARTIALLY_PAID links outside DB locks,
+    applies updates under short row locks (skip_locked=True), and dispatches Email + WhatsApp.
+    """
+    if not settings.cashfree_configured:
+        return 0, False
+
+    now = datetime.now(timezone.utc)
+    stale_cutoff = now - timedelta(seconds=20)
+    with SessionLocal() as db:
+        refund_rows = (
+            db.query(
+                CorporatePaymentLink.id,
+                CorporatePaymentLink.link_id,
+                CorporatePaymentLink.cashfree_order_id,
+                CorporatePaymentLink.refund_id,
+                CorporatePaymentLink.cf_refund_id,
+            )
+            .filter(CorporatePaymentLink.status == "REFUND_PENDING")
+            .order_by(func.coalesce(CorporatePaymentLink.last_verified_at, CorporatePaymentLink.created_at).asc())
+            .limit(max(1, min(limit, 50)))
+            .all()
+        )
+        active_rows = (
+            db.query(CorporatePaymentLink.id, CorporatePaymentLink.link_id)
+            .filter(
+                CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID")),
+                CorporatePaymentLink.created_at <= stale_cutoff,
+                or_(
+                    CorporatePaymentLink.last_verified_at.is_(None),
+                    CorporatePaymentLink.last_verified_at <= stale_cutoff,
+                ),
+            )
+            .order_by(CorporatePaymentLink.created_at.asc())
+            .limit(15)
+            .all()
+        )
+
+    if not refund_rows and not active_rows:
+        return 0, False
+
+    def _fetch_corp_refund(row_tuple):
+        rid, lid, oid, ref_id, cf_ref_id = row_tuple
+        eff_oid = oid
+        if not eff_oid:
+            try:
+                orders = cashfree_gateway.get_payment_link_orders(lid)
+                if orders:
+                    po = next((o for o in orders if str(o.get("order_status") or "").upper() == "PAID"), orders[0])
+                    eff_oid = str(po.get("order_id") or "").strip() or None
+            except Exception:
+                eff_oid = None
+        if not eff_oid:
+            return None
+        try:
+            refunds = cashfree_gateway.get_refunds(eff_oid)
+            matched = next(
+                (
+                    r for r in refunds
+                    if (ref_id and r.get("refund_id") == ref_id)
+                    or (cf_ref_id and str(r.get("cf_refund_id") or "") == str(cf_ref_id))
+                ),
+                refunds[0] if refunds else None,
+            )
+            return (rid, eff_oid, matched)
+        except Exception:
+            return None
+
+    def _fetch_corp_active(row_tuple):
+        rid, lid = row_tuple
+        try:
+            gl = cashfree_gateway.get_payment_link(lid)
+            gs = str(gl.get("link_status") or "").upper()
+            ga = _q2(gl.get("link_amount_paid") or 0)
+            orders_data, payments_data = [], []
+            if gs == "PAID" or ga > Decimal("0.00"):
+                try:
+                    orders_data = cashfree_gateway.get_payment_link_orders(lid)
+                    po = next((o for o in orders_data if str(o.get("order_status") or "").upper() == "PAID"), orders_data[0] if orders_data else None)
+                    if po and po.get("order_id"):
+                        payments_data = cashfree_gateway.get_order_payments(str(po["order_id"]))
+                except Exception:
+                    pass
+            return (rid, gl, orders_data, payments_data)
+        except Exception:
+            return None
+
+    import concurrent.futures
+    if len(refund_rows) + len(active_rows) <= 1:
+        refund_snaps = [res for res in (_fetch_corp_refund(r) for r in refund_rows) if res]
+        active_snaps = [res for res in (_fetch_corp_active(r) for r in active_rows) if res]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, max(1, len(refund_rows) + len(active_rows)))) as pool:
+            ref_futs = [pool.submit(_fetch_corp_refund, r) for r in refund_rows]
+            act_futs = [pool.submit(_fetch_corp_active, r) for r in active_rows]
+            refund_snaps = [r for r in (f.result() for f in ref_futs) if r]
+            active_snaps = [r for r in (f.result() for f in act_futs) if r]
+
+    updated = 0
+    remaining_refund_pending = False
+    from backend.app.services import corporate_email_service
+    with SessionLocal() as db:
+        db.info["_defer_notifications"] = True
+        for rid, eff_oid, matched in refund_snaps:
+            link_row = (
+                db.query(CorporatePaymentLink)
+                .filter(CorporatePaymentLink.id == rid)
+                .with_for_update(skip_locked=True)
+                .first()
+            )
+            if not link_row or link_row.status != "REFUND_PENDING":
+                continue
+            if eff_oid and not link_row.cashfree_order_id:
+                link_row.cashfree_order_id = eff_oid
+            link_row.last_verified_at = datetime.now(timezone.utc)
+            before = (link_row.status, link_row.refund_status)
+            if matched:
+                r_status = str(matched.get("refund_status") or "").upper()
+                r_arn = str(matched.get("refund_arn") or matched.get("bank_reference") or "").strip() or None
+                apply_corporate_refund_status_locked(
+                    db,
+                    link_row,
+                    r_status=r_status,
+                    refund_id=matched.get("refund_id"),
+                    cf_refund_id=matched.get("cf_refund_id"),
+                    refund_amount=matched.get("refund_amount"),
+                    refund_arn=r_arn,
+                    actor_user_id=link_row.created_by,
+                    source="gateway_reconcile",
+                )
+            if (link_row.status, link_row.refund_status) != before:
+                updated += 1
+            if link_row.status == "REFUND_PENDING":
+                remaining_refund_pending = True
+
+        for rid, gl, od, pd in active_snaps:
+            link_row = (
+                db.query(CorporatePaymentLink)
+                .filter(CorporatePaymentLink.id == rid)
+                .with_for_update(skip_locked=True)
+                .first()
+            )
+            if not link_row or link_row.status not in ("ACTIVE", "PARTIALLY_PAID"):
+                continue
+            before = (link_row.status, link_row.corporate_payment_id)
+            link_row.last_verified_at = datetime.now(timezone.utc)
+            gs = str(gl.get("link_status") or "").upper()
+            if gs:
+                link_row.gateway_status = gs
+            if gl.get("cf_link_id"):
+                link_row.cf_link_id = str(gl["cf_link_id"])
+            ga = _q2(gl.get("link_amount_paid") or 0)
+            if ga > Decimal("0.00"):
+                link_row.amount_paid = ga
+            if gs == "PAID" or ga > Decimal("0.00"):
+                if od:
+                    po = next((o for o in od if str(o.get("order_status") or "").upper() == "PAID"), od[0])
+                    if po.get("order_id"):
+                        link_row.cashfree_order_id = str(po["order_id"]).strip()
+                stx = next((p for p in (pd or []) if str(p.get("payment_status") or "").upper() == "SUCCESS"), None)
+                if stx:
+                    link_row.cf_payment_id = str(stx.get("cf_payment_id") or link_row.cf_payment_id or "") or None
+                    link_row.bank_reference = str(stx.get("bank_reference") or link_row.bank_reference or "") or None
+                    link_row.payment_method = str(stx.get("payment_group") or link_row.payment_method or "cashfree")[:40]
+                    if _q2(link_row.amount_paid) <= Decimal("0.00"):
+                        link_row.amount_paid = _q2(stx.get("payment_amount") or link_row.amount)
+                link_row.status = "PAID" if (gs == "PAID" or ga >= _q2(link_row.amount)) else "PARTIALLY_PAID"
+                if not link_row.paid_at:
+                    link_row.paid_at = datetime.now(timezone.utc)
+                _apply_corporate_link_payment_locked(db, link_row, actor_user_id=link_row.created_by, source="gateway_reconcile")
+            elif gs in ("EXPIRED", "CANCELLED", "TERMINATED") and link_row.status != "PAID":
+                link_row.status = "EXPIRED" if gs == "EXPIRED" else "CANCELLED"
+            if (link_row.status, link_row.corporate_payment_id) != before:
+                updated += 1
+
+        db.commit()
+        receipts, refunds = corporate_email_service.pop_pending_corporate_emails(db)
+        wa_events = pop_corporate_refund_whatsapp(db)
+
+    if receipts or refunds:
+        corporate_email_service.dispatch_corporate_email_batch(receipts, refunds)
+    if wa_events:
+        from backend.app.services import payment_service
+        payment_service._WHATSAPP_EXECUTOR.submit(payment_service._dispatch_whatsapp_events_list, wa_events)
+
+    return updated, (remaining_refund_pending or bool(refund_rows))
+
+
+def get_live_corporate_updates_by_ids(
+    db: Session,
+    link_ids: List[uuid.UUID],
+) -> List[AdminCorporatePaymentItem]:
+    """O(k) primary-key lookup for specific pending corporate link/refund IDs (never scans full table)."""
+    if not link_ids:
+        return []
+    rows = (
+        db.query(CorporatePaymentLink, CorporateInvoice, CorporateCompany, CorporateCamp, User)
+        .outerjoin(CorporateInvoice, CorporatePaymentLink.invoice_id == CorporateInvoice.id)
+        .outerjoin(CorporateCompany, CorporatePaymentLink.company_id == CorporateCompany.id)
+        .outerjoin(CorporateCamp, CorporateInvoice.camp_id == CorporateCamp.id)
+        .outerjoin(User, CorporatePaymentLink.created_by == User.id)
+        .filter(CorporatePaymentLink.id.in_(link_ids[:25]))
+        .all()
+    )
+    return [_to_admin_corp_item(lnk, inv, comp, camp, usr) for lnk, inv, comp, camp, usr in rows]
 
 
 def export_admin_corporate_payments_csv(

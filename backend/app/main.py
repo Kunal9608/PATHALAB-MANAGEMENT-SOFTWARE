@@ -100,18 +100,21 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.debug(f"AnyIO threadpool tuning notice: {e}")
 
-    # Start durable transactional audit outbox & background job workers
+    # Start durable transactional audit outbox, background job workers & autonomous Cashfree reconciler
     try:
         from backend.app.services.audit_service import start_audit_worker, stop_audit_worker
         from backend.app.services.background_jobs import start_jobs_worker, stop_jobs_worker
+        from backend.app.services.payment_reconciler import start_payment_reconciler, stop_payment_reconciler
         start_audit_worker()
         start_jobs_worker()
+        start_payment_reconciler()
     except Exception as e:
         logger.warning(f"Failed starting durable workers: {e}")
 
     yield
 
     try:
+        stop_payment_reconciler()
         stop_audit_worker()
         stop_jobs_worker()
     except Exception:

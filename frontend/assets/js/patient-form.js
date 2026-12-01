@@ -1357,22 +1357,81 @@ const PatientForm = (() => {
         btn.innerHTML = '<span class="btn-loading-spinner"></span> Saving...';
         try {
           const p = item.patient_data || {};
+          const promptBannerForceSave = async (mobile, existing = {}) => {
+            if (typeof window.Modal === 'undefined' || !window.Modal.confirm) return { confirmed: false, reason: '' };
+            const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            const dt = existing.created_at ? (typeof formatDateTime === 'function' ? formatDateTime(existing.created_at) : new Date(existing.created_at).toLocaleString()) : '';
+            const content = `
+              <div style="margin-bottom:16px;font-size:14px;color:var(--color-ink-muted)">
+                A patient with the mobile number <strong>${esc(mobile)}</strong> was already registered recently.
+              </div>
+              <div style="background:var(--color-bg-alt);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:12px;margin-bottom:16px;">
+                <div style="font-size:12px;font-weight:600;color:var(--color-ink-muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:0.05em">Existing Patient Match:</div>
+                <div style="font-weight:700;color:var(--color-ink)">${esc(existing.name || 'Existing Patient')}</div>
+                ${dt ? `<div style="font-size:12px;color:var(--color-ink-faint);margin-top:2px">Registered: ${esc(dt)}</div>` : ''}
+              </div>
+              <div class="form-field" style="margin-bottom:4px">
+                <label class="form-label" for="banner-dup-override-reason" style="font-size:13px">Reason for Force Save <span class="required">*</span></label>
+                <input type="text" class="form-input" id="banner-dup-override-reason" placeholder="e.g. Family member sharing same mobile (min 5 chars)" maxlength="200" autocomplete="off">
+              </div>
+            `;
+            let overrideReason = '';
+            const confirmPromise = window.Modal.confirm('Duplicate Detected', content, {
+              confirmText: 'Keep Both (Force Save)',
+              cancelText: 'Cancel Save',
+              danger: true,
+            });
+            setTimeout(() => {
+              const reasonInput = document.getElementById('banner-dup-override-reason');
+              const okBtn = document.getElementById('_confirm-ok');
+              if (okBtn) okBtn.disabled = true;
+              if (reasonInput) {
+                reasonInput.focus();
+                reasonInput.addEventListener('input', () => {
+                  overrideReason = reasonInput.value.trim();
+                  if (okBtn) okBtn.disabled = overrideReason.length < 5;
+                });
+              }
+            }, 0);
+            const confirmed = await confirmPromise;
+            return { confirmed, reason: overrideReason };
+          };
+
           let savedCode = '';
           if (!item.is_local && item.recover_id) {
-            const res = await API.post(`/api/v1/offline-patients/${encodeURIComponent(item.recover_id)}/retry`, {
-              patient_data: {
-                ...p,
-                payment_mode: 'qr',
-                payment_attempt_id: item.payment_attempt_id || p.payment_attempt_id,
-                registration_draft_id: item.registration_draft_id || p.registration_draft_id,
-              },
+            const retryPayload = {
+              ...p,
+              payment_mode: 'qr',
+              payment_attempt_id: item.payment_attempt_id || p.payment_attempt_id,
+              registration_draft_id: item.registration_draft_id || p.registration_draft_id,
+            };
+            let res = await API.post(`/api/v1/offline-patients/${encodeURIComponent(item.recover_id)}/retry`, {
+              patient_data: retryPayload,
             });
+            if (res.status === 'CONFLICT' || res.code === 'DUPLICATE_PATIENT') {
+              const decision = await promptBannerForceSave(retryPayload.mobile, res.existing_patient || {});
+              if (!decision.confirmed) {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+                Toast.show('Save cancelled — failed registration remains preserved.', 'warning', 4000);
+                return;
+              }
+              res = await API.post(`/api/v1/offline-patients/${encodeURIComponent(item.recover_id)}/retry`, {
+                patient_data: {
+                  ...retryPayload,
+                  force_duplicate: true,
+                  duplicate_override_reason: decision.reason,
+                },
+                force_duplicate: true,
+                duplicate_override_reason: decision.reason,
+              });
+            }
             if (res.status !== 'SUCCESS') {
               throw new Error(res.failure_reason || 'Retry failed');
             }
             savedCode = res.patient_code || '';
           } else {
-            const res = await API.post('/api/v1/patients', {
+            const directPayload = {
               name: p.name,
               mobile: p.mobile,
               age: p.age,
@@ -1385,7 +1444,29 @@ const PatientForm = (() => {
               payment_mode: 'qr',
               registration_draft_id: item.registration_draft_id || p.registration_draft_id,
               payment_attempt_id: item.payment_attempt_id || p.payment_attempt_id,
-            }, { idempotencyKey: `retry-paid-${item.payment_attempt_id || Date.now()}` });
+            };
+            let res;
+            try {
+              res = await API.post('/api/v1/patients', directPayload, { idempotencyKey: `retry-paid-${item.payment_attempt_id || Date.now()}`, silent: true });
+            } catch (directErr) {
+              const d = directErr.data?.detail || directErr.data?.error?.details;
+              if (directErr.status === 409 && (d?.code === 'DUPLICATE_PATIENT' || d?.existing_patient)) {
+                const decision = await promptBannerForceSave(directPayload.mobile, d.existing_patient || {});
+                if (!decision.confirmed) {
+                  btn.disabled = false;
+                  btn.innerHTML = origHtml;
+                  Toast.show('Save cancelled — failed registration remains preserved.', 'warning', 4000);
+                  return;
+                }
+                res = await API.post('/api/v1/patients', {
+                  ...directPayload,
+                  force_duplicate: true,
+                  duplicate_override_reason: decision.reason,
+                }, { idempotencyKey: `retry-paid-force-${item.payment_attempt_id || Date.now()}`, silent: true });
+              } else {
+                throw directErr;
+              }
+            }
             savedCode = res.patient_code || '';
             if (item.is_local && item.local_id != null && typeof OfflineQueue !== 'undefined') {
               try { await OfflineQueue.remove(item.local_id); } catch (_) {}

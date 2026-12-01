@@ -65,7 +65,13 @@ const Toast = (() => {
     return { dismiss };
   }
 
-  return { show };
+  return {
+    show,
+    success: (msg, dur) => show(msg, 'success', dur),
+    error:   (msg, dur) => show(msg, 'error', dur),
+    warning: (msg, dur) => show(msg, 'warning', dur),
+    info:    (msg, dur) => show(msg, 'info', dur),
+  };
 })();
 
 // Make globally available

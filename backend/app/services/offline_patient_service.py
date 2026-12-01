@@ -37,14 +37,10 @@ def sanitize_error_message(exc: Exception) -> str:
     if isinstance(exc, HTTPException):
         detail = exc.detail
         if isinstance(detail, dict):
-            msg = detail.get("message") or str(detail)
-            if "duplicate" in msg.lower():
-                return "Duplicate patient detected: A registration with this mobile number already exists."
-            return msg
-        detail_str = str(detail)
-        if "duplicate" in detail_str.lower():
-            return "Duplicate patient detected: A registration with this mobile number already exists."
-        return detail_str
+            if detail.get("code") == "DUPLICATE_PATIENT":
+                return detail.get("message") or "Duplicate patient detected: A registration with this mobile number already exists."
+            return detail.get("message") or str(detail)
+        return str(detail)
 
     err_str = str(exc)
     err_lower = err_str.lower()
@@ -379,15 +375,27 @@ def retry_failed_registration(
 
     if payload:
         p_data = dict(record.patient_data or {})
-        if payload.get("force_duplicate"):
-            p_data["force_duplicate"] = True
-        if payload.get("duplicate_override_reason"):
-            p_data["duplicate_override_reason"] = str(payload["duplicate_override_reason"]).strip()
         if "patient_data" in payload and isinstance(payload["patient_data"], dict):
             p_data.update(payload["patient_data"])
         for k in ("name", "mobile", "age", "gender", "doctor_id", "test_ids", "sample_date", "total_amount", "discount_amount", "amount_paid", "payment_mode", "payment_attempt_id", "registration_draft_id"):
             if k in payload:
                 p_data[k] = payload[k]
+        has_explicit_force = bool(
+            payload.get("force_duplicate")
+            or (isinstance(payload.get("patient_data"), dict) and payload["patient_data"].get("force_duplicate"))
+        )
+        if has_explicit_force:
+            p_data["force_duplicate"] = True
+            reason_val = payload.get("duplicate_override_reason") or (
+                payload["patient_data"].get("duplicate_override_reason")
+                if isinstance(payload.get("patient_data"), dict)
+                else ""
+            )
+            p_data["duplicate_override_reason"] = str(reason_val or "").strip()
+        elif "patient_data" in payload or "force_duplicate" in payload:
+            # Clear stale force_duplicate flag when saving edited details or retrying normally
+            p_data.pop("force_duplicate", None)
+            p_data.pop("duplicate_override_reason", None)
         record.patient_data = p_data
         db.commit()
 
@@ -438,6 +446,13 @@ def update_failed_registration(
 
     p_data = dict(record.patient_data or {})
     p_data.update(patient_data)
+    if not p_data.get("force_duplicate"):
+        p_data.pop("force_duplicate", None)
+        p_data.pop("duplicate_override_reason", None)
+    elif not patient_data.get("force_duplicate"):
+        # Editing patient details clears prior force-save flags so normal validation runs cleanly
+        p_data.pop("force_duplicate", None)
+        p_data.pop("duplicate_override_reason", None)
     record.patient_data = p_data
     record.failure_reason = None
     record.error_details = None

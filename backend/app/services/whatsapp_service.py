@@ -153,6 +153,7 @@ class WhatsAppServiceClient:
             "idempotencyKey": idempotency_key
         }
 
+        last_err = None
         for candidate in self._candidate_urls():
             try:
                 with httpx.Client(timeout=self.timeout) as client:
@@ -163,13 +164,19 @@ class WhatsAppServiceClient:
                     )
                     if resp.status_code == 200 and resp.json().get("success"):
                         self._effective_url = candidate
+                        print(f"  [WHATSAPP OK] Text sent to {to} via {candidate}")
                         logger.info(f"WhatsApp text message sent successfully to {to}")
                         return True
                     else:
-                        logger.error(f"WhatsApp send failed on {candidate}: {resp.status_code} - {resp.text}")
+                        last_err = f"{resp.status_code} - {resp.text}"
+                        print(f"  [WHATSAPP ERROR] Text send failed on {candidate}: {last_err}")
+                        logger.error(f"WhatsApp send failed on {candidate}: {last_err}")
             except Exception as e:
+                last_err = str(e)
                 continue
 
+        if last_err:
+            logger.error(f"WhatsApp text send failed on all candidates for {to}: {last_err}")
         return False
 
     def send_document(
@@ -197,6 +204,7 @@ class WhatsAppServiceClient:
             "idempotencyKey": idempotency_key
         }
 
+        last_err = None
         for candidate in self._candidate_urls():
             try:
                 with httpx.Client(timeout=self.timeout * 2) as client:
@@ -207,13 +215,19 @@ class WhatsAppServiceClient:
                     )
                     if resp.status_code == 200 and resp.json().get("success"):
                         self._effective_url = candidate
+                        print(f"  [WHATSAPP OK] Document sent to {to}: {file_name} via {candidate}")
                         logger.info(f"WhatsApp document sent successfully to {to}: {file_name}")
                         return True
                     else:
-                        logger.error(f"WhatsApp document send failed on {candidate}: {resp.status_code} - {resp.text}")
+                        last_err = f"{resp.status_code} - {resp.text}"
+                        print(f"  [WHATSAPP ERROR] Document send failed on {candidate}: {last_err}")
+                        logger.error(f"WhatsApp document send failed on {candidate}: {last_err}")
             except Exception as e:
+                last_err = str(e)
                 continue
 
+        if last_err:
+            logger.error(f"WhatsApp document send failed on all candidates for {to}: {last_err}")
         return False
 
     def send_otp(self, mobile: str, otp_code: str, name: Optional[str] = None) -> bool:

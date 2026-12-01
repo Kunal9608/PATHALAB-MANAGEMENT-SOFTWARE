@@ -154,8 +154,7 @@ const Modal = (() => {
         if (onCancel) { try { await onCancel(); } catch (_) {} }
         done(false);
       });
-      cancelX.addEventListener('click', async () => {
-        if (onCancel) { try { await onCancel(); } catch (_) {} }
+      cancelX.addEventListener('click', () => {
         done(false);
       });
     });

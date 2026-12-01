@@ -84,6 +84,12 @@ def _dispatch_whatsapp_events_list(evt_list: List[tuple]) -> None:
 
 
 def _flush_whatsapp_events(db: Session) -> List[tuple]:
+    if db.info.pop("_wake_jobs_worker", False):
+        try:
+            from backend.app.services.background_jobs import notify_jobs_worker
+            notify_jobs_worker()
+        except Exception:
+            pass
     events = db.info.pop("_pending_whatsapp_events", [])
     if not events:
         return []
@@ -252,6 +258,7 @@ def _queue_refund_whatsapp(
     refund_status: str,
     reason: Optional[str] = None,
 ) -> None:
+    """Queue dual-channel (Email + WhatsApp) patient refund notification after DB commit."""
     patient = None
     if attempt.patient_id:
         patient = (
@@ -261,18 +268,32 @@ def _queue_refund_whatsapp(
         )
     meta = dict(attempt.registration_payload or {})
     mobile = (patient.mobile if patient else None) or meta.get("mobile") or meta.get("customer_phone")
-    if not mobile:
+    patient_email = (
+        meta.get("email")
+        or meta.get("customer_email")
+        or meta.get("patient_email")
+    )
+    if patient_email:
+        patient_email = str(patient_email).strip()
+        if "@" not in patient_email:
+            patient_email = None
+
+    clean_mobile = "".join(filter(str.isdigit, str(mobile or "")))
+    if not clean_mobile and not patient_email:
         return
+
     patient_name = (patient.name if patient else None) or meta.get("patient_name") or meta.get("name") or "Patient"
     patient_code = (patient.patient_code if patient else None) or attempt.invoice_ref or "N/A"
-    _queue_whatsapp_event(
-        db,
+    target = clean_mobile or patient_email
+    queue = db.info.setdefault("_pending_whatsapp_events", [])
+    queue.append((
         "refund_update",
-        mobile,
+        target,
         {
             "patient_name": patient_name,
             "patient_code": patient_code,
-            "mobile": mobile,
+            "mobile": clean_mobile,
+            "email": patient_email,
             "refund_amount": float(attempt.refund_amount or attempt.amount or 0),
             "refund_status": refund_status,
             "refund_id": attempt.refund_id,
@@ -281,7 +302,72 @@ def _queue_refund_whatsapp(
             "bank_reference": attempt.bank_reference,
             "refund_reason": reason or attempt.refund_reason,
         },
+    ))
+
+
+def _enqueue_auto_refund_admin_alert_if_applicable(
+    db: Session,
+    attempt: PaymentAttempt,
+    *,
+    refund_status: str,
+    error_detail: Optional[str] = None,
+) -> bool:
+    """
+    Send an admin email (to the exact report-release recipient) ONLY when an
+    automatic 36h-initiated refund reaches SUCCESS or FAILED/CANCELLED/REQUIRES_REVIEW.
+    Manual admin-initiated refunds never trigger this alert.
+    """
+    meta = dict(attempt.registration_payload or {})
+    if meta.get("is_auto_refund_36h") is not True:
+        return False
+
+    norm_status = str(refund_status or "").strip().upper()
+    if norm_status in ("SUCCESS", "REFUNDED"):
+        outcome_key = "SUCCESS"
+    elif norm_status in ("FAILED", "CANCELLED", "REQUIRES_REVIEW"):
+        outcome_key = "FAILED"
+    else:
+        return False
+
+    admin_email = (
+        getattr(settings, "MAIL_FROM", None)
+        or getattr(settings, "MAIL_USERNAME", None)
+        or "lab@akriti.com"
     )
+    if not admin_email or "@" not in str(admin_email):
+        return False
+
+    from backend.app.services import background_jobs
+
+    ts_ist = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
+    clean_mobile = "".join(filter(str.isdigit, str(meta.get("mobile") or meta.get("customer_phone") or "")))
+    patient_name = meta.get("patient_name") or meta.get("name") or "Unregistered Patient"
+
+    background_jobs.enqueue_job(
+        db,
+        "notify_generic",
+        {
+            "event_type": "auto_refund_admin_alert",
+            "recipient": str(admin_email).strip(),
+            "context": {
+                "patient_name": patient_name,
+                "mobile": clean_mobile or "N/A",
+                "refund_amount": float(attempt.refund_amount or attempt.amount or 0),
+                "refund_status": norm_status,
+                "cashfree_order_id": attempt.cashfree_order_id,
+                "cf_payment_id": attempt.cf_payment_id or "N/A",
+                "refund_id": attempt.refund_id or "N/A",
+                "cf_refund_id": attempt.cf_refund_id or "",
+                "bank_reference": attempt.bank_reference or "",
+                "refund_reason": attempt.refund_reason or "Automatic 36h orphan payment refund",
+                "error_detail": error_detail or meta.get("last_auto_refund_error") or "",
+                "timestamp_ist": ts_ist,
+            },
+        },
+        idempotency_key=f"auto_refund_admin_alert:{attempt.id}:{outcome_key}",
+    )
+    db.info["_wake_jobs_worker"] = True
+    return True
 
 
 def _q2(val: Any) -> Decimal:
@@ -667,8 +753,11 @@ def _apply_reconcile_snapshot_locked(
         )
         if matched:
             r_status = str(matched.get("refund_status") or "").upper()
+            r_arn = str(matched.get("refund_arn") or matched.get("bank_reference") or "").strip() or None
             attempt.refund_status = r_status or attempt.refund_status
             attempt.cf_refund_id = str(matched.get("cf_refund_id") or attempt.cf_refund_id or "") or None
+            if r_arn and not attempt.bank_reference:
+                attempt.bank_reference = r_arn[:64]
             if r_status == "SUCCESS":
                 transition_payment_status(attempt, "REFUNDED")
                 audit_service.log(
@@ -681,13 +770,28 @@ def _apply_reconcile_snapshot_locked(
                         "order_id": attempt.cashfree_order_id,
                         "refund_id": attempt.refund_id,
                         "cf_refund_id": attempt.cf_refund_id,
+                        "refund_arn": r_arn,
                         "source": "gateway_reconcile",
                     },
                 )
                 _sync_patient_on_refund(db, attempt, actor_user_id=actor_user_id or attempt.cashier_user_id)
                 _queue_refund_whatsapp(db, attempt, "SUCCESS", reason=attempt.refund_reason)
+                _enqueue_auto_refund_admin_alert_if_applicable(db, attempt, refund_status="SUCCESS")
             elif r_status in ("FAILED", "CANCELLED") and attempt.status == "REFUND_PENDING":
                 _restore_patient_on_failed_refund(db, attempt, r_status, actor_user_id=actor_user_id or attempt.cashier_user_id)
+                _queue_refund_whatsapp(db, attempt, r_status, reason=attempt.refund_reason)
+                _enqueue_auto_refund_admin_alert_if_applicable(
+                    db, attempt, refund_status=r_status, error_detail=f"Gateway refund {r_status}"
+                )
+        elif (
+            str(attempt.refund_status or "").upper() == "INITIATING"
+            and (now - _as_utc(attempt.updated_at or attempt.created_at)) >= timedelta(minutes=5)
+        ):
+            # Gateway has no refund record after 5+ min in INITIATING (worker crashed before Cashfree accepted it)
+            transition_payment_status(attempt, "SUCCESS")
+            attempt.refund_status = "FAILED"
+            attempt.refund_id = None
+            attempt.reconciliation_note = "Cleared stale INITIATING refund claim not found on Cashfree."
         return attempt
 
     order_data = snapshot.get("order_data") or {}
@@ -1053,6 +1157,10 @@ def _prepare_upi_order_phase1(
         f"{base_url}/api/webhooks/cashfree" if base_url.startswith("https://") else None
     )
 
+    raw_cust_digits = "".join(c for c in str(payload.customer_phone or "") if c.isdigit())[-10:]
+    has_patient_mobile = len(raw_cust_digits) == 10 and raw_cust_digits[0] in "6789" and raw_cust_digits != "9999999999"
+    clean_cust_name = (getattr(payload, "customer_ref", None) or "").strip()[:120]
+
     reservation = PaymentAttempt(
         clinic_id=clinic_id,
         registration_draft_id=payload.registration_draft_id,
@@ -1074,6 +1182,8 @@ def _prepare_upi_order_phase1(
             "discount_amount": str(discount_amt),
             "payable_amount": str(payable_amt),
             "test_ids": sorted(str(t) for t in payload.test_ids),
+            **({"mobile": raw_cust_digits} if has_patient_mobile else {}),
+            **({"patient_name": clean_cust_name} if clean_cust_name else {}),
         },
         expires_at=expires_at,
         last_verified_at=now,
@@ -1724,8 +1834,15 @@ def _finalize_patient_refund_phase3(
         },
     )
     _queue_refund_whatsapp(db, attempt, attempt.refund_status or "PENDING", reason=payload.refund_reason)
+    is_refund_pending = attempt.status == "REFUND_PENDING"
     db.commit()
     _flush_whatsapp_events(db)
+    if is_refund_pending:
+        try:
+            from backend.app.services.payment_reconciler import wake_payment_reconciler
+            wake_payment_reconciler()
+        except Exception:
+            pass
     return _to_response(attempt, reused=True)
 
 
@@ -1789,12 +1906,13 @@ def process_cashfree_webhook_stateless(
     if not cashfree_gateway.verify_webhook_signature(ts, raw_body, sig):
         raise HTTPException(status_code=401, detail="Invalid Cashfree webhook signature")
 
-    from backend.app.services import corporate_email_service
+    from backend.app.services import corporate_email_service, corporate_payment_link_service
     with SessionLocal() as db:
         db.info["_defer_notifications"] = True
         res = process_cashfree_webhook(db, headers, raw_body)
         receipts, refunds = corporate_email_service.pop_pending_corporate_emails(db)
         wa_events = list(db.info.pop("_deferred_whatsapp_events", None) or [])
+        wa_events.extend(corporate_payment_link_service.pop_corporate_refund_whatsapp(db))
         return res, receipts, refunds, wa_events
 
 
@@ -1829,16 +1947,25 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
     refund = data.get("refund") or {}
 
     link_id_wh = str(data.get("link_id") or "").strip()
-    order_id = str(order.get("order_id") or link_id_wh or "").strip()
+    refund_id_wh = str(refund.get("refund_id") or data.get("refund_id") or "").strip() or None
+    cf_refund_id_wh = str(refund.get("cf_refund_id") or data.get("cf_refund_id") or "").strip() or None
+    order_id = str(
+        order.get("order_id")
+        or refund.get("order_id")
+        or data.get("order_id")
+        or link_id_wh
+        or ""
+    ).strip()
     cf_payment_id = str(payment.get("cf_payment_id") or order.get("transaction_id") or "").strip() or None
     event_time = str(payload.get("event_time") or ts or "").strip()
 
-    if not event_type or (not order_id and not link_id_wh):
-        raise HTTPException(status_code=400, detail="Webhook payload missing required event type or order_id")
+    if not event_type or (not order_id and not link_id_wh and not refund_id_wh and not cf_refund_id_wh):
+        raise HTTPException(status_code=400, detail="Webhook payload missing required event type or order/refund identifier")
 
     # Deterministic idempotency event key for webhook delivery deduplication
     body_digest = hashlib.sha256(raw_body).hexdigest()[:16]
-    event_key = f"{event_type}:{order_id}:{cf_payment_id or refund.get('refund_id') or 'none'}:{body_digest}"
+    key_ref = order_id or refund_id_wh or cf_refund_id_wh or link_id_wh or "unknown"
+    event_key = f"{event_type}:{key_ref}:{cf_payment_id or refund_id_wh or 'none'}:{body_digest}"
 
     # Atomic deduplication insert (allows safe reclaim only if an earlier delivery failed)
     try:
@@ -1912,6 +2039,15 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
         return corp_res
 
     # Peek patient_id/draft_id first so locks always acquire in canonical Patient -> Draft -> PaymentAttempt order
+    att_filter_clauses = []
+    if order_id:
+        att_filter_clauses.append(PaymentAttempt.cashfree_order_id == order_id)
+    if event_type == "REFUND_STATUS_WEBHOOK":
+        if refund_id_wh:
+            att_filter_clauses.append(PaymentAttempt.refund_id == refund_id_wh)
+        if cf_refund_id_wh:
+            att_filter_clauses.append(PaymentAttempt.cf_refund_id == cf_refund_id_wh)
+
     att_peek = (
         db.query(
             PaymentAttempt.id,
@@ -1919,8 +2055,10 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
             PaymentAttempt.clinic_id,
             PaymentAttempt.registration_draft_id,
         )
-        .filter(PaymentAttempt.cashfree_order_id == order_id)
+        .filter(or_(*att_filter_clauses))
         .first()
+        if att_filter_clauses
+        else None
     )
     if att_peek:
         if att_peek.patient_id:
@@ -1929,23 +2067,34 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
 
     attempt = (
         db.query(PaymentAttempt)
-        .filter(PaymentAttempt.cashfree_order_id == order_id)
+        .filter(PaymentAttempt.id == att_peek.id if att_peek else or_(*att_filter_clauses))
         .with_for_update()
         .first()
+        if att_filter_clauses
+        else None
     )
     if not attempt:
-        if event_type == "REFUND_STATUS_WEBHOOK" and order_id:
+        if event_type == "REFUND_STATUS_WEBHOOK" and (order_id or refund_id_wh or cf_refund_id_wh or link_id_wh):
             from backend.app.models.corporate_billing import CorporatePaymentLink
             from backend.app.services import corporate_payment_link_service
+            corp_clauses = []
+            if order_id:
+                corp_clauses.append(CorporatePaymentLink.cashfree_order_id == order_id)
+            if refund_id_wh:
+                corp_clauses.append(CorporatePaymentLink.refund_id == refund_id_wh)
+            if cf_refund_id_wh:
+                corp_clauses.append(CorporatePaymentLink.cf_refund_id == cf_refund_id_wh)
+            if link_id_wh:
+                corp_clauses.append(CorporatePaymentLink.link_id == link_id_wh)
             corp_link = (
                 db.query(CorporatePaymentLink)
-                .filter(CorporatePaymentLink.cashfree_order_id == order_id)
+                .filter(or_(*corp_clauses))
                 .with_for_update()
                 .first()
             )
             if corp_link:
                 r_status = str(refund.get("refund_status") or "").upper()
-                r_arn = str(refund.get("refund_arn") or refund.get("bank_reference") or "") or None
+                r_arn = str(refund.get("refund_arn") or refund.get("bank_reference") or "").strip() or None
                 corporate_payment_link_service.apply_corporate_refund_status_locked(
                     db,
                     corp_link,
@@ -1964,7 +2113,8 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
                 if not db.info.get("_defer_notifications"):
                     from backend.app.services import corporate_email_service
                     corporate_email_service.flush_all_corporate_emails(db)
-                return {"status": "processed", "order_id": order_id, "link_status": corp_link.status}
+                    corporate_payment_link_service.flush_corporate_refund_whatsapp(db)
+                return {"status": "processed", "order_id": order_id or corp_link.cashfree_order_id, "link_status": corp_link.status}
         if wh_event:
             wh_event.processing_status = "unmatched"
             wh_event.processed_at = datetime.now(timezone.utc)
@@ -2016,8 +2166,11 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
             transition_payment_status(attempt, "EXPIRED")
     elif event_type == "REFUND_STATUS_WEBHOOK":
         r_status = str(refund.get("refund_status") or "").upper()
+        r_arn = str(refund.get("refund_arn") or refund.get("bank_reference") or "").strip() or None
         attempt.refund_status = r_status or attempt.refund_status
         attempt.cf_refund_id = str(refund.get("cf_refund_id") or attempt.cf_refund_id or "") or None
+        if r_arn and not attempt.bank_reference:
+            attempt.bank_reference = r_arn[:64]
         if r_status == "SUCCESS" and attempt.status in ("SUCCESS", "REFUND_PENDING", "REQUIRES_REVIEW"):
             transition_payment_status(attempt, "REFUNDED")
             _sync_patient_on_refund(db, attempt, actor_user_id=attempt.cashier_user_id)
@@ -2027,11 +2180,16 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
                 actor_user_id=attempt.cashier_user_id,
                 entity_type="payment_attempt",
                 entity_id=attempt.id,
-                after={"order_id": order_id, "refund_id": attempt.refund_id, "cf_refund_id": attempt.cf_refund_id},
+                after={"order_id": attempt.cashfree_order_id, "refund_id": attempt.refund_id, "cf_refund_id": attempt.cf_refund_id, "refund_arn": r_arn},
             )
             _queue_refund_whatsapp(db, attempt, "SUCCESS", reason=attempt.refund_reason)
+            _enqueue_auto_refund_admin_alert_if_applicable(db, attempt, refund_status="SUCCESS")
         elif r_status in ("FAILED", "CANCELLED") and attempt.status == "REFUND_PENDING":
             _restore_patient_on_failed_refund(db, attempt, r_status, actor_user_id=attempt.cashier_user_id)
+            _queue_refund_whatsapp(db, attempt, r_status, reason=attempt.refund_reason)
+            _enqueue_auto_refund_admin_alert_if_applicable(
+                db, attempt, refund_status=r_status, error_detail=f"Cashfree webhook reported refund {r_status}"
+            )
 
     if wh_event:
         wh_event.processing_status = "review_required" if attempt.status == "REQUIRES_REVIEW" else "processed"
@@ -3189,6 +3347,136 @@ def sync_pending_admin_payments(
     )
 
 
+def reconcile_stale_patient_payments_batch(limit: int = 100) -> tuple[int, bool]:
+    """
+    Out-of-transaction reconciler batch for autonomous background sync.
+    Uses partial index scan, bounded parallel Cashfree HTTP outside DB locks, and canonical
+    lock order (Patient -> Draft -> PaymentAttempt with skip_locked) to prevent deadlocks
+    under 50M rows + 500 concurrent refunds.
+    """
+    if not settings.cashfree_configured:
+        return 0, False
+
+    now = datetime.now(timezone.utc)
+    stale_cutoff = now - timedelta(seconds=20)
+    with SessionLocal() as db:
+        refund_targets = (
+            db.query(
+                PaymentAttempt.id,
+                PaymentAttempt.status,
+                PaymentAttempt.cashfree_order_id,
+                PaymentAttempt.patient_id,
+                PaymentAttempt.clinic_id,
+                PaymentAttempt.registration_draft_id,
+            )
+            .filter(
+                PaymentAttempt.status == "REFUND_PENDING",
+                PaymentAttempt.cashfree_order_id.isnot(None),
+            )
+            .order_by(func.coalesce(PaymentAttempt.last_verified_at, PaymentAttempt.created_at).asc())
+            .limit(max(1, min(limit, 100)))
+            .all()
+        )
+        order_targets = (
+            db.query(
+                PaymentAttempt.id,
+                PaymentAttempt.status,
+                PaymentAttempt.cashfree_order_id,
+                PaymentAttempt.patient_id,
+                PaymentAttempt.clinic_id,
+                PaymentAttempt.registration_draft_id,
+            )
+            .filter(
+                PaymentAttempt.status.in_(("CREATED", "PENDING")),
+                PaymentAttempt.created_at <= stale_cutoff,
+                or_(
+                    PaymentAttempt.last_verified_at.is_(None),
+                    PaymentAttempt.last_verified_at <= stale_cutoff,
+                ),
+            )
+            .order_by(PaymentAttempt.created_at.asc())
+            .limit(20)
+            .all()
+        )
+
+    candidates = list(refund_targets) + list(order_targets)
+    if not candidates:
+        return 0, False
+
+    # Phase 2: Bounded parallel Cashfree HTTP calls outside ANY DB transaction/lock
+    if len(candidates) <= 1:
+        snapshots = [(c[0], c[3], c[4], c[5], _fetch_reconcile_snapshot(c[1], c[2])) for c in candidates]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, len(candidates))) as pool:
+            futs = [
+                (c[0], c[3], c[4], c[5], pool.submit(_fetch_reconcile_snapshot, c[1], c[2]))
+                for c in candidates
+            ]
+            snapshots = [(aid, pid, cid, did, fut.result()) for aid, pid, cid, did, fut in futs]
+
+    # Phase 3: Canonical lock order (Patient -> Draft -> PaymentAttempt) with skip_locked=True
+    updated = 0
+    remaining_refund_pending = False
+    wa_events: List[tuple] = []
+    with SessionLocal() as db:
+        for aid, pid, cid, did, snap in snapshots:
+            if snap.get("kind") in ("skip", "deferred"):
+                continue
+            if pid:
+                pat_locked = (
+                    db.query(Patient)
+                    .filter(Patient.id == pid)
+                    .with_for_update(skip_locked=True)
+                    .first()
+                )
+                if pat_locked is None:
+                    # Busy under another worker; defer cleanly to next tick without deadlock
+                    continue
+            _acquire_draft_lock(db, cid, did)
+            att = (
+                db.query(PaymentAttempt)
+                .filter(PaymentAttempt.id == aid)
+                .with_for_update(skip_locked=True)
+                .first()
+            )
+            if not att:
+                continue
+            before = (att.status, att.refund_status)
+            _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=att.cashier_user_id)
+            if (att.status, att.refund_status) != before:
+                updated += 1
+            if att.status == "REFUND_PENDING":
+                remaining_refund_pending = True
+        db.commit()
+        wa_events = list(db.info.pop("_pending_whatsapp_events", None) or [])
+
+    if wa_events:
+        _WHATSAPP_EXECUTOR.submit(_dispatch_whatsapp_events_list, wa_events)
+    return updated, (remaining_refund_pending or bool(refund_targets))
+
+
+def get_live_payment_updates_by_ids(
+    db: Session,
+    current_admin,
+    payment_ids: List[uuid.UUID],
+) -> List[AdminPaymentItem]:
+    """O(k) primary-key lookup for specific pending payment/refund IDs (never scans full table)."""
+    if not payment_ids:
+        return []
+    clinic_id = resolve_clinic_id(current_admin)
+    rows = (
+        db.query(PaymentAttempt, Patient, User)
+        .outerjoin(Patient, PaymentAttempt.patient_id == Patient.id)
+        .outerjoin(User, PaymentAttempt.cashier_user_id == User.id)
+        .filter(
+            PaymentAttempt.clinic_id == clinic_id,
+            PaymentAttempt.id.in_(payment_ids[:25]),
+        )
+        .all()
+    )
+    return [_to_admin_payment_item(att, pat, usr) for att, pat, usr in rows]
+
+
 def export_admin_payments_csv(
     db: Session,
     current_admin,
@@ -3266,3 +3554,498 @@ def export_admin_payments_csv(
             _safe_csv(item.cashier_name or ""),
         ])
     return buf.getvalue()
+
+
+# ── 36-Hour Orphan Patient Payment Auto-Refund Engine ─────────────────────────
+
+
+def _link_if_patient_already_exists_locked(
+    db: Session,
+    attempt: PaymentAttempt,
+) -> Optional[str]:
+    """
+    Defense-in-depth before initiating a 36h orphan refund:
+    Return 'linked' (and repair PaymentAttempt.patient_id), 'syncing', or None.
+    """
+    from backend.app.models.cached_patient_registration import CachedPatientRegistration
+
+    now = datetime.now(timezone.utc)
+    existing_pat = (
+        db.query(Patient)
+        .filter(Patient.payment_attempt_id == attempt.id, Patient.deleted_at.is_(None))
+        .first()
+    )
+    if existing_pat:
+        attempt.patient_id = existing_pat.id
+        if existing_pat.patient_code:
+            attempt.invoice_ref = existing_pat.patient_code
+        attempt.reconciliation_note = "Linked to existing registered patient; skipped 36h auto-refund."
+        return "linked"
+
+    att_str = str(attempt.id)
+    draft_str = (attempt.registration_draft_id or "").strip()
+    cached_rows = (
+        db.query(CachedPatientRegistration)
+        .filter(CachedPatientRegistration.status.in_(("SUCCESS", "SYNCING")))
+        .all()
+    )
+    for rec in cached_rows:
+        pdata = dict(rec.patient_data or {})
+        rec_att = str(pdata.get("payment_attempt_id") or "").strip()
+        rec_draft = str(pdata.get("registration_draft_id") or "").strip()
+        matches = (
+            rec_att == att_str
+            or rec.idempotency_key == f"paid-unsaved-{att_str}"
+            or (draft_str and rec_draft == draft_str)
+        )
+        if not matches:
+            continue
+        if rec.status == "SUCCESS" and rec.permanent_patient_id:
+            pat = (
+                db.query(Patient)
+                .filter(Patient.id == rec.permanent_patient_id, Patient.deleted_at.is_(None))
+                .first()
+            )
+            if pat:
+                attempt.patient_id = pat.id
+                if pat.patient_code:
+                    attempt.invoice_ref = pat.patient_code
+                attempt.reconciliation_note = "Linked via completed cached registration; skipped 36h auto-refund."
+                return "linked"
+        elif rec.status == "SYNCING":
+            last_try = _as_utc(rec.last_attempt_at or rec.updated_at or rec.created_at)
+            if last_try and (now - last_try) < timedelta(seconds=120):
+                return "syncing"
+    return None
+
+
+def _claim_orphan_auto_refund_phase1(
+    db: Session,
+    attempt_id: uuid.UUID,
+    *,
+    hours: int,
+) -> Dict[str, Any]:
+    """
+    Phase 1: Acquire canonical Draft -> PaymentAttempt lock, verify no patient is linked,
+    and atomically claim REFUND_PENDING before issuing any Cashfree HTTP call.
+    """
+    peek = db.query(PaymentAttempt.clinic_id, PaymentAttempt.registration_draft_id).filter(
+        PaymentAttempt.id == attempt_id
+    ).first()
+    if not peek:
+        return {"action": "skip"}
+
+    if peek.registration_draft_id:
+        _acquire_draft_lock(db, peek.clinic_id, peek.registration_draft_id)
+
+    attempt = (
+        db.query(PaymentAttempt)
+        .filter(PaymentAttempt.id == attempt_id)
+        .with_for_update(skip_locked=True)
+        .first()
+    )
+    if not attempt:
+        return {"action": "skip"}
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=max(1, int(hours)))
+    paid_ref_time = _as_utc(attempt.paid_at or attempt.created_at)
+    if (
+        attempt.status != "SUCCESS"
+        or attempt.patient_id is not None
+        or str(attempt.registration_draft_id or "").startswith("due_")
+        or bool(attempt.refund_id)
+        or bool(attempt.cf_refund_id)
+        or str(attempt.refund_status or "").upper() in ("INITIATING", "PENDING", "ONHOLD", "SUCCESS")
+        or _q2(attempt.amount) <= Decimal("0.00")
+        or not paid_ref_time
+        or paid_ref_time > cutoff
+    ):
+        return {"action": "skip"}
+
+    link_state = _link_if_patient_already_exists_locked(db, attempt)
+    if link_state == "linked":
+        db.commit()
+        return {"action": "skip"}
+    if link_state == "syncing":
+        return {"action": "skip"}
+
+    from backend.app.models.cached_patient_registration import CachedPatientRegistration
+
+    reg_meta = dict(attempt.registration_payload or {})
+    prev_failures = int(reg_meta.get("auto_refund_attempts") or 0)
+    if prev_failures >= 5:
+        transition_payment_status(attempt, "REQUIRES_REVIEW")
+        attempt.reconciliation_note = (
+            f"36h auto-refund halted after {prev_failures} gateway failures; manual admin review required."
+        )
+        audit_service.log(
+            db,
+            "payment.auto_refund_36h_halted",
+            actor_user_id=attempt.cashier_user_id,
+            entity_type="payment_attempt",
+            entity_id=attempt.id,
+            after={"order_id": attempt.cashfree_order_id, "attempts": prev_failures},
+        )
+        db.commit()
+        return {"action": "requires_review"}
+
+    att_str = str(attempt.id)
+    draft_str = (attempt.registration_draft_id or "").strip()
+    if not reg_meta.get("mobile") or not reg_meta.get("patient_name"):
+        cached_rows = (
+            db.query(CachedPatientRegistration)
+            .filter(CachedPatientRegistration.status.in_(("FAILED", "PENDING", "SYNCING", "REFUNDED")))
+            .all()
+        )
+        for rec in cached_rows:
+            pdata = dict(rec.patient_data or {})
+            rec_att = str(pdata.get("payment_attempt_id") or "").strip()
+            rec_draft = str(pdata.get("registration_draft_id") or "").strip()
+            if (
+                rec_att == att_str
+                or rec.idempotency_key == f"paid-unsaved-{att_str}"
+                or (draft_str and rec_draft == draft_str)
+            ):
+                if not reg_meta.get("mobile") and pdata.get("mobile"):
+                    reg_meta["mobile"] = pdata.get("mobile")
+                if not reg_meta.get("patient_name") and pdata.get("name"):
+                    reg_meta["patient_name"] = pdata.get("name")
+                if not reg_meta.get("email") and pdata.get("email"):
+                    reg_meta["email"] = pdata.get("email")
+
+    refund_id = f"AREF_{attempt.id.hex[:24].upper()}"
+    idem_key = f"auto-refund-36h-{attempt.id}"
+    refund_amt = _q2(attempt.amount)
+    refund_reason = f"Automatic refund: no patient registered within {hours}h of UPI payment"
+
+    reg_meta["is_auto_refund_36h"] = True
+    attempt.registration_payload = reg_meta
+    transition_payment_status(attempt, "REFUND_PENDING")
+    attempt.refund_id = refund_id
+    attempt.refund_amount = refund_amt
+    attempt.refund_reason = refund_reason[:255]
+    attempt.refund_status = "INITIATING"
+    attempt.reconciliation_note = f"36h orphan auto-refund initiated at {now.isoformat()}"
+    oid = attempt.cashfree_order_id
+    needs_contact_lookup = not bool(reg_meta.get("mobile") or reg_meta.get("customer_phone"))
+    db.commit()
+    return {
+        "action": "claim",
+        "order_id": oid,
+        "refund_id": refund_id,
+        "refund_amt": refund_amt,
+        "refund_reason": refund_reason,
+        "idem_key": idem_key,
+        "needs_contact_lookup": needs_contact_lookup,
+    }
+
+
+def _merge_contact_into_meta(reg_meta: Dict[str, Any], extra_contact: Optional[Dict[str, str]]) -> Dict[str, Any]:
+    if not extra_contact:
+        return reg_meta
+    if not reg_meta.get("mobile") and extra_contact.get("mobile"):
+        reg_meta["mobile"] = extra_contact["mobile"]
+    if not reg_meta.get("patient_name") and extra_contact.get("patient_name"):
+        reg_meta["patient_name"] = extra_contact["patient_name"]
+    if not reg_meta.get("email") and extra_contact.get("email"):
+        reg_meta["email"] = extra_contact["email"]
+    return reg_meta
+
+
+def _rollback_orphan_auto_refund_claim(
+    db: Session,
+    attempt_id: uuid.UUID,
+    err_msg: str,
+    *,
+    extra_contact: Optional[Dict[str, str]] = None,
+) -> str:
+    attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == attempt_id).with_for_update().first()
+    if not attempt or attempt.status != "REFUND_PENDING" or attempt.refund_status != "INITIATING":
+        return "noop"
+
+    err_txt = str(err_msg or "Gateway refund rejected")
+    reg_meta = _merge_contact_into_meta(dict(attempt.registration_payload or {}), extra_contact)
+    reg_meta["is_auto_refund_36h"] = True
+    attempts = int(reg_meta.get("auto_refund_attempts") or 0) + 1
+    reg_meta["auto_refund_attempts"] = attempts
+    reg_meta["last_auto_refund_error"] = err_txt[:240]
+    attempt.registration_payload = reg_meta
+    attempt.refund_id = None
+    attempt.refund_status = "FAILED"
+    attempt.reconciliation_note = f"36h auto-refund error (attempt {attempts}/5): {err_txt[:180]}"
+
+    if attempts >= 5:
+        transition_payment_status(attempt, "REQUIRES_REVIEW")
+        result_state = "requires_review"
+        alert_status = "REQUIRES_REVIEW"
+    else:
+        transition_payment_status(attempt, "SUCCESS")
+        result_state = "failed"
+        alert_status = "FAILED"
+
+    _queue_refund_whatsapp(db, attempt, "FAILED", reason=attempt.refund_reason)
+    _enqueue_auto_refund_admin_alert_if_applicable(
+        db,
+        attempt,
+        refund_status=alert_status,
+        error_detail=err_txt[:240],
+    )
+    db.commit()
+    _flush_whatsapp_events(db)
+    return result_state
+
+
+def _finalize_orphan_auto_refund_phase3(
+    db: Session,
+    attempt_id: uuid.UUID,
+    gw_ref: Dict[str, Any],
+    refund_reason: str,
+    hours: int,
+    *,
+    extra_contact: Optional[Dict[str, str]] = None,
+) -> str:
+    from backend.app.models.cached_patient_registration import CachedPatientRegistration
+
+    attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == attempt_id).with_for_update().first()
+    if not attempt:
+        return "skipped"
+
+    gw_refund_id = str(gw_ref.get("refund_id") or "").strip()
+    if gw_refund_id and not attempt.refund_id:
+        attempt.refund_id = gw_refund_id[:100]
+    attempt.cf_refund_id = str(gw_ref.get("cf_refund_id") or attempt.cf_refund_id or "") or None
+    gw_ref_status = str(gw_ref.get("refund_status") or "PENDING").upper()
+    attempt.refund_status = gw_ref_status
+    r_arn = str(gw_ref.get("refund_arn") or gw_ref.get("bank_reference") or "").strip() or None
+    if r_arn and not attempt.bank_reference:
+        attempt.bank_reference = r_arn[:64]
+
+    final_state = "initiated"
+    if gw_ref_status == "SUCCESS" and attempt.status in ("SUCCESS", "REFUND_PENDING"):
+        transition_payment_status(attempt, "REFUNDED")
+        final_state = "refunded"
+    elif gw_ref_status in ("FAILED", "CANCELLED") and attempt.status == "REFUND_PENDING":
+        transition_payment_status(attempt, "SUCCESS")
+        attempt.refund_status = gw_ref_status
+        attempt.refund_id = None
+        final_state = "failed"
+
+    now = datetime.now(timezone.utc)
+    reg_meta = _merge_contact_into_meta(dict(attempt.registration_payload or {}), extra_contact)
+    reg_meta["is_auto_refund_36h"] = True
+    if final_state in ("initiated", "refunded"):
+        att_str = str(attempt.id)
+        draft_str = (attempt.registration_draft_id or "").strip()
+        cached_candidates = (
+            db.query(CachedPatientRegistration)
+            .filter(CachedPatientRegistration.status.in_(("FAILED", "PENDING")))
+            .all()
+        )
+        for rec in cached_candidates:
+            pdata = dict(rec.patient_data or {})
+            rec_att = str(pdata.get("payment_attempt_id") or "").strip()
+            rec_draft = str(pdata.get("registration_draft_id") or "").strip()
+            if (
+                rec_att == att_str
+                or rec.idempotency_key == f"paid-unsaved-{att_str}"
+                or (draft_str and rec_draft == draft_str)
+            ):
+                if not reg_meta.get("mobile") and pdata.get("mobile"):
+                    reg_meta["mobile"] = pdata.get("mobile")
+                if not reg_meta.get("patient_name") and pdata.get("name"):
+                    reg_meta["patient_name"] = pdata.get("name")
+                if not reg_meta.get("email") and pdata.get("email"):
+                    reg_meta["email"] = pdata.get("email")
+                rec.status = "REFUNDED"
+                rec.failure_reason = f"Auto-refunded after {hours}h (no patient registered). Ref: {attempt.refund_id}"
+                rec.synced_at = now
+    attempt.registration_payload = reg_meta
+
+    audit_service.log(
+        db,
+        "payment.auto_refund_36h_initiated",
+        actor_user_id=attempt.cashier_user_id,
+        entity_type="payment_attempt",
+        entity_id=attempt.id,
+        after={
+            "order_id": attempt.cashfree_order_id,
+            "cf_payment_id": attempt.cf_payment_id,
+            "refund_id": attempt.refund_id,
+            "cf_refund_id": attempt.cf_refund_id,
+            "refund_amount": str(attempt.refund_amount or attempt.amount),
+            "refund_status": attempt.refund_status,
+            "hours_threshold": hours,
+            "reason": refund_reason,
+        },
+    )
+    _queue_refund_whatsapp(db, attempt, attempt.refund_status or "PENDING", reason=refund_reason)
+    if gw_ref_status in ("SUCCESS", "FAILED", "CANCELLED"):
+        _enqueue_auto_refund_admin_alert_if_applicable(
+            db,
+            attempt,
+            refund_status=gw_ref_status,
+            error_detail=(f"Cashfree returned refund {gw_ref_status}" if gw_ref_status in ("FAILED", "CANCELLED") else None),
+        )
+    db.commit()
+    _flush_whatsapp_events(db)
+    return final_state
+
+
+def _fetch_gateway_customer_contact(order_id: str) -> Optional[Dict[str, str]]:
+    """Best-effort outside-lock lookup of real customer mobile/name/email from Cashfree order."""
+    try:
+        order = cashfree_gateway.get_order(order_id) or {}
+    except Exception:
+        return None
+    cust = order.get("customer_details") or {}
+    if not isinstance(cust, dict):
+        return None
+    lab_digits = "".join(c for c in str(getattr(settings, "LAB_PHONE", "") or "") if c.isdigit())[-10:]
+    raw_phone = "".join(c for c in str(cust.get("customer_phone") or "") if c.isdigit())[-10:]
+    mobile = ""
+    if len(raw_phone) == 10 and raw_phone[0] in "6789" and raw_phone not in ("9999999999", lab_digits):
+        mobile = raw_phone
+    name = str(cust.get("customer_name") or "").strip()[:120]
+    email = str(cust.get("customer_email") or "").strip()
+    if "@" not in email:
+        email = ""
+    if not mobile and not name and not email:
+        return None
+    return {"mobile": mobile, "patient_name": name, "email": email}
+
+
+def process_single_orphan_auto_refund(
+    attempt_id: uuid.UUID,
+    *,
+    hours: Optional[int] = None,
+) -> str:
+    """
+    Execute 3-phase automatic refund for a single 36h+ unlinked SUCCESS PaymentAttempt.
+    Returns one of: 'initiated', 'refunded', 'skipped', 'failed', 'requires_review'.
+    """
+    eff_hours = max(1, int(hours if hours is not None else getattr(settings, "ORPHAN_PAYMENT_AUTO_REFUND_HOURS", 36) or 36))
+    claim = _tx_run(lambda db: _claim_orphan_auto_refund_phase1(db, attempt_id, hours=eff_hours))
+    if claim.get("action") == "requires_review":
+        return "requires_review"
+    if claim.get("action") != "claim":
+        return "skipped"
+
+    extra_contact: Optional[Dict[str, str]] = None
+    if claim.get("needs_contact_lookup"):
+        extra_contact = _fetch_gateway_customer_contact(claim["order_id"])
+
+    gw_ref: Optional[Dict[str, Any]] = None
+    try:
+        # Pre-check Cashfree to avoid duplicate refunds if a dashboard/prior refund already exists
+        existing_refunds = cashfree_gateway.get_refunds(claim["order_id"]) or []
+        gw_ref = next(
+            (
+                r for r in existing_refunds
+                if r.get("refund_id") == claim["refund_id"]
+                or str(r.get("refund_status") or "").upper() in ("SUCCESS", "PENDING", "ONHOLD")
+            ),
+            None,
+        )
+    except cashfree_gateway.CashfreeGatewayError as pre_exc:
+        logger.warning(
+            "Pre-refund Cashfree lookup failed for order %s (continuing with idempotency key): %s",
+            claim["order_id"],
+            pre_exc.message,
+        )
+
+    if gw_ref is None:
+        try:
+            gw_ref = cashfree_gateway.create_refund(
+                order_id=claim["order_id"],
+                refund_id=claim["refund_id"],
+                refund_amount=float(claim["refund_amt"]),
+                refund_note=claim["refund_reason"],
+                idempotency_key=claim["idem_key"],
+            )
+        except cashfree_gateway.CashfreeGatewayError as exc:
+            logger.warning(
+                "36h auto-refund gateway call failed for order %s (retryable=%s): %s",
+                claim["order_id"],
+                exc.retryable,
+                exc.message,
+            )
+            if not exc.retryable:
+                return _tx_run(
+                    lambda db: _rollback_orphan_auto_refund_claim(
+                        db, attempt_id, exc.message, extra_contact=extra_contact
+                    )
+                )
+            # Retryable error: keep REFUND_PENDING/INITIATING briefly so reconciler verifies Cashfree truth
+            return "failed"
+
+    outcome = _tx_run(
+        lambda db: _finalize_orphan_auto_refund_phase3(
+            db, attempt_id, gw_ref, claim["refund_reason"], eff_hours, extra_contact=extra_contact
+        )
+    )
+    if outcome == "initiated":
+        try:
+            from backend.app.services.payment_reconciler import wake_payment_reconciler
+            wake_payment_reconciler()
+        except Exception:
+            pass
+    return outcome
+
+
+def sweep_orphan_paid_attempts_for_auto_refund(
+    *,
+    limit: int = 20,
+    hours: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Find verified SUCCESS UPI payments with no registered patient after `hours` (default 36h)
+    and initiate automatic Cashfree refunds safely without double-refunding.
+    """
+    eff_hours = max(1, int(hours if hours is not None else getattr(settings, "ORPHAN_PAYMENT_AUTO_REFUND_HOURS", 36) or 36))
+    if not settings.cashfree_configured or not getattr(settings, "ORPHAN_PAYMENT_AUTO_REFUND_ENABLED", True):
+        return {
+            "checked": 0,
+            "initiated": 0,
+            "refunded": 0,
+            "skipped": 0,
+            "failed": 0,
+            "requires_review": 0,
+            "hours_threshold": eff_hours,
+        }
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=eff_hours)
+    with SessionLocal() as db:
+        candidate_ids = [
+            row[0]
+            for row in (
+                db.query(PaymentAttempt.id)
+                .filter(
+                    PaymentAttempt.status == "SUCCESS",
+                    PaymentAttempt.patient_id.is_(None),
+                    ~PaymentAttempt.registration_draft_id.like("due_%"),
+                    PaymentAttempt.refund_id.is_(None),
+                    PaymentAttempt.cf_refund_id.is_(None),
+                    PaymentAttempt.amount > 0,
+                    func.coalesce(PaymentAttempt.paid_at, PaymentAttempt.created_at) <= cutoff,
+                )
+                .order_by(func.coalesce(PaymentAttempt.paid_at, PaymentAttempt.created_at).asc())
+                .limit(max(1, min(int(limit or 20), 50)))
+                .all()
+            )
+        ]
+
+    summary = {
+        "checked": len(candidate_ids),
+        "initiated": 0,
+        "refunded": 0,
+        "skipped": 0,
+        "failed": 0,
+        "requires_review": 0,
+        "hours_threshold": eff_hours,
+    }
+    for aid in candidate_ids:
+        res = process_single_orphan_auto_refund(aid, hours=eff_hours)
+        if res in summary:
+            summary[res] += 1
+    return summary

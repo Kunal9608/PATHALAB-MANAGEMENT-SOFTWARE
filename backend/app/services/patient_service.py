@@ -28,13 +28,15 @@ def _check_duplicates(
     from backend.app.models.user import User, RoleEnum
     from fastapi import HTTPException
 
-    if force_duplicate:
+    def _validate_force_override():
+        if not force_duplicate:
+            return
         caller = db.query(User).filter(User.id == actor_user_id).first() if actor_user_id else None
         caller_role = getattr(getattr(caller, "role", None), "value", getattr(caller, "role", None))
-        if caller_role != RoleEnum.admin.value and caller_role != RoleEnum.admin:
+        if caller_role not in (RoleEnum.admin.value, RoleEnum.staff.value, RoleEnum.admin, RoleEnum.staff):
             raise HTTPException(
                 status_code=403,
-                detail="Only administrators can override duplicate patient warnings",
+                detail="Only active clinic staff or administrators can override duplicate patient warnings",
             )
         clean_reason = (duplicate_override_reason or "").strip()
         if len(clean_reason) < 5:
@@ -51,8 +53,8 @@ def _check_duplicates(
     except Exception:
         pass
 
-    # 1. Real-time duplicate detection: same mobile within 24 hours
-    time_threshold = datetime.now(timezone.utc) - timedelta(hours=24)
+    # 1. Real-time duplicate detection: same mobile within 5 hours
+    time_threshold = datetime.now(timezone.utc) - timedelta(hours=5)
     recent_query = db.query(Patient).filter(
         Patient.mobile == mobile,
         Patient.created_at >= time_threshold,
@@ -78,6 +80,7 @@ def _check_duplicates(
                     "existing_patient": existing_info
                 }
             )
+        _validate_force_override()
         audit_service.log(
             db,
             "patient.duplicate_override",
@@ -92,10 +95,11 @@ def _check_duplicates(
             },
         )
 
-    # 2. Same day, same tests check
+    # 2. Same day, same tests check (within the same 5-hour duplicate window)
     query = db.query(Patient).filter(
         Patient.mobile == mobile,
         Patient.sample_date == sample_date,
+        Patient.created_at >= time_threshold,
         Patient.deleted_at.is_(None)
     )
     if exclude_patient_id:
@@ -114,6 +118,7 @@ def _check_duplicates(
             dup_names = ", ".join([str(t.name) for t in dup_tests])
             if not force_duplicate:
                 raise ValueError(f"Patient with mobile {mobile} has already booked test(s) ({dup_names}) on this day")
+            _validate_force_override()
             audit_service.log(
                 db,
                 "patient.duplicate_override",
@@ -366,35 +371,56 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
     reg_date_str = patient.sample_date.strftime("%d %b %Y") if patient.sample_date else date.today().strftime("%d %b %Y")
 
     pm_val = getattr(patient.payment_mode, "value", patient.payment_mode) or getattr(payload, "payment_mode", None) or ""
+    reg_notify_ctx = {
+        "patient_name": patient.name,
+        "patient_code": patient_code,
+        "mobile": patient.mobile,
+        "age": patient.age,
+        "gender": patient.gender.value if hasattr(patient.gender, 'value') else str(patient.gender),
+        "total_amount": tot_amt,
+        "discount_amount": disc_amt,
+        "final_amount": net_payable,
+        "net_amount": net_payable,
+        "amount_paid": paid_amt,
+        "paid_amount": paid_amt,
+        "due_amount": due_amt,
+        "registered_date": reg_date_str,
+        "payment_mode": str(pm_val),
+        "cf_payment_id": getattr(verified_payment_attempt, "cf_payment_id", None) if verified_payment_attempt is not None else None,
+        "cashfree_order_id": getattr(verified_payment_attempt, "cashfree_order_id", None) if verified_payment_attempt is not None else None,
+        "bank_reference": getattr(verified_payment_attempt, "bank_reference", None) if verified_payment_attempt is not None else None,
+    }
+    enqueued_reg_job = False
     if background_tasks:
         background_tasks.add_task(
             notification_service.notify,
             "patient_registered",
             patient.mobile,
-            {
-                "patient_name": patient.name,
-                "patient_code": patient_code,
-                "mobile": patient.mobile,
-                "age": patient.age,
-                "gender": patient.gender.value if hasattr(patient.gender, 'value') else str(patient.gender),
-                "total_amount": tot_amt,
-                "discount_amount": disc_amt,
-                "final_amount": net_payable,
-                "net_amount": net_payable,
-                "amount_paid": paid_amt,
-                "paid_amount": paid_amt,
-                "due_amount": due_amt,
-                "registered_date": reg_date_str,
-                "payment_mode": str(pm_val),
-                "cf_payment_id": getattr(verified_payment_attempt, "cf_payment_id", None) if verified_payment_attempt is not None else None,
-                "cashfree_order_id": getattr(verified_payment_attempt, "cashfree_order_id", None) if verified_payment_attempt is not None else None,
-                "bank_reference": getattr(verified_payment_attempt, "bank_reference", None) if verified_payment_attempt is not None else None,
-            }
+            reg_notify_ctx,
         )
+    elif patient.mobile:
+        from backend.app.services import background_jobs
+        background_jobs.enqueue_job(
+            db,
+            "notify_generic",
+            {
+                "event_type": "patient_registered",
+                "recipient": patient.mobile,
+                "context": reg_notify_ctx,
+            },
+            idempotency_key=f"notify_patient_registered:{patient.id}",
+        )
+        enqueued_reg_job = True
 
     db.flush()
     response_payload = _patient_to_dict(db, patient)
     db.commit()
+    if enqueued_reg_job:
+        try:
+            from backend.app.services import background_jobs
+            background_jobs.notify_jobs_worker()
+        except Exception:
+            pass
     try:
         from backend.app.core import copilot_cache
         copilot_cache.invalidate_patient_sync(patient_code)
@@ -543,17 +569,35 @@ def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
         db.add(status_history_entry)
 
         from backend.app.services import notification_service
-        if background_tasks and new_status not in ["report_ready", "partial_release"]:
-            background_tasks.add_task(
-                notification_service.notify,
-                "status_update",
-                patient.mobile,
-                {
-                    "patient_name": patient.name,
-                    "patient_code": patient.patient_code,
-                    "status": new_status,
-                }
-            )
+        enqueued_status_job = False
+        if new_status not in ["report_ready", "partial_release"] and patient.mobile:
+            status_ctx = {
+                "patient_name": patient.name,
+                "patient_code": patient.patient_code,
+                "status": new_status,
+            }
+            if background_tasks:
+                background_tasks.add_task(
+                    notification_service.notify,
+                    "status_update",
+                    patient.mobile,
+                    status_ctx,
+                )
+            else:
+                from backend.app.services import background_jobs
+                background_jobs.enqueue_job(
+                    db,
+                    "notify_generic",
+                    {
+                        "event_type": "status_update",
+                        "recipient": patient.mobile,
+                        "context": status_ctx,
+                    },
+                    idempotency_key=f"notify_status_update:{patient.id}:{new_status}",
+                )
+                enqueued_status_job = True
+    else:
+        enqueued_status_job = False
 
     patient_repo.update_patient(db, patient_id, **update_data)
     audit_service.log(
@@ -565,6 +609,12 @@ def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
         after=update_data,
     )
     db.commit()
+    if enqueued_status_job:
+        try:
+            from backend.app.services import background_jobs
+            background_jobs.notify_jobs_worker()
+        except Exception:
+            pass
 
     patient = patient_repo.get_by_id(db, patient_id)
     if patient and patient.patient_code:

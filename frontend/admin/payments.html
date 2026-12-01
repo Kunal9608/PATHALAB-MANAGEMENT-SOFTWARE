@@ -464,6 +464,10 @@
             <span class="env-pill-dot"></span>
             <span id="cf-env-label">Cashfree Gateway</span>
           </span>
+          <span class="env-pill live" id="live-sync-pill" title="Automatically updates pending refunds and payments in real time">
+            <span class="env-pill-dot"></span>
+            <span id="live-sync-label">Live Auto-Sync</span>
+          </span>
           <button class="btn btn-secondary btn-sm" id="sync-pending-btn">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
             Sync Pending
@@ -715,8 +719,8 @@
 </div>
 
 <div id="toast-container"></div>
-<script src="/assets/js/toast.js"></script>
-<script src="/assets/js/modal.js"></script>
+<script src="/assets/js/toast.js?v=2"></script>
+<script src="/assets/js/modal.js?v=2"></script>
 <script src="/assets/js/cache-manager.js"></script>
 <script src="/assets/js/api-client.js"></script>
 <script src="/assets/js/table.js"></script>
@@ -730,11 +734,26 @@
   let currentCorpStatusFilter = 'ALL';
   let latestItemsById = new Map();
   let latestCorpItemsById = new Map();
+  let lastPatientSummary = null;
+  let lastCorpSummary = null;
+  let openDetailRef = null; // { kind, id }
+  let liveSyncTimer = null;
+  let liveSyncInFlight = false;
   let activeRefundItem = null;
   let activeRefundKind = 'patient';
   let refundMode = 'full';
   let searchDebounce = null;
   let corpSearchDebounce = null;
+
+  function safeToast(msg, type = 'info') {
+    try {
+      if (window.Toast && typeof window.Toast.show === 'function') {
+        window.Toast.show(msg, type);
+      } else if (window.Toast && typeof window.Toast[type] === 'function') {
+        window.Toast[type](msg);
+      }
+    } catch (_) {}
+  }
 
   function escHtml(v) {
     return String(v == null ? '' : v)
@@ -962,7 +981,7 @@
         },
       },
     ],
-    fetchFn: async (params) => {
+    fetchFn: async (params, options = {}) => {
       const filters = currentFilterParams();
       const qs = new URLSearchParams();
       qs.set('page', String(params.page || 1));
@@ -972,11 +991,18 @@
       if (filters.from_date) qs.set('from_date', filters.from_date);
       if (filters.to_date) qs.set('to_date', filters.to_date);
 
-      const res = await API.get(`/api/payments/admin/transactions?${qs.toString()}`);
+      const res = await API.get(`/api/payments/admin/transactions?${qs.toString()}`, {
+        cache: false,
+        silent: Boolean(options && options.silent),
+        skipBackgroundRefresh: Boolean(options && options.silent),
+      });
+      lastPatientSummary = res.summary || lastPatientSummary;
       renderSummary(res.summary);
+      const items = res.items || [];
       latestItemsById.clear();
-      (res.items || []).forEach(it => latestItemsById.set(it.id, it));
-      return { items: res.items || [], total: res.total || 0 };
+      items.forEach(it => latestItemsById.set(it.id, it));
+      scheduleNextLiveSync(getPendingIds('patient').length || getPendingIds('corporate').length ? 4000 : 0);
+      return { items, total: res.total || 0 };
     },
   });
 
@@ -986,6 +1012,7 @@
 
   function openDetailModal(item) {
     if (!item) return;
+    openDetailRef = { kind: 'patient', id: item.id };
     const body = document.getElementById('detail-modal-body');
     const footer = document.getElementById('detail-modal-footer');
     const patientDisplay = item.patient_name
@@ -1211,7 +1238,7 @@
         },
       },
     ],
-    fetchFn: async (params) => {
+    fetchFn: async (params, options = {}) => {
       const filters = currentCorpFilterParams();
       const qs = new URLSearchParams();
       qs.set('page', String(params.page || 1));
@@ -1221,16 +1248,28 @@
       if (filters.from_date) qs.set('from_date', filters.from_date);
       if (filters.to_date) qs.set('to_date', filters.to_date);
 
-      const res = await API.get(`/api/payments/admin/corporate/transactions?${qs.toString()}`);
+      const res = await API.get(`/api/payments/admin/corporate/transactions?${qs.toString()}`, {
+        cache: false,
+        silent: Boolean(options && options.silent),
+        skipBackgroundRefresh: Boolean(options && options.silent),
+      });
+      lastCorpSummary = res.summary || lastCorpSummary;
       renderCorpSummary(res.summary);
+      const items = res.items || [];
       latestCorpItemsById.clear();
-      (res.items || []).forEach(it => latestCorpItemsById.set(it.id, it));
-      return { items: res.items || [], total: res.total || 0 };
+      items.forEach(it => latestCorpItemsById.set(it.id, it));
+      scheduleNextLiveSync(getPendingIds('patient').length || getPendingIds('corporate').length ? 4000 : 0);
+      return { items, total: res.total || 0 };
     },
   });
 
+  if (corpTable.watch) {
+    corpTable.watch(['/api/payments']);
+  }
+
   function openCorpDetailModal(item) {
     if (!item) return;
+    openDetailRef = { kind: 'corporate', id: item.id };
     const body = document.getElementById('detail-modal-body');
     const footer = document.getElementById('detail-modal-footer');
     body.innerHTML = `
@@ -1637,19 +1676,170 @@
         refund_reason: reasonVal,
         cancel_order: cancelOrderVal,
       });
+      const updatedRow = {
+        ...activeRefundItem,
+        status: res.status || activeRefundItem.status,
+        refund_status: res.refund_status || activeRefundItem.refund_status,
+        refund_id: res.refund_id || activeRefundItem.refund_id,
+        refund_amount: res.refund_amount ?? Number(amtVal.toFixed(2)),
+        refund_reason: res.refund_reason || reasonVal,
+      };
+      if (isCorpRefund) {
+        patchSingleRowInPlace('corporate', corpTable, 'corporate-table-container', updatedRow);
+      } else {
+        patchSingleRowInPlace('patient', table, 'payments-table-container', updatedRow);
+      }
       Modal.close('refund-modal');
-      Toast.success(`Refund ${res.refund_status || res.status} (${res.refund_id || 'Cashfree'})`);
       activeRefundItem = null;
+      safeToast(`Refund ${res.refund_status || res.status} (${res.refund_id || 'Cashfree'})`, 'success');
       if (isCorpRefund) {
         await corpTable.refresh({ keepPage: true, silent: true });
       } else {
         await table.refresh({ keepPage: true, silent: true });
       }
+      scheduleNextLiveSync(4000);
     } catch (err) {
-      Toast.error(err.message || 'Refund request failed');
+      safeToast(err.message || 'Refund request failed', 'error');
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Confirm Refund';
+    }
+  });
+
+  const PENDING_LIVE_STATES = new Set(['REFUND_PENDING', 'PENDING', 'CREATED', 'ACTIVE', 'PARTIALLY_PAID']);
+
+  function getPendingIds(kind) {
+    const map = kind === 'corporate' ? latestCorpItemsById : latestItemsById;
+    const ids = [];
+    for (const [id, it] of map.entries()) {
+      const st = String(it.status || '').toUpperCase();
+      if (PENDING_LIVE_STATES.has(st)) {
+        ids.push(String(id));
+      }
+    }
+    return ids.slice(0, 25);
+  }
+
+  function patchSingleRowInPlace(kind, tableInstance, containerId, updatedItem) {
+    const id = String(updatedItem.id);
+    const map = kind === 'corporate' ? latestCorpItemsById : latestItemsById;
+    const prev = map.get(id);
+    map.set(id, updatedItem);
+
+    // Update table.items cache for row indexing
+    if (Array.isArray(tableInstance.items)) {
+      const idx = tableInstance.items.findIndex(r => String(r.id) === id);
+      if (idx !== -1) tableInstance.items[idx] = updatedItem;
+    }
+
+    const container = document.getElementById(containerId);
+    const btnEl = container?.querySelector(`button[data-id="${CSS.escape(id)}"]`);
+    const tr = btnEl ? btnEl.closest('tr') : null;
+    if (tr && Array.isArray(tableInstance.columns)) {
+      const tds = tr.querySelectorAll('td');
+      tableInstance.columns.forEach((col, colIdx) => {
+        if (!tds[colIdx]) return;
+        const val = col.key ? (updatedItem[col.key] ?? '') : '';
+        tds[colIdx].innerHTML = col.render ? col.render(val, updatedItem, colIdx + 1) : escHtml(String(val));
+      });
+    }
+
+    if (openDetailRef && openDetailRef.kind === kind && String(openDetailRef.id) === id) {
+      const modalEl = document.getElementById('detail-modal');
+      if (modalEl && modalEl.classList.contains('open')) {
+        if (kind === 'corporate') openCorpDetailModal(updatedItem);
+        else openDetailModal(updatedItem);
+      }
+    }
+
+    const oldSt = String(prev?.status || '').toUpperCase();
+    const newSt = String(updatedItem.status || '').toUpperCase();
+    if (oldSt && oldSt !== newSt) {
+      const label = kind === 'corporate'
+        ? (updatedItem.company_name || updatedItem.invoice_number || updatedItem.link_id || 'Corporate link')
+        : (updatedItem.patient_name || updatedItem.patient_code || updatedItem.cashfree_order_id || 'Patient payment');
+      if (oldSt === 'REFUND_PENDING' && newSt === 'REFUNDED') {
+        safeToast(`Refund settled for ${label} (REFUNDED)`, 'success');
+      } else if (oldSt === 'REFUND_PENDING' && (newSt === 'PAID' || newSt === 'SUCCESS')) {
+        safeToast(`Refund failed/cancelled for ${label} — balance restored`, 'info');
+      } else if ((oldSt === 'PENDING' || oldSt === 'CREATED' || oldSt === 'ACTIVE') && (newSt === 'SUCCESS' || newSt === 'PAID')) {
+        safeToast(`Payment verified for ${label}`, 'success');
+      }
+    }
+  }
+
+  function updateLiveIndicator() {
+    const lbl = document.getElementById('live-sync-label');
+    const pill = document.getElementById('live-sync-pill');
+    if (!lbl || !pill) return;
+    if (document.visibilityState === 'hidden') {
+      pill.classList.remove('live');
+      lbl.textContent = 'Live Paused';
+      return;
+    }
+    pill.classList.add('live');
+    lbl.textContent = 'Live Auto-Sync';
+  }
+
+  async function runLiveSyncTick() {
+    if (liveSyncInFlight || document.visibilityState === 'hidden') return;
+    const pIds = getPendingIds('patient');
+    const cIds = getPendingIds('corporate');
+    if (pIds.length === 0 && cIds.length === 0) {
+      return;
+    }
+
+    liveSyncInFlight = true;
+    try {
+      const qs = new URLSearchParams();
+      if (pIds.length) qs.set('patient_ids', pIds.join(','));
+      if (cIds.length) qs.set('corp_ids', cIds.join(','));
+      const res = await API.get(`/api/payments/admin/live-updates?${qs.toString()}`, {
+        cache: false,
+        silent: true,
+        skipBackgroundRefresh: true,
+      });
+
+      for (const item of (res.patient_items || [])) {
+        const prev = latestItemsById.get(String(item.id));
+        if (!prev || prev.status !== item.status || prev.refund_status !== item.refund_status || prev.cf_payment_id !== item.cf_payment_id) {
+          patchSingleRowInPlace('patient', table, 'payments-table-container', item);
+        }
+      }
+      for (const item of (res.corporate_items || [])) {
+        const prev = latestCorpItemsById.get(String(item.id));
+        if (!prev || prev.status !== item.status || prev.refund_status !== item.refund_status || prev.cf_payment_id !== item.cf_payment_id) {
+          patchSingleRowInPlace('corporate', corpTable, 'corporate-table-container', item);
+        }
+      }
+    } catch (_) {
+      // Silent retry on transient network hiccup
+    } finally {
+      liveSyncInFlight = false;
+      if (getPendingIds('patient').length > 0 || getPendingIds('corporate').length > 0) {
+        scheduleNextLiveSync(4000);
+      }
+    }
+  }
+
+  function scheduleNextLiveSync(delayMs) {
+    if (liveSyncTimer) {
+      clearTimeout(liveSyncTimer);
+      liveSyncTimer = null;
+    }
+    if (!delayMs || delayMs <= 0 || document.visibilityState === 'hidden') return;
+    liveSyncTimer = setTimeout(runLiveSyncTick, delayMs);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    updateLiveIndicator();
+    if (document.visibilityState === 'visible') {
+      if (getPendingIds('patient').length > 0 || getPendingIds('corporate').length > 0) {
+        scheduleNextLiveSync(500);
+      }
+    } else if (liveSyncTimer) {
+      clearTimeout(liveSyncTimer);
+      liveSyncTimer = null;
     }
   });
 
@@ -1657,6 +1847,10 @@
   await Promise.all([table.load(), corpTable.load()]);
   if (urlTab === 'corporate') {
     switchGatewaySection('corporate');
+  }
+  updateLiveIndicator();
+  if (getPendingIds('patient').length > 0 || getPendingIds('corporate').length > 0) {
+    scheduleNextLiveSync(4000);
   }
 })();
 </script>

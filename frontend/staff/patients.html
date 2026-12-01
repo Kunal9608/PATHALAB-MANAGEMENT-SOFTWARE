@@ -412,11 +412,11 @@
       <div class="form-field mb-2">
         <label class="form-label" for="payment-collection-mode">Payment Mode</label>
         <select class="form-select" id="payment-collection-mode">
-          <option value="qr">QR Code / UPI Scan</option>
           <option value="cash">Cash Received</option>
+          <option value="qr">QR Code / UPI Scan</option>
         </select>
       </div>
-      <div id="payment-collection-qr-box" style="text-align:center;padding:10px;background:var(--color-bg-alt);border:1px dashed var(--color-border);border-radius:var(--radius-md);margin-bottom:6px">
+      <div id="payment-collection-qr-box" style="display:none;text-align:center;padding:10px;background:var(--color-bg-alt);border:1px dashed var(--color-border);border-radius:var(--radius-md);margin-bottom:6px">
         <div id="payment-collection-qr-canvas" style="width:100%"></div>
       </div>
       <div id="payment-collection-cash-notice" style="display:none;margin-bottom:6px"></div>
@@ -1095,12 +1095,12 @@
       An outstanding balance of <strong>${formatCurrency(dueAmount)}</strong> remains. Please collect payment via Cashfree UPI QR or Cash.
     `;
     const modeSelect = document.getElementById('payment-collection-mode');
-    modeSelect.value = 'qr';
+    modeSelect.value = 'cash';
     modeSelect.disabled = false;
     const qrBox = document.getElementById('payment-collection-qr-box');
     const qrCanvas = document.getElementById('payment-collection-qr-canvas');
     const cashNotice = document.getElementById('payment-collection-cash-notice');
-    qrBox.style.display = '';
+    qrBox.style.display = 'none';
     qrCanvas.innerHTML = '';
     if (cashNotice) {
       cashNotice.style.display = 'none';
@@ -1219,7 +1219,11 @@
     closeBtn.onclick = () => cleanupModal();
 
     Modal.open('payment-collection-modal');
-    await collector.ensureQrRendered();
+    await collector.syncState(true);
+    if (modeSelect.value === 'qr') {
+      qrBox.style.display = '';
+      await collector.ensureQrRendered();
+    }
   };
 
   window.handleViewReportClick = async function(reportId, patientId, code, name) {

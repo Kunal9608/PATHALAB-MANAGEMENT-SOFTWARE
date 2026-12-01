@@ -76,14 +76,14 @@ def enqueue_job(
 
 
 def _default_notify_report_ready(payload: Dict[str, Any]) -> None:
-    from backend.app.core.storage import download_file_object
+    from backend.app.core.storage import download_file_bytes
     from backend.app.services import notification_service
 
     file_bytes = None
     file_path = payload.get("file_path")
     if file_path:
         try:
-            file_bytes = download_file_object(file_path)
+            file_bytes = download_file_bytes(file_path)
         except Exception as exc:
             logger.warning(f"Report job could not load attachment '{file_path}': {exc}")
 
@@ -92,6 +92,7 @@ def _default_notify_report_ready(payload: Dict[str, Any]) -> None:
         "patient_code": payload.get("patient_code"),
         "age": payload.get("age"),
         "registered_date": payload.get("registered_date"),
+        "due_amount": payload.get("due_amount", 0.0),
         "attachment_bytes": file_bytes,
         "attachment_name": payload.get("attachment_name"),
         "mobile": payload.get("mobile"),

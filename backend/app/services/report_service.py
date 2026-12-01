@@ -170,6 +170,7 @@ def upload_report(db: Session, patient_id: uuid.UUID, file_bytes: bytes,
                 "patient_code": patient.patient_code,
                 "age": patient.age,
                 "registered_date": reg_date_str,
+                "due_amount": float(getattr(patient, "amount_due", 0) or 0),
                 "file_path": db_file_path,
                 "attachment_name": attachment_name,
                 "mobile": patient.mobile,
@@ -179,6 +180,7 @@ def upload_report(db: Session, patient_id: uuid.UUID, file_bytes: bytes,
         )
 
         db.commit()
+        background_jobs.notify_jobs_worker()
     except Exception as exc:
         db.rollback()
         cleanup_quarantined_file(quarantine_path)

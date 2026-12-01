@@ -1274,18 +1274,18 @@
     const record = failedRecords.find(r => r.id === recordId);
     if (!record) return;
 
-    Modal.confirm({
-      title: 'Discard Failed Registration?',
-      body: `
-        <div style="font-size:14px;color:var(--color-ink);line-height:1.6">
-          <p style="margin-bottom:8px">Are you sure you want to discard this unsynchronized patient registration?</p>
-          <div style="background:var(--surface-table-header);padding:10px 14px;border-radius:6px;border:1px solid var(--color-border);margin:10px 0;">
-            <div style="font-weight:700;">${escapeHtml(record.patient_name)}</div>
-            <div style="font-size:12px;color:var(--color-ink-muted);">Ref: ${escapeHtml(record.temp_ref_id)} · Mobile: ${escapeHtml(record.mobile || '—')}</div>
-          </div>
-          <p style="font-size:12px;color:var(--color-error);margin:0;display:flex;align-items:center;gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span>Warning: This offline registration has not been synchronized and will be permanently deleted.</span></p>
+    const deleteBody = `
+      <div style="font-size:14px;color:var(--color-ink);line-height:1.6">
+        <p style="margin-bottom:8px">Are you sure you want to discard this unsynchronized patient registration?</p>
+        <div style="background:var(--surface-table-header);padding:10px 14px;border-radius:6px;border:1px solid var(--color-border);margin:10px 0;">
+          <div style="font-weight:700;">${escapeHtml(record.patient_name)}</div>
+          <div style="font-size:12px;color:var(--color-ink-muted);">Ref: ${escapeHtml(record.temp_ref_id)} · Mobile: ${escapeHtml(record.mobile || '—')}</div>
         </div>
-      `,
+        <p style="font-size:12px;color:var(--color-error);margin:0;display:flex;align-items:center;gap:6px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span>Warning: This offline registration has not been synchronized and will be permanently deleted.</span></p>
+      </div>
+    `;
+
+    Modal.confirm('Discard Failed Registration?', deleteBody, {
       confirmText: 'Yes, Delete',
       cancelText: 'Keep Record',
       danger: true,
@@ -1310,52 +1310,49 @@
     if (!record) return;
 
     const existing = record.existingPatient || {};
-    const existingName = existing.name || 'Existing Patient';
-    const existingDate = existing.sample_date ? new Date(existing.sample_date).toLocaleDateString() : 'earlier today';
+    const existingName = existing.name || '';
+    const existingDate = existing.sample_date ? new Date(existing.sample_date).toLocaleDateString() : '';
     const existingCode = existing.patient_code || '';
+    const conflictSummary = existingName
+      ? `${escapeHtml(existingName)}${existingCode ? ' (' + escapeHtml(existingCode) + ')' : ''}`
+      : (record.failure_reason || record.error_message ? escapeHtml(record.failure_reason || record.error_message) : `Mobile: ${escapeHtml(record.mobile || '—')}`);
 
     const contentHtml = `
       <div style="font-size:14px;color:var(--color-ink);line-height:1.6">
-        <p style="margin-bottom:12px">
-          A patient with this mobile number already exists:
+        <p style="margin-bottom:10px">
+          A duplicate patient conflict was detected for <strong>${escapeHtml(record.patient_name || 'this registration')}</strong> (${escapeHtml(record.mobile || '—')}):
         </p>
-        <div style="background:var(--surface-table-header);padding:12px 16px;border-radius:6px;border:1px solid var(--color-border);margin-bottom:16px">
-          <div style="font-weight:700;color:var(--color-ink)">${escapeHtml(existingName)} ${existingCode ? '(' + escapeHtml(existingCode) + ')' : ''}</div>
-          <div style="font-size:12px;color:var(--color-ink-muted)">Registered: ${escapeHtml(existingDate)}</div>
+        <div style="background:var(--surface-table-header);padding:12px 16px;border-radius:6px;border:1px solid var(--color-border);margin-bottom:14px">
+          <div style="font-weight:700;color:var(--color-ink)">${conflictSummary}</div>
+          ${existingDate ? `<div style="font-size:12px;color:var(--color-ink-muted);margin-top:3px">Registered: ${escapeHtml(existingDate)}</div>` : ''}
         </div>
         <p style="font-size:13px;color:var(--color-ink-muted);margin-bottom:0">
-          Would you like to authorize an independent second registration with a new Patient ID and new invoice, or cancel/discard this offline record?
+          Do you want to authorize and force-save this as an independent registration with a new Patient ID, or keep it pending?
         </p>
       </div>
     `;
 
-    Modal.confirm({
-      title: 'Duplicate Patient Registration',
-      body: contentHtml,
+    Modal.confirm('Duplicate Patient Registration', contentHtml, {
       confirmText: 'Force Save Both',
-      cancelText: 'Cancel & Discard',
+      cancelText: 'Keep Pending',
       danger: false,
       onConfirm: async () => {
-        if (record.isLocal) {
-          await OfflineQueue.resolveConflict(record.localId, 'force', 'Admin verified duplicate registration');
-        } else {
-          await API.post(`/api/v1/offline-patients/${record.id}/retry`, {
-            force_duplicate: true,
-            duplicate_override_reason: 'Admin verified duplicate registration',
-          });
+        try {
+          if (record.isLocal) {
+            await OfflineQueue.resolveConflict(record.localId, 'force', 'Admin verified duplicate registration');
+          } else {
+            await API.post(`/api/v1/offline-patients/${record.id}/retry`, {
+              force_duplicate: true,
+              duplicate_override_reason: 'Admin verified duplicate registration',
+            });
+          }
+          Toast.show('Force save authorized. Synchronizing...', 'success', 4000);
+          setTimeout(loadFailedPatients, 800);
+        } catch (err) {
+          Toast.show(err.message || 'Failed to resolve duplicate conflict', 'error', 6000);
+          throw err;
         }
-        Toast.show('Force save authorized. Synchronizing...', 'info', 4000);
-        setTimeout(loadFailedPatients, 800);
       },
-      onCancel: async () => {
-        if (record.isLocal) {
-          await OfflineQueue.resolveConflict(record.localId, 'discard');
-        } else {
-          await API.delete(`/api/v1/offline-patients/${record.id}`).catch(() => {});
-        }
-        removeRowAnimation(recordId);
-        Toast.show('Record discarded.', 'info', 3000);
-      }
     });
   }
 

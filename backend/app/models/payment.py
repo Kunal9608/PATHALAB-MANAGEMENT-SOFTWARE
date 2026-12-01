@@ -157,6 +157,23 @@ class PaymentAttempt(Base):
             "patient_id",
             postgresql_where=text("patient_id IS NOT NULL"),
         ),
+        Index(
+            "idx_payment_attempts_refund_id",
+            "refund_id",
+            postgresql_where=text("refund_id IS NOT NULL"),
+        ),
+        Index(
+            "idx_payment_attempts_cf_refund_id",
+            "cf_refund_id",
+            postgresql_where=text("cf_refund_id IS NOT NULL"),
+        ),
+        Index(
+            "idx_payment_attempts_active_reconcile",
+            "status",
+            "last_verified_at",
+            "created_at",
+            postgresql_where=text("status IN ('CREATED', 'PENDING', 'REFUND_PENDING', 'REQUIRES_REVIEW')"),
+        ),
     )
 
 

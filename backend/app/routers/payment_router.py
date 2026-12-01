@@ -114,7 +114,7 @@ async def cancel_pending_payment(
 
 
 @router.post("/api/payments/{payment_id}/refund", response_model=CashfreePaymentResponse)
-@limiter.limit("120/minute", key_func=get_payment_rate_limit_key)
+@limiter.limit("1000/minute", key_func=get_payment_rate_limit_key)
 async def refund_payment(
     payment_id: uuid.UUID,
     payload: CashfreeRefundRequest,
@@ -207,6 +207,40 @@ def release_without_payment(
     return payment_service.release_patient_without_payment(db, patient_id, current_user)
 
 
+@router.get("/api/payments/admin/live-updates")
+@limiter.limit("180/minute", key_func=get_payment_rate_limit_key)
+def get_admin_live_payment_updates(
+    request: Request,
+    patient_ids: Optional[str] = None,
+    corp_ids: Optional[str] = None,
+    current_admin=Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin only: O(k) primary-key lookup for only the pending IDs currently visible on screen."""
+    def _parse_uuids(raw: Optional[str]) -> list[uuid.UUID]:
+        out: list[uuid.UUID] = []
+        for part in (raw or "").split(","):
+            s = part.strip()
+            if not s:
+                continue
+            try:
+                out.append(uuid.UUID(s))
+            except ValueError:
+                continue
+            if len(out) >= 25:
+                break
+        return out
+
+    p_uuids = _parse_uuids(patient_ids)
+    c_uuids = _parse_uuids(corp_ids)
+    p_items = payment_service.get_live_payment_updates_by_ids(db, current_admin, p_uuids) if p_uuids else []
+    c_items = corporate_payment_link_service.get_live_corporate_updates_by_ids(db, c_uuids) if c_uuids else []
+    return {
+        "patient_items": p_items,
+        "corporate_items": c_items,
+    }
+
+
 @router.get("/api/payments/admin/transactions", response_model=AdminPaymentListResponse)
 @limiter.limit("120/minute")
 def list_admin_payments(
@@ -242,6 +276,19 @@ def sync_pending_admin_payments(
 ):
     """Admin only: reconcile pending UPI orders and pending refunds directly with Cashfree."""
     return payment_service.sync_pending_admin_payments(db, current_admin)
+
+
+@router.post("/api/payments/admin/auto-refund-orphans")
+@limiter.limit("10/minute")
+def sweep_orphan_paid_attempts_admin(
+    request: Request,
+    current_admin=Depends(require_admin),
+):
+    """
+    Admin only: scan verified SUCCESS UPI payments older than 36h without a linked patient
+    and initiate automatic Cashfree refunds safely (idempotent, lock-safe).
+    """
+    return payment_service.sweep_orphan_paid_attempts_for_auto_refund(limit=25)
 
 
 @router.get("/api/payments/admin/export-csv")
@@ -357,7 +404,7 @@ def cancel_corporate_link(
 
 
 @router.post("/api/payments/corporate/links/{link_record_id}/refund", response_model=CorporatePaymentLinkResponse)
-@limiter.limit("120/minute", key_func=get_payment_rate_limit_key)
+@limiter.limit("1000/minute", key_func=get_payment_rate_limit_key)
 async def refund_corporate_link(
     link_record_id: uuid.UUID,
     payload: CashfreeRefundRequest,
@@ -366,9 +413,11 @@ async def refund_corporate_link(
     current_admin=Depends(require_admin_stateless),
 ):
     """Admin only: initiate Cashfree refund for a paid corporate payment link without blocking on email I/O."""
-    resp, rc, rf = await corporate_payment_link_service.ainitiate_corporate_refund(
+    resp, rc, rf, wa_events = await corporate_payment_link_service.ainitiate_corporate_refund(
         link_record_id, payload, current_admin
     )
     if rc or rf:
         background_tasks.add_task(corporate_email_service.dispatch_corporate_email_batch, rc, rf)
+    if wa_events:
+        background_tasks.add_task(payment_service._dispatch_whatsapp_events_list, wa_events)
     return resp

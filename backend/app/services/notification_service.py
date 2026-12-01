@@ -370,6 +370,191 @@ class EmailProvider(NotificationProvider):
                 footer_note="This email contains a temporary sign-in credential. Store it securely.",
             )
 
+        elif event_type == "refund_update":
+            raw_amt = self._value(context, "refund_amount", "0.00")
+            try:
+                amt_fmt = f"{float(raw_amt):,.2f}"
+            except (ValueError, TypeError):
+                amt_fmt = self._escape(raw_amt)
+            raw_r_status = self._value(context, "refund_status", "PENDING").upper()
+            raw_ref_id = self._value(context, "refund_id") or self._value(context, "cashfree_order_id", "N/A")
+            raw_utr = self._value(context, "bank_reference")
+            raw_reason = self._value(context, "refund_reason")
+            p_name = self._escape(raw_patient_name)
+            p_code = self._escape(raw_patient_code or "N/A")
+            ref_id_esc = self._escape(raw_ref_id)
+            utr_esc = self._escape(raw_utr)
+            reason_esc = self._escape(raw_reason)
+
+            if raw_r_status in ("SUCCESS", "REFUNDED"):
+                subject = f"Refund Successful (₹{amt_fmt}) | Akriti Diagnostics"
+                badge_txt, badge_tone = "REFUND SUCCESS", "success"
+                hero_title = "Your UPI refund is complete"
+                status_label = "Completed & Credited"
+                accent_color = c["success"]
+                msg_body = f"Your refund of <strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> has been processed and completed by our payment gateway."
+                footer_callout = "The refunded amount is credited to your original UPI / bank payment source."
+            elif raw_r_status in ("FAILED", "CANCELLED"):
+                subject = f"Refund Update (₹{amt_fmt}) | Akriti Diagnostics"
+                badge_txt, badge_tone = f"REFUND {raw_r_status}", "danger"
+                hero_title = f"Refund {raw_r_status.title()}"
+                status_label = raw_r_status
+                accent_color = c["danger"]
+                msg_body = f"Your refund attempt of <strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> could not be completed ({self._escape(raw_r_status)})."
+                footer_callout = "Your original payment balance has been restored on your laboratory record. Contact reception for assistance."
+            else:
+                subject = f"Refund Initiated (₹{amt_fmt}) | Akriti Diagnostics"
+                badge_txt, badge_tone = "REFUND INITIATED", "warning"
+                hero_title = "Your UPI refund has been initiated"
+                status_label = "Initiated (Processing)"
+                accent_color = c["warning"]
+                msg_body = f"A refund of <strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> has been initiated and is being processed."
+                footer_callout = "UPI refunds usually reflect in your bank account within 3–5 business days."
+
+            utr_row = (
+                f'<tr><td style="padding:11px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Bank / UTR Ref</td>'
+                f'<td align="right" style="padding:11px 16px;border-bottom:1px solid {c["border"]};font-family:\'Courier New\',Courier,monospace;font-size:13px;font-weight:700;color:{c["ink"]};">{utr_esc}</td></tr>'
+                if utr_esc else ""
+            )
+            reason_row = (
+                f'<tr><td style="padding:11px 16px;font-size:13px;color:{c["muted"]};">Reason</td>'
+                f'<td align="right" style="padding:11px 16px;font-size:13px;color:{c["ink"]};">{reason_esc}</td></tr>'
+                if reason_esc else ""
+            )
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {p_name},</p>
+<p style="margin:0 0 18px;color:{c['body']};">{msg_body}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['border']};border-radius:10px;overflow:hidden;">
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Patient ID</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:13.5px;font-weight:700;color:{c['ink']};">{p_code}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Refund Amount</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:14px;font-weight:700;color:{accent_color};">₹{amt_fmt}</td></tr>
+  <tr><td style="padding:11px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Refund Reference</td><td align="right" style="padding:11px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:13px;color:{c['ink']};">{ref_id_esc}</td></tr>
+  <tr><td style="padding:11px 16px;{'border-bottom:1px solid ' + c['border'] + ';' if reason_row else ''}font-size:13px;color:{c['muted']};">Status</td><td align="right" style="padding:11px 16px;{'border-bottom:1px solid ' + c['border'] + ';' if reason_row else ''}font-size:13px;font-weight:700;color:{accent_color};">{self._escape(status_label)}</td></tr>
+  {utr_row}
+  {reason_row}
+</table>
+{self._callout(footer_callout, tone="success" if raw_r_status in ("SUCCESS", "REFUNDED") else ("danger" if raw_r_status in ("FAILED", "CANCELLED") else "cobalt"))}'''
+            html_body = self._layout(
+                preheader=f"Refund update (₹{amt_fmt}): {status_label}",
+                title=hero_title,
+                subtitle="Payment Refund Notification",
+                badge=badge_txt,
+                badge_tone=badge_tone,
+                content=content,
+                footer_note="Automated refund update from Akriti Diagnostics Center.",
+            )
+            text_body = (
+                f"Hello {raw_patient_name},\n\n"
+                f"{hero_title} (₹{amt_fmt}) for Patient ID {raw_patient_code or 'N/A'}.\n"
+                f"Refund Reference: {raw_ref_id}\nStatus: {status_label}\n"
+                + (f"Bank / UTR Ref: {raw_utr}\n" if raw_utr else "")
+                + (f"Reason: {raw_reason}\n" if raw_reason else "")
+                + f"\n{footer_callout}"
+            )
+
+        elif event_type == "auto_refund_admin_alert":
+            raw_amt = self._value(context, "refund_amount", "0.00")
+            try:
+                amt_fmt = f"{float(raw_amt):,.2f}"
+            except (ValueError, TypeError):
+                amt_fmt = self._escape(raw_amt)
+            raw_r_status = self._value(context, "refund_status", "SUCCESS").upper()
+            raw_order_id = self._value(context, "cashfree_order_id", "N/A")
+            raw_txn_id = self._value(context, "cf_payment_id", "N/A")
+            raw_ref_id = self._value(context, "refund_id") or "N/A"
+            raw_cf_ref_id = self._value(context, "cf_refund_id")
+            raw_utr = self._value(context, "bank_reference")
+            raw_reason = self._value(context, "refund_reason", "Automatic 36h orphan payment refund")
+            raw_error = self._value(context, "error_detail")
+            raw_mobile = self._value(context, "mobile", "N/A")
+            raw_ts = self._value(context, "timestamp_ist")
+
+            is_success = raw_r_status in ("SUCCESS", "REFUNDED")
+            p_name = self._escape(raw_patient_name)
+            p_mobile = self._escape(raw_mobile)
+            order_esc = self._escape(raw_order_id)
+            txn_esc = self._escape(raw_txn_id)
+            ref_esc = self._escape(raw_ref_id)
+            cf_ref_esc = self._escape(raw_cf_ref_id)
+            utr_esc = self._escape(raw_utr)
+            reason_esc = self._escape(raw_reason)
+            err_esc = self._escape(raw_error)
+            ts_esc = self._escape(raw_ts)
+
+            if is_success:
+                subject = self._subject_value(
+                    f"Auto-Refund Successful (₹{amt_fmt}) — {raw_order_id} | Akriti Diagnostics"
+                )
+                badge_txt, badge_tone = "AUTO-REFUND SUCCESS", "success"
+                hero_title = "36h Auto-Refund Completed"
+                status_label = "REFUNDED (Settled)"
+                accent_color = c["success"]
+                intro_html = (
+                    f"An automatic 36-hour unlinked UPI payment refund of "
+                    f"<strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> has been "
+                    f"<strong style=\"color:{c['success']};\">COMPLETED</strong> on Cashfree."
+                )
+                callout_html = self._callout(
+                    "No patient was registered against this Cashfree order within 36 hours, so the amount was automatically refunded to the patient's UPI source and recorded in Track Payments & Audit Log.",
+                    tone="success",
+                )
+            else:
+                subject = self._subject_value(
+                    f"Auto-Refund Failed (₹{amt_fmt}) — {raw_order_id} | Akriti Diagnostics"
+                )
+                badge_txt, badge_tone = f"AUTO-REFUND {raw_r_status}", "danger"
+                hero_title = "36h Auto-Refund Failed — Action Required"
+                status_label = raw_r_status
+                accent_color = c["danger"]
+                intro_html = (
+                    f"An automatic 36-hour unlinked UPI payment refund of "
+                    f"<strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> "
+                    f"<strong style=\"color:{c['danger']};\">FAILED ({self._escape(raw_r_status)})</strong>."
+                )
+                callout_html = self._callout(
+                    "Please review this transaction in Admin → Track Payments immediately and trigger a manual refund or link it if a patient registration exists.",
+                    tone="danger",
+                )
+
+            extra_rows = ""
+            if cf_ref_esc:
+                extra_rows += f'<tr><td style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Cashfree Refund ID</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-family:\'Courier New\',Courier,monospace;font-size:13px;color:{c["ink"]};">{cf_ref_esc}</td></tr>'
+            if utr_esc:
+                extra_rows += f'<tr><td style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Bank / ARN / UTR Ref</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-family:\'Courier New\',Courier,monospace;font-size:13px;font-weight:700;color:{c["volt"]};">{utr_esc}</td></tr>'
+            if ts_esc:
+                extra_rows += f'<tr><td style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Timestamp (IST)</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["ink"]};">{ts_esc}</td></tr>'
+            if err_esc:
+                extra_rows += f'<tr><td style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Failure Detail</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["danger"]};">{err_esc}</td></tr>'
+
+            content = f'''<p style="margin:0 0 14px;color:{c['body']};">{intro_html}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['border']};border-radius:10px;overflow:hidden;">
+  <tr><td style="padding:10px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Patient / Customer</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c['border']};font-size:13px;font-weight:700;color:{c['ink']};">{p_name} ({p_mobile})</td></tr>
+  <tr><td style="padding:10px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Refund Amount</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:14px;font-weight:700;color:{accent_color};">₹{amt_fmt}</td></tr>
+  <tr><td style="padding:10px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Order Reference</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:13px;color:{c['ink']};">{order_esc}</td></tr>
+  <tr><td style="padding:10px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Cashfree Payment ID</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:13px;color:{c['ink']};">{txn_esc}</td></tr>
+  <tr><td style="padding:10px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Refund Reference</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:13px;color:{c['ink']};">{ref_esc}</td></tr>
+  <tr><td style="padding:10px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Status</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c['border']};font-size:13px;font-weight:700;color:{accent_color};">{self._escape(status_label)}</td></tr>
+  {extra_rows}
+  <tr><td style="padding:10px 16px;font-size:13px;color:{c['muted']};">Reason</td><td align="right" style="padding:10px 16px;font-size:13px;color:{c['ink']};">{reason_esc}</td></tr>
+</table>
+{callout_html}'''
+            html_body = self._layout(
+                preheader=f"36h Auto-Refund {status_label}: ₹{amt_fmt} ({raw_order_id})",
+                title=hero_title,
+                subtitle="Automated Orphan-Payment Refund Alert",
+                badge=badge_txt,
+                badge_tone=badge_tone,
+                content=content,
+                footer_note="Internal Admin Alert — Akriti Diagnostics Center.",
+            )
+            text_body = (
+                f"{hero_title}\n\n"
+                f"Patient/Customer: {raw_patient_name} ({raw_mobile})\n"
+                f"Amount: ₹{amt_fmt}\nOrder ID: {raw_order_id}\nCashfree Txn ID: {raw_txn_id}\n"
+                f"Refund Ref: {raw_ref_id}\nStatus: {status_label}\n"
+                + (f"Bank/UTR Ref: {raw_utr}\n" if raw_utr else "")
+                + (f"Error: {raw_error}\n" if raw_error else "")
+                + f"Reason: {raw_reason}\n"
+            )
+
         elif event_type in ("report_ready", "report_released"):
             subject = "Your diagnostic report is ready | Akriti Diagnostics"
             has_attachment = bool(context.get("attachment_bytes") and context.get("attachment_name"))
@@ -722,7 +907,8 @@ class EmailProvider(NotificationProvider):
 
     def send(self, event_type: str, recipient_email: str, context: Dict[str, Any]) -> bool:
         try:
-            if not recipient_email or "@" not in str(recipient_email):
+            target_email = str((context or {}).get("email") or recipient_email or "").strip()
+            if not target_email or "@" not in target_email:
                 return False
 
             # --- BREVO CONFIG CHECK ---
@@ -793,7 +979,7 @@ class EmailProvider(NotificationProvider):
                 },
                 "to": [
                     {
-                        "email": recipient_email
+                        "email": target_email
                     }
                 ],
                 "subject": subject,
@@ -1040,8 +1226,9 @@ class WhatsAppProvider(NotificationProvider):
                 refund_amt_f = 0.0
             refund_status = str(context.get("refund_status") or "PENDING").upper()
             is_done = refund_status in ("SUCCESS", "REFUNDED")
-            headline = "completed & credited" if is_done else "initiated"
-            status_label = "Completed (Credited)" if is_done else "Initiated (Processing)"
+            is_fail = refund_status in ("FAILED", "CANCELLED")
+            headline = "completed & credited" if is_done else ("failed / cancelled" if is_fail else "initiated")
+            status_label = "Completed (Credited)" if is_done else (f"Failed ({refund_status})" if is_fail else "Initiated (Processing)")
             bank_reference = context.get("bank_reference")
             reason = context.get("refund_reason")
 
@@ -1057,7 +1244,11 @@ class WhatsAppProvider(NotificationProvider):
             timeline_note = (
                 "The refund has been processed to your original UPI source."
                 if is_done
-                else "UPI refunds usually reflect in your bank account within 3–5 business days."
+                else (
+                    "Refund could not complete automatically; our billing team has been notified and will assist you shortly."
+                    if is_fail
+                    else "UPI refunds usually reflect in your bank account within 3–5 business days."
+                )
             )
             return (
                 f"🏥 *{lab_name}*\n"
@@ -1072,6 +1263,50 @@ class WhatsAppProvider(NotificationProvider):
                 + "\n".join(ref_rows) + "\n\n"
                 f"ℹ️ _{timeline_note}_\n\n"
                 f"_Thank you for your patience — {lab_name}._"
+            )
+
+        elif event_type == "corporate_refund_update":
+            try:
+                refund_amt_f = float(context.get("refund_amount") or 0)
+            except (ValueError, TypeError):
+                refund_amt_f = 0.0
+            refund_status = str(context.get("refund_status") or "PENDING").upper()
+            is_done = refund_status in ("SUCCESS", "REFUNDED")
+            is_fail = refund_status in ("FAILED", "CANCELLED")
+            headline = "completed & credited" if is_done else ("failed/cancelled" if is_fail else "initiated")
+            status_label = "Completed (Credited)" if is_done else (refund_status if is_fail else "Initiated (Processing)")
+            company_name = context.get("company_name") or "Corporate Client"
+            inv_num = context.get("invoice_number") or "INVOICE"
+            bank_reference = context.get("bank_reference")
+            reason = context.get("refund_reason")
+            ref_rows = [
+                f"• Invoice: `{inv_num}`",
+                f"• Refund Amount: *₹{refund_amt_f:,.2f}*",
+                f"• Status: *{status_label}*",
+            ]
+            if context.get("refund_id"):
+                ref_rows.append(f"• Refund Ref: `{context.get('refund_id')}`")
+            if bank_reference:
+                ref_rows.append(f"• Bank / UTR Ref: `{bank_reference}`")
+            if reason:
+                ref_rows.append(f"• Note: _{reason}_")
+            timeline_note = (
+                "The corporate refund has been completed by Cashfree."
+                if is_done
+                else (
+                    "Refund could not settle; invoice balance has been restored."
+                    if is_fail
+                    else "Corporate refunds usually settle within 3–5 business days."
+                )
+            )
+            return (
+                f"🏥 *{lab_name}*\n"
+                f"_Corporate Refund Update_\n"
+                f"{divider}\n\n"
+                f"Dear *{company_name}*,\n"
+                f"Your corporate invoice refund has been *{headline}*.\n\n"
+                + "\n".join(ref_rows) + "\n\n"
+                f"ℹ️ _{timeline_note}_"
             )
 
         elif event_type == "status_update":
@@ -1159,6 +1394,16 @@ class WhatsAppProvider(NotificationProvider):
                     idempotency_key=f"refund:{patient_code}:{ref_key}:{clean_mobile}"
                 )
 
+            # 2d. Corporate Cashfree Refund Status Update
+            elif event_type == "corporate_refund_update":
+                text = self._build_whatsapp_message(event_type, context)
+                ref_key = f"{context.get('link_id') or context.get('refund_id')}:{context.get('refund_status') or 'PENDING'}"
+                return whatsapp_service.send_text(
+                    clean_mobile,
+                    text,
+                    idempotency_key=f"corp_refund:{ref_key}:{clean_mobile}"
+                )
+
             # 3. Status Update Event
             elif event_type == "status_update":
                 status = context.get("status", "").replace("_", " ").upper()
@@ -1203,7 +1448,9 @@ PROVIDER_REGISTRY: Dict[str, list] = {
     "delete_verify": [EmailProvider()],
     "patient_registered": [WhatsAppProvider()],
     "payment_receipt": [WhatsAppProvider()],
-    "refund_update": [WhatsAppProvider()],
+    "refund_update": [EmailProvider(), WhatsAppProvider()],
+    "auto_refund_admin_alert": [EmailProvider()],
+    "corporate_refund_update": [WhatsAppProvider()],
     "status_update": [WhatsAppProvider()],
 }
 

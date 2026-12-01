@@ -41,13 +41,55 @@ def upgrade() -> None:
         from backend.app.core.db import Base
         import backend.app.models  # noqa: F401
         
-        # Subsequent migrations create cached_patient_registrations (7a8b9c0d1e2f) and admin_vault_items (9c0d1e2f3a4b)
-        subsequent_tables = {'cached_patient_registrations', 'admin_vault_items'}
+        # Exclude tables created by subsequent migrations so linear upgrade from <base> succeeds cleanly
+        subsequent_tables = {
+            'cached_patient_registrations', 'admin_vault_items',
+            'corporate_companies', 'corporate_camps', 'corporate_invoices',
+            'corporate_invoice_items', 'corporate_payments',
+            'corporate_invoice_email_logs', 'corporate_invoice_sequences',
+            'yearly_patient_counters', 'yearly_staff_counters',
+            'yearly_admin_counters', 'idempotency_records', 'audit_outbox',
+            'background_jobs', 'patient_global_summary',
+            'payment_attempts', 'payment_webhook_events',
+            'corporate_payment_links',
+        }
         initial_tables = [
             tbl for name, tbl in Base.metadata.tables.items()
             if name not in subsequent_tables
         ]
         Base.metadata.create_all(bind=conn, tables=initial_tables, checkfirst=True)
+        if is_pg:
+            op.execute("""
+                DO $$ BEGIN
+                    CREATE TYPE event_type_enum AS ENUM ('CHECK_IN', 'CHECK_OUT');
+                EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+            """)
+            op.execute("""
+                DO $$ BEGIN
+                    CREATE TYPE attendance_source_enum AS ENUM ('CAMERA', 'MANUAL', 'SYSTEM');
+                EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+            """)
+            op.execute("""
+                CREATE TABLE IF NOT EXISTS attendance_events (
+                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    user_id UUID NOT NULL REFERENCES users(id),
+                    event_type event_type_enum NOT NULL,
+                    matched_confidence NUMERIC(5, 4) NOT NULL,
+                    device_id VARCHAR(64),
+                    event_time TIMESTAMPTZ,
+                    source attendance_source_enum,
+                    is_pending NUMERIC(1, 0)
+                );
+            """)
+            op.execute("""
+                CREATE TABLE IF NOT EXISTS face_embeddings (
+                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    embedding TEXT NOT NULL,
+                    sample_index SMALLINT,
+                    created_at TIMESTAMPTZ
+                );
+            """)
 
     # Safe idempotent index and column alignments
     op.drop_index(op.f('idx_active_sessions_refresh_token_hash'), table_name='active_sessions', if_exists=True)

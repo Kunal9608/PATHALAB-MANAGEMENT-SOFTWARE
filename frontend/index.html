@@ -159,17 +159,17 @@
         <div class="form-field mb-4">
           <label class="form-label" for="new-password">New Password <span class="required">*</span></label>
           <div style="position: relative;">
-            <input class="form-input" type="password" id="new-password" minlength="6" maxlength="15" placeholder="6 to 15 characters" style="padding-right: 40px;">
+            <input class="form-input" type="password" id="new-password" minlength="8" maxlength="128" placeholder="8 to 128 characters" style="padding-right: 40px;">
             <button type="button" class="password-toggle-btn" data-target="new-password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 0; cursor: pointer; color: var(--color-ink-muted); display: flex; align-items: center;" aria-label="Show password">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
-          <span class="form-hint">Must be 6–15 characters.</span>
+          <span class="form-hint">Must be 8–128 characters (passphrases welcome).</span>
         </div>
         <div class="form-field">
           <label class="form-label" for="confirm-password">Confirm Password <span class="required">*</span></label>
           <div style="position: relative;">
-            <input class="form-input" type="password" id="confirm-password" minlength="6" maxlength="15" placeholder="Repeat password" style="padding-right: 40px;">
+            <input class="form-input" type="password" id="confirm-password" minlength="8" maxlength="128" placeholder="Repeat password" style="padding-right: 40px;">
             <button type="button" class="password-toggle-btn" data-target="confirm-password" style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 0; cursor: pointer; color: var(--color-ink-muted); display: flex; align-items: center;" aria-label="Show password">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
@@ -536,8 +536,8 @@
       Toast.show('Please enter a new password', 'warning');
       return;
     }
-    if (pw.length < 6 || pw.length > 15 || !pw.trim()) {
-      Toast.show('Password must be between 6 and 15 characters', 'error');
+    if (pw.length < 8 || pw.length > 128 || !pw.trim()) {
+      Toast.show('Password must be between 8 and 128 characters', 'error');
       return;
     }
     if (pw !== pw2) {

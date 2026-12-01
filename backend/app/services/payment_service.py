@@ -1784,7 +1784,7 @@ def _claim_patient_refund_phase1(
         "order_id": oid,
         "refund_id": refund_id,
         "refund_amt": refund_amt,
-        "idem_key": f"ref-{payment_id}",
+        "idem_key": f"ref-{refund_id}",
     }
 
 
@@ -3528,9 +3528,7 @@ def export_admin_payments_csv(
         "Cashier",
     ])
 
-    def _safe_csv(v: Any) -> str:
-        s = "" if v is None else str(v)
-        return ("'" + s) if s.startswith(("=", "+", "-", "@")) else s
+    from backend.app.core.security import sanitize_csv_cell as _safe_csv
 
     for att, pat, usr in rows:
         item = _to_admin_payment_item(att, pat, usr)
@@ -3714,8 +3712,9 @@ def _claim_orphan_auto_refund_phase1(
                 if not reg_meta.get("email") and pdata.get("email"):
                     reg_meta["email"] = pdata.get("email")
 
-    refund_id = f"AREF_{attempt.id.hex[:24].upper()}"
-    idem_key = f"auto-refund-36h-{attempt.id}"
+    next_try = int(reg_meta.get("auto_refund_attempts") or 0) + 1
+    refund_id = f"AREF_{attempt.id.hex[:20].upper()}_{next_try}"
+    idem_key = f"auto-refund-36h-{refund_id}"
     refund_amt = _q2(attempt.amount)
     refund_reason = f"Automatic refund: no patient registered within {hours}h of UPI payment"
 

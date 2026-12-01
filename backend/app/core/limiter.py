@@ -31,7 +31,7 @@ def get_payment_rate_limit_key(request: Request) -> str:
 _logger = logging.getLogger("akriti.limiter")
 
 _env = (os.getenv("ENVIRONMENT") or "development").strip().lower()
-_is_prod = _env in ("prod", "production")
+_is_prod = _env in ("prod", "production", "prd")
 _redis_url = (os.getenv("REDIS_URL") or "").strip()
 _redis_enabled = (os.getenv("REDIS_ENABLED", "true").strip().lower() in ("true", "1", "yes"))
 
@@ -78,7 +78,7 @@ else:
 def require_prod_limiter_ready() -> None:
     """Explicit fail-closed guard for production endpoints relying on distributed rate limiting."""
     env_now = (os.getenv("ENVIRONMENT") or "development").strip().lower()
-    if env_now not in ("prod", "production"):
+    if env_now not in ("prod", "production", "prd"):
         return
     from backend.app.core.redis_client import get_redis
     r = get_redis()

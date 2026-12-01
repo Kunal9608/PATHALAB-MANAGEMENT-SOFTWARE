@@ -151,9 +151,9 @@ def generate_otp(length: int = 6) -> str:
 
 
 def generate_temp_password(length: int = 12) -> str:
-    """Generate a CSPRNG temporary password satisfying the 6–15 character policy."""
+    """Generate a CSPRNG temporary password satisfying the 8–128 character policy."""
     import secrets
-    target_len = max(6, min(15, int(length or 12)))
+    target_len = max(8, min(128, int(length or 12)))
     upper = string.ascii_uppercase
     lower = string.ascii_lowercase
     digits = string.digits
@@ -200,6 +200,14 @@ def canonical_json(data: dict) -> str:
     return json.dumps(data, sort_keys=True, default=str, ensure_ascii=True)
 
 
+def sanitize_csv_cell(value: Any) -> str:
+    """Neutralize spreadsheet formula injection characters (=, +, -, @, tab, CR) on CSV export."""
+    s = "" if value is None else str(value)
+    if s and (s.lstrip().startswith(("=", "+", "-", "@")) or s.startswith(("\t", "\r"))):
+        return "'" + s
+    return s
+
+
 _COMMON_BREACHED_PASSWORDS = frozenset({
     "password1234", "password12345", "123456789012", "qwerty123456",
     "admin1234567", "akriti123456", "akritilab123", "welcome12345",
@@ -213,11 +221,16 @@ _WEAK_PREDICTABLE_SUBSTRINGS = (
 
 
 def validate_password_policy(password: str) -> bool:
-    """Password policy: minimum 6 and maximum 15 characters (any characters/case allowed)."""
+    """Password policy: 8-128 chars, not all whitespace, and not in breached/weak deny-lists."""
     if not isinstance(password, str):
         return False
-    if len(password) < 6 or len(password) > 15:
+    if len(password) < 8 or len(password) > 128:
         return False
-    if password.isspace():
+    if password.isspace() or not password.strip():
+        return False
+    lowered = password.strip().lower()
+    if lowered in _COMMON_BREACHED_PASSWORDS:
+        return False
+    if any(sub in lowered for sub in _WEAK_PREDICTABLE_SUBSTRINGS):
         return False
     return True

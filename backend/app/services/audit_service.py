@@ -213,8 +213,10 @@ def flush_audit_outbox_batch(batch_size: int = 100) -> int:
         )
         try:
             rows = q.with_for_update(skip_locked=True).limit(batch_size).all()
-        except Exception:
-            rows = q.limit(batch_size).all()
+        except Exception as exc:
+            _logger.warning("Audit outbox SKIP LOCKED claim failed; failing closed: %s", exc)
+            db.rollback()
+            return 0
 
         if not rows:
             return 0

@@ -13,7 +13,7 @@
 
 ### **Obsidian Dark (`#030407`) · Volt Accent (`#D4FF24`) · Electric Cobalt (`#1558C9`) · Clinical Light Parity**
 
-**Akriti Diagnostics Center — PathLab OS** is a production-hardened, full-stack Diagnostic Laboratory Management System engineered for high-throughput clinical intake, merchant-hosted **Cashfree Dynamic UPI QR** checkout, structured diagnostic PDF reporting, GST corporate bulk billing, zero-knowledge **AES-256-GCM** document vaulting, biometric face attendance, isolated WhatsApp automation, and a globally rate-limited **AI Clinical Copilot**.
+**Akriti Diagnostics Center — PathLab OS** is a production-hardened, full-stack Diagnostic Laboratory Management System engineered for high-throughput clinical intake (10M+ scale keyset & RLS architecture), merchant-hosted **Cashfree Dynamic UPI QR** checkout, structured diagnostic PDF reporting, GST corporate bulk billing, zero-knowledge **AES-256-GCM** document vaulting, isolated **WhatsApp Baileys** automation, and a globally rate-limited **AI Clinical Copilot**.
 
 ![FastAPI](https://img.shields.io/badge/API-FastAPI%20%2B%20SQLAlchemy%202.0-1558C9?style=for-the-badge&labelColor=0B0E17)
 ![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL%2016%20%2B%20RLS-60A5FA?style=for-the-badge&labelColor=0B0E17)
@@ -22,7 +22,7 @@
 ![Vault](https://img.shields.io/badge/Vault-Zero--Knowledge%20AES--256--GCM-D4FF24?style=for-the-badge&labelColor=0B0E17)
 ![Theme](https://img.shields.io/badge/UI-Obsidian%20Dark%20%23030407-0B0E17?style=for-the-badge&labelColor=0B0E17)
 
-[Design System](#-visual-design-system--spa-architecture) · [Core Modules](#-complete-feature-encyclopedia) · [Cashfree UPI](#-cashfree-gateway--webhook-setup) · [Architecture](#-repository-structure) · [Quick Start](#-quick-start--database-migrations) · [Testing](#-automated-verification-suites)
+[Design System](#-visual-design-system--spa-architecture) · [Core Modules](#-complete-feature-encyclopedia) · [Cashfree UPI](#-cashfree-gateway--webhook-setup) · [Architecture](#-repository-structure) · [Quick Start](#-quick-start--database-migrations) · [Health Checks](#-production-health--syntax-checks)
 
 </div>
 
@@ -45,7 +45,7 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 ### Reactive Live-Update & PWA Shell
 - **Zero-Refresh Live Data Sync:** [`api-client.js`](frontend/assets/js/api-client.js) invalidates domain-prefixed response caches on every mutation (`POST`/`PUT`/`PATCH`/`DELETE`) and dispatches `akriti:data-mutated`, while [`table.js`](frontend/assets/js/table.js) automatically queues and re-fetches active tables and panels without `F5`.
 - **Responsive Modals, Tables & Notifications:** Shared [`modal.js`](frontend/assets/js/modal.js) (`Modal.confirm`, `720p`-safe & Android-safe scrollable bodies, `Esc`/backdrop dismiss), [`toast.js`](frontend/assets/js/toast.js), [`skeleton.css`](frontend/assets/css/skeleton.css) loading placeholders, and Android/mobile responsive layout tuning ([`layout.css`](frontend/assets/css/layout.css), [`components.css`](frontend/assets/css/components.css)) while preserving every data table as a native `<table>`.
-- **Installable PWA:** [`manifest.json`](frontend/manifest.json), [`service-worker.js`](frontend/service-worker.js) (`akriti-v19` cache lifecycle), and [`offline.html`](frontend/offline.html) fallback.
+- **Installable PWA:** [`manifest.json`](frontend/manifest.json), [`service-worker.js`](frontend/service-worker.js) (`akriti-v20` cache lifecycle), and [`offline.html`](frontend/offline.html) fallback.
 
 ---
 
@@ -55,7 +55,7 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 > **Pages:** [`admin/add-patient.html`](frontend/admin/add-patient.html) · [`staff/add-patient.html`](frontend/staff/add-patient.html) · **Scripts:** [`patient-form.js`](frontend/assets/js/patient-form.js) · [`cashfree-due-collector.js`](frontend/assets/js/cashfree-due-collector.js)
 
 - **3-Step Clinical Intake Wizard:**
-  1. **Patient Details & Returning Lookup:** Full name, age/gender, 10-digit mobile with returning-patient auto-lookup, optional HMAC-hashed Aadhaar (`AADHAAR_PEPPER` domain-separated), address, and referring doctor assignment.
+  1. **Patient Details & Returning Lookup:** Full name, age/gender, 10-digit mobile with returning-patient auto-lookup, **5-hour duplicate-patient & same-test detection window** (staff/admin override supported with audit-logged reason inside 5 hours; clean registration after 5 hours), optional HMAC-hashed Aadhaar (`AADHAAR_PEPPER` domain-separated), address, and referring doctor assignment.
   2. **Test Selection & Live Billing:** Alphabetical diagnostic test search & multi-select, live subtotal calculation, discount support, and **20% minimum upfront payment enforcement** with real-time due balance preview.
   3. **Payment Mode & Finalization:** Seamless **Cash** or **Cashfree UPI QR** settlement without leaving the Patient Add screen.
 - **Official Cashfree Merchant-Hosted `upiQr` (`https://sdk.cashfree.com/js/v3/cashfree.js`):**
@@ -63,9 +63,9 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
   - **Idempotent Draft Locking (`UPI ↔ Cash ↔ UPI`):** Persistent `akriti_patient_draft_id` paired with PostgreSQL advisory locks and partial unique indexes (`uq_payment_attempts_active_draft`, `uq_payment_attempts_success_draft`) guarantees toggling modes, double-clicking, or refreshing the page reuses the exact active Cashfree order instead of creating duplicate orders.
   - **Amount-Change Order Supersession:** Modifying selected tests, discount, or payable amount safely cancels the superseded unpaid Cashfree order and provisions a fresh QR for the server-recalculated amount.
   - **Double-Collection & Late-Payment Guard:** Blocks accidental Cash finalization when a UPI QR is active or already paid (`ACTIVE_UPI_PENDING` / `UPI_ALREADY_PAID`), and flags any secondary real payment (`overpayment_flag=True`) for admin reconciliation rather than discarding funds.
-- **Offline Intake Queue & Failed Registration Recovery:**
+- **Offline Intake Queue & Atomic Failed-Registration Recovery:**
   - [`offline-queue.js`](frontend/assets/js/offline-queue.js) queues Cash/offline drafts locally when disconnected (`offline_patient_router.py`) and syncs automatically on reconnect.
-  - Dedicated recovery queues on [`admin/failed-patients.html`](frontend/admin/failed-patients.html) and [`staff/failed-patients.html`](frontend/staff/failed-patients.html).
+  - Lease-fenced atomic `SYNCING` claims (`claim_token` + `lease_expires_at`, stale-sync recovery on startup) prevent duplicate retries across workers, with dedicated recovery queues on [`admin/failed-patients.html`](frontend/admin/failed-patients.html) and [`staff/failed-patients.html`](frontend/staff/failed-patients.html).
 
 ---
 
@@ -92,7 +92,7 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 - **Unified Cashfree Transactions Workbench (`admin/payments.html`):**
   - Separate tabs for **Patient UPI Orders** and **Corporate Payment Links** with Obsidian Dark & Clinical Light token parity, plus status filters (`CREATED`, `PENDING`, `SUCCESS`, `REFUND_PENDING`, `REFUNDED`, `FAILED`, `EXPIRED`, `CANCELLED`).
   - One-click **Bulk Sync Pending** (`sync-pending`), individual **Reconcile** / **Cancel**, and bounded **CSV Export**.
-  - **Full & Partial Cashfree Refunds:** Scrollable refund modal (`POST /api/payments/{payment_id}/refund`) with quick-select reasons, automatic full/partial refund accounting, failed-refund balance restoration, and webhook-driven `REFUND_PENDING -> REFUNDED` completion + automated WhatsApp/email refund notifications.
+  - **Full & Partial Cashfree Refunds:** Scrollable refund modal (`POST /api/payments/{payment_id}/refund`) with quick-select reasons, per-attempt refund idempotency keys (safe retries without stale-key collisions), automatic full/partial refund accounting, failed-refund balance restoration, webhook-driven `REFUND_PENDING -> REFUNDED` completion, **autonomous scheduled orphan auto-refund sweep** (`ORPHAN_PAYMENT_AUTO_REFUND_HOURS=36`, cluster-wide Redis mutex), and automated patient WhatsApp + admin email alerts on auto-refund initiation/success/failure.
 - **Revenue, Expenses & Admin Dashboard:**
   - Exact `Numeric` / `Decimal` (`ROUND_HALF_UP`) accounting — zero floating-point drift.
   - Cash vs UPI payment split charts, daily revenue & expense trend charts, expense categorization CRUD (`admin/expenses.html`), and 15-day bounded financial CSV exports.
@@ -127,13 +127,12 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 
 ---
 
-### 6. Test Catalog, Referring Doctors, Staff & Biometric Attendance
-> **Pages:** [`admin/tests.html`](frontend/admin/tests.html) · [`staff/tests.html`](frontend/staff/tests.html) · [`admin/doctors.html`](frontend/admin/doctors.html) · [`admin/staff.html`](frontend/admin/staff.html) · [`admin/attendance-report.html`](frontend/admin/attendance-report.html) · [`attendance-kiosk.html`](frontend/attendance-kiosk.html)
+### 6. Test Catalog, Referring Doctors & Staff Governance
+> **Pages:** [`admin/tests.html`](frontend/admin/tests.html) · [`staff/tests.html`](frontend/staff/tests.html) · [`admin/doctors.html`](frontend/admin/doctors.html) · [`admin/staff.html`](frontend/admin/staff.html)
 
-- **Test Catalog & Parameters:** Manage lab tests, pricing, categories, active/inactive flags, and structured reference-range parameter schemas.
+- **Test Catalog & Parameters:** Manage lab tests, pricing, price history, categories, active/inactive flags, and structured reference-range parameter schemas.
 - **Referring Doctors:** Directory of doctors/clinics with configurable commission percentages (`commission_pct`).
-- **Staff Governance:** Create/update staff accounts (`STAFF26...`), assign `own` vs `all` `view_scope`, lock/unlock accounts, trigger password resets, and enroll facial embeddings (`face-capture.js`, `POST /api/v1/staff/{staff_id}/face-enroll`).
-- **Biometric Attendance & Kiosk:** Live camera face-recognition attendance (`attendance-kiosk.html`, `attendance_router.py`, `markify_attendance.py`), manual admin check-in fallback (`/manual-checkin/{user_id}`), today's live roster, and filterable attendance reports (`attendance-report.html`).
+- **Staff & Admin Governance:** Create/update staff (`STAFF26...`) and multi-admin accounts, assign `own` vs `all` `view_scope`, enforce canonical email uniqueness, lock/unlock accounts, and trigger OTP/password resets.
 
 ---
 
@@ -141,9 +140,9 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 > **Page:** [`admin/settings.html`](frontend/admin/settings.html) · **Service:** [`WHATSAPP/service`](WHATSAPP/service) · **Router:** [`whatsapp_router.py`](backend/app/routers/whatsapp_router.py)
 
 - **Node.js 20 + Baileys Multi-Device Container (`akriti_whatsapp_service`, port `8005`):**
-  - Strictly isolated internal microservice authenticated with timing-safe `WHATSAPP_SERVICE_TOKEN` Bearer verification (`crypto.timingSafeEqual`).
+  - Strictly isolated internal microservice authenticated with timing-safe `WHATSAPP_SERVICE_TOKEN` Bearer verification (`crypto.timingSafeEqual`) and hardened Signal session (`Bad MAC`) recovery handling.
   - Admin Settings QR pairing, live connection status (`GET /api/v1/whatsapp/status`), disconnect, and test-message verification.
-  - Automated transactional messages for patient registration confirmation, OTP login/reset, Cashfree refund updates, and **1-click Diagnostic PDF Report delivery**.
+  - Automated transactional messages for patient registration confirmation, OTP login/reset, Cashfree & automatic orphan-refund updates, and **1-click Diagnostic PDF Report delivery**.
 
 ---
 
@@ -164,10 +163,11 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 - **Authentication & Session Hygiene:**
   - `HttpOnly`, `SameSite` JWT `access_token` & `refresh_token` cookies + double-submit `X-CSRF-Token` validation, **Argon2id** hashing with `PASSWORD_PEPPER`, HMAC-bound single-use OTPs, refresh-token replay detection, active session revocation (`admin/sessions.html`), and optional Google reCAPTCHA v3.
   - Per-IP SlowAPI rate limiting with `TRUSTED_PROXY_CIDRS` resolution (prevents global account lockout DoS).
-- **PostgreSQL Row-Level Security (RLS):**
-  - Non-permissive RLS policies (`d5e6f7a8b9c0`) across clinical, billing, payment, and summary tables bound per transaction via `app.current_user_id`, `app.current_role`, `app.current_view_scope`, and `app_is_trusted_backend()`.
-- **Tamper-Evident Audit Outbox & Runtime Hardening:**
-  - Transactional `audit_outbox` + hash-chained `audit_logs` (`admin/audit-log.html`), `SKIP LOCKED` [`background_jobs.py`](backend/app/services/background_jobs.py), per-request CSP nonces ([`main.py`](backend/app/main.py)), automatic secret/PII log redaction ([`log_filter.py`](backend/app/core/log_filter.py)), normalized JSON errors with `request_id`, and `/api/v1/security/ops-metrics`.
+- **PostgreSQL Row-Level Security (RLS) & High-Scale Indexing:**
+  - Non-permissive RLS policies (`d5e6f7a8b9c0`, `j1f2a3b4c5d6`) across clinical, billing, payment, and summary tables bound per transaction via `app.current_user_id`, `app.current_role`, `app.current_view_scope`, and `app_is_trusted_backend()`.
+  - Tuned for 10M+ patient datasets with keyset cursor pagination, covering prefix indexes, partial refund/lease indexes (`l3b4c5d6e7f8`, `m4c5d6e7f8a9`), and fail-closed Redis distributed locks (`akriti:pay_reconciler:*`).
+- **Tamper-Evident Audit Outbox & Durable Workers:**
+  - Transactional `audit_outbox` + hash-chained `audit_logs` (`admin/audit-log.html`), lease-fenced `SKIP LOCKED` [`background_jobs.py`](backend/app/services/background_jobs.py) (`claim_token` + `lease_expires_at` + stale job recovery), per-request CSP nonces ([`main.py`](backend/app/main.py)), automatic secret/PII log redaction ([`log_filter.py`](backend/app/core/log_filter.py)), normalized JSON errors with `request_id`, and `/api/v1/security/ops-metrics`.
 
 ---
 
@@ -175,7 +175,7 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 
 ```text
 anti pathlab/
-├── alembic/versions/                              # 16 forward-only schema, RLS, index & Cashfree migrations
+├── alembic/versions/                              # 19 forward-only schema, RLS, index, lease & Cashfree migrations
 │   ├── 6742aa9f0232_initial_migration.py          # Base clinical, staff, test & report tables
 │   ├── 5ce8dc2ce415_add_trigram_indexes.py        # pg_trgm fuzzy patient search indexes
 │   ├── 7a8b9c0d1e2f_offline_sync_and_security_hardening.py
@@ -191,29 +191,31 @@ anti pathlab/
 │   ├── g8c9d0e1f2a3_patient_refund_and_cancelled_status.py
 │   ├── h9d0e1f2a3b4_corporate_cashfree_payment_links.py
 │   ├── i0e1f2a3b4c5_merge_alembic_heads.py        # Unified payment & corporate heads
-│   └── j1f2a3b4c5d6_corporate_payment_links_rls.py  # RLS policies on corporate_payment_links (head)
+│   ├── j1f2a3b4c5d6_corporate_payment_links_rls.py
+│   ├── k2a3b4c5d6e7_admin_management_and_otp.py
+│   ├── l3b4c5d6e7f8_refund_50m_partial_indexes.py
+│   └── m4c5d6e7f8a9_worker_leases_offline_recovery_and_indexes.py  # Lease fencing, offline SYNCING leases & partial indexes (head)
 ├── backend/app/
 │   ├── core/                                      # config, db/RLS, redis_client, ai_limiter, limiter, security, upload_security, log_filter
 │   ├── middleware/                                # Normalized JSON error middleware with request_id
 │   ├── models/                                    # User, Patient, Test, PaymentAttempt, PaymentWebhookEvent, AdminVaultItem, CorporateBilling, Reliability
 │   ├── repositories/                              # Keyset pagination, atomic counters, audit outbox, session repo
-│   ├── routers/                                   # 15 FastAPI routers (auth, patients, payments/webhooks, reports, corporate, finance, vault, copilot, whatsapp, attendance, security)
+│   ├── routers/                                   # 13 FastAPI routers (auth, patients, offline_patient, payments/webhooks, reports, tests, corporate, finance, vault, copilot, whatsapp, staff, security)
 │   ├── schemas/                                   # Pydantic v2 contracts (Decimal finance, Cashfree orders/webhooks)
-│   └── services/                                  # cashfree_gateway, payment_service, corporate_payment_link_service, patient_service, background_jobs, pdf/report/email/whatsapp services
+│   └── services/                                  # cashfree_gateway, payment_service, payment_reconciler, corporate_payment_link_service, patient_service, offline_patient_service, background_jobs, pdf/report/email/whatsapp services
 ├── frontend/
-│   ├── admin/                                     # 16 Admin SPA pages (dashboard, add-patient, patients, payments, corporate-billing, revenue, expenses, doctors, tests, staff, attendance-report, vault, sessions, audit-log, failed-patients, settings)
+│   ├── admin/                                     # 15 Admin SPA pages (dashboard, add-patient, patients, payments, corporate-billing, revenue, expenses, doctors, tests, staff, vault, sessions, audit-log, failed-patients, settings)
 │   ├── staff/                                     # 5 Staff scoped SPA pages (add-patient, patients, failed-patients, tests, settings)
-│   ├── assets/css|js/                             # tokens.css, components.css, theme.js, shell.js, api-client.js, table.js, patient-form.js, cashfree-due-collector.js, offline-queue.js, vault-crypto.js, copilot.js, face-capture.js
-│   ├── attendance-kiosk.html                      # Live biometric face attendance kiosk
+│   ├── assets/css|js/                             # tokens.css, components.css, theme.js, shell.js, api-client.js, table.js, patient-form.js, cashfree-due-collector.js, offline-queue.js, vault-crypto.js, copilot.js
 │   ├── profile.html                               # User profile & password management
 │   ├── index.html                                 # Dark/Light Login, OTP & Password Reset
-│   ├── manifest.json & service-worker.js          # PWA lifecycle (`akriti-v19`)
+│   ├── manifest.json & service-worker.js          # PWA lifecycle (`akriti-v20`)
 │   └── offline.html & 404.html
 ├── WHATSAPP/service/                              # Isolated Node.js 20 + Baileys WhatsApp microservice
 ├── Dockerfile                                     # Python 3.11-slim + Node 20 LTS + non-root `appuser`
-├── docker-compose.yml                             # db (pgvector/pg16), redis (AOF), whatsapp, web
+├── docker-compose.yml                             # db (pgvector/pg16), redis (AOF), whatsapp, web (multi-worker ready)
 ├── requirements.txt                               # Complete pinned/bounded Python dependencies
-├── .gitignore & .dockerignore                     # Ignores secrets, uploads/, storage/, *.enc, docs/, scratch/, sessions
+├── .gitignore & .dockerignore                     # Ignores secrets, uploads/, storage/, *.enc, tests/, sessions
 └── .env.example                                   # Sanitized environment template (copy to root `.env`)
 ```
 
@@ -226,9 +228,9 @@ Copy [`.env.example`](.env.example) to `.env` in the repository root ([`config.p
 | Variable Group | Key Variables | Purpose / Notes |
 |---|---|---|
 | **Database & Pool** | `DATABASE_URL`, `DB_PROVIDER`, `DB_POOLER_MODE`, `DB_SSL_MODE`, `DB_POOL_SIZE`, `DB_STATEMENT_TIMEOUT_MS` | PostgreSQL 16 + pooler/TLS tuning (`local` / `supabase` / `aiven` / `render`) |
-| **Redis & AI Limiter** | `REDIS_URL`, `REDIS_ENABLED`, `AI_GLOBAL_LIMIT_PER_WINDOW` (`100`), `AI_GLOBAL_WINDOW_SECONDS` (`60`), `AI_MAX_QUEUE_SIZE` (`500`) | Mandatory in production; AI & rate limiters fail closed (`503`) on Redis outage |
+| **Redis & AI Limiter** | `REDIS_URL`, `REDIS_ENABLED`, `AI_GLOBAL_LIMIT_PER_WINDOW` (`100`), `AI_GLOBAL_WINDOW_SECONDS` (`60`), `AI_MAX_QUEUE_SIZE` (`500`) | Mandatory in production; AI, rate limiters & distributed worker locks fail closed when Redis is down |
 | **Crypto Peppers** | `JWT_SECRET_KEY`, `PASSWORD_PEPPER`, `AADHAAR_PEPPER` | Distinct >= 32-char high-entropy secrets enforced at startup in `ENVIRONMENT=production` |
-| **Cashfree UPI QR** | `CASHFREE_ENV` (`sandbox` \| `production`), `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_API_VERSION` (`2025-01-01`), `CASHFREE_ORDER_EXPIRY_MINUTES` (`30`), `APP_PUBLIC_BASE_URL`, `CASHFREE_WEBHOOK_URL` | Backend-only Cashfree PG v3 credentials (`sandbox.cashfree.com/pg` vs `api.cashfree.com/pg`) |
+| **Cashfree UPI QR** | `CASHFREE_ENV` (`sandbox` \| `production`), `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_API_VERSION` (`2025-01-01`), `ORPHAN_PAYMENT_AUTO_REFUND_HOURS` (`36`) | Backend-only Cashfree PG v3 credentials + scheduled 36h orphan auto-refund sweep |
 | **LLM Providers** | `LLM_PROVIDER`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `OPENAI_API_KEY` | Primary + automatic fallback LLM routing for Clinical Copilot |
 | **WhatsApp & Mail** | `WHATSAPP_ENABLED`, `WHATSAPP_SERVICE_URL`, `WHATSAPP_SERVICE_TOKEN`, `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME` | Internal Baileys service auth token (>= 16 chars) + Brevo email dispatch |
 | **Storage & Malware** | `STORAGE_PROVIDER` (`s3` \| `local`), `S3_*`, `CLAMAV_REQUIRED_IN_PROD`, `ENABLE_RECAPTCHA`, `TRUSTED_PROXY_CIDRS` | Report/attachment object storage & ClamAV/reCAPTCHA/proxy security gates |
@@ -261,11 +263,11 @@ Copy [`.env.example`](.env.example) to `.env` in the repository root ([`config.p
 cp .env.example .env
 
 # 2. Start PostgreSQL (pgvector), Redis (AOF), WhatsApp Microservice & FastAPI Web App
-docker compose up -d
+docker compose up -d --build
 
-# 3. Apply all schema, RLS, indexing & Cashfree migrations
-python -m alembic upgrade head
-python -m alembic current   # Expect: j1f2a3b4c5d6 (head)
+# 3. Apply all schema, RLS, indexing, worker-lease & Cashfree migrations
+docker compose run --rm -T web python -m alembic upgrade head
+docker compose run --rm -T web python -m alembic current   # Expect: m4c5d6e7f8a9 (head)
 
 # 4. Verify container health
 curl http://localhost:8000/health
@@ -280,7 +282,8 @@ curl http://localhost:8000/health
 curl http://localhost:8000/health
 curl http://localhost:8005/health
 
-# Verify frontend & WhatsApp JS syntax
+# Verify backend Python compilation & frontend/WhatsApp JS syntax
+python -m compileall -q backend main.py
 Get-ChildItem -Path frontend\assets\js\*.js, WHATSAPP\service\src\*.js | ForEach-Object { node --check $_.FullName }
 node --check frontend\service-worker.js
 ```

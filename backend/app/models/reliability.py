@@ -141,6 +141,8 @@ class BackgroundJob(Base):
     )
     locked_at = Column(DateTime(timezone=True), nullable=True)
     locked_by = Column(String(100), nullable=True)
+    claim_token = Column(String(64), nullable=True)
+    lease_expires_at = Column(DateTime(timezone=True), nullable=True)
     last_error = Column(Text, nullable=True)
     created_at = Column(
         DateTime(timezone=True),

@@ -109,8 +109,8 @@ def check_redis():
 
 def run_migrations():
     """Apply pending Alembic migrations. Fails closed in production."""
-    env_mode = os.getenv("ENVIRONMENT", "development").lower()
-    is_prod = env_mode in ("production", "prod")
+    env_mode = os.getenv("ENVIRONMENT", "development").strip().lower()
+    is_prod = env_mode in ("production", "prod", "prd")
     try:
         alembic_ini = ROOT / "alembic.ini"
         if not alembic_ini.exists():
@@ -198,8 +198,8 @@ def main():
     redis_ok = check_redis()
     start_whatsapp_microservice()
 
-    env = os.getenv("ENVIRONMENT", "development").lower()
-    is_prod = env == "production"
+    env = os.getenv("ENVIRONMENT", "development").strip().lower()
+    is_prod = env in ("production", "prod", "prd")
 
     if db_ok:
         run_migrations()

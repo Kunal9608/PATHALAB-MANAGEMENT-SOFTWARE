@@ -99,6 +99,7 @@ def enqueue_offline_patient(
                 CachedPatientRegistration.status.in_(("PENDING", "SYNCING", "FAILED")),
             )
             .order_by(desc(CachedPatientRegistration.created_at))
+            .limit(50)
             .all()
         )
         for cand in active_own:
@@ -220,11 +221,51 @@ def process_single_registration(
                 "message": "Patient already synchronized.",
             }
 
-    # Transition to SYNCING
-    record.status = "SYNCING"
-    record.last_attempt_at = datetime.now(timezone.utc)
+    # Atomically claim PENDING / FAILED (or expired SYNCING lease) with fencing claim_token
+    now_claim = datetime.now(timezone.utc)
+    lease_until = now_claim + timedelta(seconds=90)
+    claim_tok = uuid.uuid4().hex
+    claimed_row = (
+        db.query(CachedPatientRegistration)
+        .filter(
+            CachedPatientRegistration.id == record.id,
+            CachedPatientRegistration.owner_id == current_user.id,
+            or_(
+                CachedPatientRegistration.status.in_(("PENDING", "FAILED")),
+                and_(
+                    CachedPatientRegistration.status == "SYNCING",
+                    CachedPatientRegistration.lease_expires_at.isnot(None),
+                    CachedPatientRegistration.lease_expires_at <= now_claim,
+                ),
+            ),
+        )
+        .update(
+            {
+                "status": "SYNCING",
+                "claim_token": claim_tok,
+                "lease_expires_at": lease_until,
+                "last_attempt_at": now_claim,
+            },
+            synchronize_session=False,
+        )
+    )
     db.commit()
+    if not claimed_row:
+        db.expire_all()
+        fresh = db.query(CachedPatientRegistration).filter(CachedPatientRegistration.id == record.id).first()
+        if fresh and fresh.status == "SUCCESS" and fresh.permanent_patient_id:
+            patient = db.query(Patient).filter(Patient.id == fresh.permanent_patient_id).first()
+            if patient:
+                return {
+                    "status": "SUCCESS",
+                    "patient_id": str(patient.id),
+                    "patient_code": patient.patient_code,
+                    "temp_ref_id": fresh.temp_ref_id,
+                    "message": "Patient already synchronized.",
+                }
+        raise HTTPException(status_code=409, detail="Retry is already in progress for this record.")
 
+    db.refresh(record)
     raw_data = dict(record.patient_data)
     try:
         # Convert date fields if needed
@@ -269,26 +310,41 @@ def process_single_registration(
         # Validate with PatientCreate schema
         pydantic_payload = PatientCreate(**raw_data)
 
-        # Create patient using existing patient service
-        result = patient_service.create_patient(
-            db,
-            pydantic_payload,
-            current_user.id,
-            background_tasks=None,
-            idempotency_key=record.idempotency_key,
+        from backend.app.services import idempotency_service
+        req_hash = idempotency_service.compute_request_hash(
+            pydantic_payload.model_dump(mode="json"), endpoint="POST:/offline-patients/sync"
+        )
+        # Create patient atomically with durable idempotency + CachedPatientRegistration.SUCCESS
+        result = idempotency_service.with_idempotency(
+            record.idempotency_key,
+            str(current_user.id),
+            lambda: patient_service.create_patient(
+                db,
+                pydantic_payload,
+                current_user.id,
+                background_tasks=None,
+                idempotency_key=record.idempotency_key,
+            ),
+            db=db,
+            operation="POST:/offline-patients/sync",
+            request_hash=req_hash,
         )
 
         patient_code = result.get("patient_code")
         patient_id = uuid.UUID(result["id"]) if isinstance(result.get("id"), str) else result.get("id")
 
-        # Mark SUCCESS in queue table
-        record.status = "SUCCESS"
-        record.permanent_patient_id = patient_id
-        record.permanent_patient_code = patient_code
-        record.synced_at = datetime.now(timezone.utc)
-        record.failure_reason = None
-        record.error_details = None
-        db.commit()
+        # Mark SUCCESS in queue table atomically if not already finalized inside create_patient commit
+        db.expire(record)
+        if record.status != "SUCCESS" or record.claim_token is not None:
+            record.status = "SUCCESS"
+            record.permanent_patient_id = patient_id
+            record.permanent_patient_code = patient_code
+            record.synced_at = datetime.now(timezone.utc)
+            record.failure_reason = None
+            record.error_details = None
+            record.claim_token = None
+            record.lease_expires_at = None
+            db.commit()
 
         audit_service.log(
             db, "offline_patient.sync_success",
@@ -310,13 +366,26 @@ def process_single_registration(
         sanitized_msg = sanitize_error_message(exc)
         logger.warning(f"Offline sync failed for record {record.id} ({record.temp_ref_id}): {exc}")
 
-        # In a fresh sub-transaction, persist the FAILED state and failure diagnostics
-        record.status = "FAILED"
-        record.failure_reason = sanitized_msg
-        record.error_details = str(exc)[:500]  # bounded internal diagnostic info
-        record.retry_count = (record.retry_count or 0) + 1
-        record.last_attempt_at = datetime.now(timezone.utc)
-        db.commit()
+        # Fencing check: only revert to FAILED if this worker still holds claim_tok
+        now_fail = datetime.now(timezone.utc)
+        rec_locked = (
+            db.query(CachedPatientRegistration)
+            .filter(
+                CachedPatientRegistration.id == record.id,
+                CachedPatientRegistration.claim_token == claim_tok,
+            )
+            .with_for_update()
+            .first()
+        )
+        if rec_locked:
+            rec_locked.status = "FAILED"
+            rec_locked.failure_reason = sanitized_msg
+            rec_locked.error_details = str(exc)[:500]
+            rec_locked.retry_count = (rec_locked.retry_count or 0) + 1
+            rec_locked.last_attempt_at = now_fail
+            rec_locked.claim_token = None
+            rec_locked.lease_expires_at = None
+            db.commit()
 
         audit_service.log(
             db, "offline_patient.sync_failed",
@@ -400,11 +469,16 @@ def retry_failed_registration(
         db.commit()
 
     if record.status == "SYNCING":
-        # Check if stale (>60s)
-        stale_threshold = datetime.now(timezone.utc) - timedelta(seconds=60)
-        if record.last_attempt_at and record.last_attempt_at < stale_threshold:
-            # Stale lock recovery
+        now_chk = datetime.now(timezone.utc)
+        stale_threshold = now_chk - timedelta(seconds=60)
+        lease_expired = (
+            (record.lease_expires_at is not None and record.lease_expires_at <= now_chk)
+            or (record.lease_expires_at is None and record.last_attempt_at and record.last_attempt_at < stale_threshold)
+        )
+        if lease_expired:
             record.status = "FAILED"
+            record.claim_token = None
+            record.lease_expires_at = None
             db.commit()
         else:
             raise HTTPException(status_code=409, detail="Retry is already in progress for this record.")
@@ -627,19 +701,36 @@ def recover_stale_syncing_jobs(db: Session, max_age_seconds: int = 60, owner_use
     Transitions them back to 'FAILED' with a clear diagnostic so they can be retried safely.
     If owner_user_id is provided, only recovers records owned by that user.
     """
-    threshold = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+    now = datetime.now(timezone.utc)
+    threshold = now - timedelta(seconds=max_age_seconds)
     query = db.query(CachedPatientRegistration).filter(
         CachedPatientRegistration.status == "SYNCING",
-        CachedPatientRegistration.last_attempt_at < threshold
+        or_(
+            and_(
+                CachedPatientRegistration.lease_expires_at.isnot(None),
+                CachedPatientRegistration.lease_expires_at <= now,
+            ),
+            and_(
+                CachedPatientRegistration.lease_expires_at.is_(None),
+                CachedPatientRegistration.last_attempt_at < threshold,
+            ),
+        ),
     )
     if owner_user_id:
         query = query.filter(CachedPatientRegistration.owner_id == owner_user_id)
 
-    stale_jobs = query.all()
+    try:
+        stale_jobs = query.with_for_update(skip_locked=True).limit(100).all()
+    except Exception as exc:
+        logger.warning("Stale offline registration recovery skipped (fail-closed): %s", exc)
+        db.rollback()
+        return 0
 
     recovered_count = 0
     for job in stale_jobs:
         job.status = "FAILED"
+        job.claim_token = None
+        job.lease_expires_at = None
         job.failure_reason = "Synchronization was interrupted by a connection drop or worker restart. Ready to retry."
         recovered_count += 1
 
@@ -672,6 +763,8 @@ def resolve_paid_cached_registrations(
             CachedPatientRegistration.owner_id == owner_user_id,
             CachedPatientRegistration.status.in_(("FAILED", "PENDING", "SYNCING")),
         )
+        .order_by(desc(CachedPatientRegistration.created_at))
+        .limit(100)
         .all()
     )
     now = datetime.now(timezone.utc)
@@ -689,6 +782,8 @@ def resolve_paid_cached_registrations(
             rec.synced_at = now
             rec.failure_reason = None
             rec.error_details = None
+            rec.claim_token = None
+            rec.lease_expires_at = None
             resolved += 1
     if resolved > 0:
         db.flush()

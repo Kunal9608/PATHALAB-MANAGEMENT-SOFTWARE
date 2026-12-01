@@ -413,6 +413,28 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
         enqueued_reg_job = True
 
     db.flush()
+    if idempotency_key:
+        from backend.app.models.cached_patient_registration import CachedPatientRegistration
+        cached_row = (
+            db.query(CachedPatientRegistration)
+            .filter(
+                CachedPatientRegistration.idempotency_key == idempotency_key,
+                CachedPatientRegistration.owner_id == current_user_id,
+                CachedPatientRegistration.status != "SUCCESS",
+            )
+            .with_for_update()
+            .first()
+        )
+        if cached_row:
+            cached_row.status = "SUCCESS"
+            cached_row.permanent_patient_id = patient.id
+            cached_row.permanent_patient_code = patient_code
+            cached_row.synced_at = datetime.now(timezone.utc)
+            cached_row.failure_reason = None
+            cached_row.error_details = None
+            cached_row.claim_token = None
+            cached_row.lease_expires_at = None
+
     response_payload = _patient_to_dict(db, patient)
     db.commit()
     if enqueued_reg_job:
@@ -690,6 +712,7 @@ def export_patients_csv(db: Session, date_from: Optional[date], date_to: Optiona
         output.seek(0)
         output.truncate(0)
 
+        from backend.app.core.security import sanitize_csv_cell
         # yield_per prevents loading all rows into memory simultaneously
         for p in query.yield_per(1000):
             # pyrefly: ignore [bad-argument-type]
@@ -701,15 +724,15 @@ def export_patients_csv(db: Session, date_from: Optional[date], date_to: Optiona
             date_str = date_val.strftime('%Y-%m-%d') if date_val else ''
             
             writer.writerow([
-                p.patient_code or '',
-                p.name or '',
-                date_str,
+                sanitize_csv_cell(p.patient_code or ''),
+                sanitize_csv_cell(p.name or ''),
+                sanitize_csv_cell(date_str),
                 float(p.total_amount or 0),
                 disc,
                 net_paid,
                 due,
-                p.status.value if hasattr(p.status, 'value') else str(p.status) if p.status else '',
-                p.payment_mode or ''
+                sanitize_csv_cell(p.status.value if hasattr(p.status, 'value') else str(p.status) if p.status else ''),
+                sanitize_csv_cell(p.payment_mode or '')
             ])
             yield output.getvalue()
             output.seek(0)

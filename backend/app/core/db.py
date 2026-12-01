@@ -184,8 +184,9 @@ def set_db_rls_context(db, current_user) -> None:
             ),
             {"uid": uid, "r": str(role_val), "s": str(scope_val)},
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.critical("Failed to bind PostgreSQL RLS context for user %s: %s", getattr(current_user, "id", None), exc)
+        raise
 
 
 def get_db():

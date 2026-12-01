@@ -23,6 +23,8 @@ class CachedPatientRegistration(Base):
     failure_reason = Column(Text, nullable=True)
     error_details = Column(Text, nullable=True)
     retry_count = Column(Integer, nullable=False, default=0)
+    claim_token = Column(String(64), nullable=True)
+    lease_expires_at = Column(DateTime(timezone=True), nullable=True)
     last_attempt_at = Column(DateTime(timezone=True), nullable=True)
     synced_at = Column(DateTime(timezone=True), nullable=True)
     permanent_patient_id = Column(UUID(as_uuid=True), ForeignKey("patients.id", ondelete="SET NULL"), nullable=True)

@@ -22,7 +22,11 @@ _reconciler_thread: threading.Thread | None = None
 _ACTIVE_INTERVAL_SEC = 2.0
 _IDLE_INTERVAL_SEC = 20.0
 _LOCK_KEY = "akriti:pay_reconciler:tick"
+_ORPHAN_SWEEP_LOCK_KEY = "akriti:pay_reconciler:orphan_sweep:lock"
+_ORPHAN_SWEEP_COOLDOWN_KEY = "akriti:pay_reconciler:orphan_sweep:cooldown"
+_LAST_ORPHAN_SWEEP_AT = 0.0
 _RELEASE_LUA = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+_RENEW_LUA = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
 
 
 def wake_payment_reconciler() -> None:
@@ -30,29 +34,115 @@ def wake_payment_reconciler() -> None:
     _reconciler_wake.set()
 
 
-def _try_acquire_distributed_tick_lock() -> str | None:
-    """Acquire unique-owner distributed lease so workers never overlap on Cashfree polling."""
+def _try_acquire_distributed_tick_lock(key: str = _LOCK_KEY, ttl_seconds: int = 45) -> str | None:
+    """
+    Acquire unique-owner distributed Redis lease so multi-worker deployments never overlap.
+    Fails CLOSED (returns None) whenever Redis is enabled or in production and unavailable.
+    """
     owner = uuid.uuid4().hex
     try:
+        from backend.app.config import settings
         from backend.app.core.redis_client import get_redis
+
         r = get_redis()
         if r is None:
+            if getattr(settings, "REDIS_ENABLED", True) or getattr(settings, "is_production", False):
+                logger.warning("Distributed lock %s skipped (fail-closed: Redis unavailable)", key)
+                return None
             return owner
-        return owner if r.set(_LOCK_KEY, owner, nx=True, ex=30) else None
-    except Exception:
-        return owner
+        return owner if r.set(key, owner, nx=True, ex=max(10, int(ttl_seconds))) else None
+    except Exception as exc:
+        logger.warning("Distributed lock %s failed closed on Redis error: %s", key, exc)
+        return None
 
 
-def _release_distributed_tick_lock(owner: str | None) -> None:
+def _renew_distributed_tick_lock(owner: str | None, key: str = _LOCK_KEY, ttl_seconds: int = 45) -> None:
     if not owner:
         return
     try:
         from backend.app.core.redis_client import get_redis
+
         r = get_redis()
         if r is not None:
-            r.eval(_RELEASE_LUA, 1, _LOCK_KEY, owner)
+            r.eval(_RENEW_LUA, 1, key, owner, int(ttl_seconds))
     except Exception:
         pass
+
+
+def _release_distributed_tick_lock(owner: str | None, key: str = _LOCK_KEY) -> None:
+    if not owner:
+        return
+    try:
+        from backend.app.core.redis_client import get_redis
+
+        r = get_redis()
+        if r is not None:
+            r.eval(_RELEASE_LUA, 1, key, owner)
+    except Exception:
+        pass
+
+
+def _should_run_orphan_sweep(interval_seconds: int) -> bool:
+    """Cluster-wide distributed cadence guard so only one worker sweeps orphans per interval."""
+    global _LAST_ORPHAN_SWEEP_AT
+    try:
+        from backend.app.config import settings
+        from backend.app.core.redis_client import get_redis
+
+        r = get_redis()
+        if r is None:
+            if getattr(settings, "REDIS_ENABLED", True) or getattr(settings, "is_production", False):
+                return False
+            now = time.monotonic()
+            if now - _LAST_ORPHAN_SWEEP_AT >= interval_seconds:
+                _LAST_ORPHAN_SWEEP_AT = now
+                return True
+            return False
+        # Atomic NX+EX claim guarantees exactly-once scheduled trigger across workers
+        return bool(r.set(_ORPHAN_SWEEP_COOLDOWN_KEY, "1", nx=True, ex=max(5, int(interval_seconds))))
+    except Exception as exc:
+        logger.warning("Orphan sweep schedule gate failed closed: %s", exc)
+        return False
+
+
+def _run_scheduled_orphan_sweep(settings) -> bool:
+    """Execute bounded 36h orphan auto-refund sweep under dedicated distributed mutex."""
+    global _LAST_ORPHAN_SWEEP_AT
+    if not getattr(settings, "ORPHAN_PAYMENT_AUTO_REFUND_ENABLED", True):
+        return False
+    interval_sec = max(10, int(getattr(settings, "ORPHAN_PAYMENT_SWEEP_INTERVAL_SECONDS", 300) or 300))
+    if not _should_run_orphan_sweep(interval_sec):
+        return False
+
+    orphan_owner = _try_acquire_distributed_tick_lock(_ORPHAN_SWEEP_LOCK_KEY, ttl_seconds=120)
+    if not orphan_owner:
+        return False
+    has_backlog = False
+    try:
+        from backend.app.services import payment_service
+
+        batch_limit = 50
+        res = payment_service.sweep_orphan_paid_attempts_for_auto_refund(limit=batch_limit)
+        checked = int(res.get("checked") or 0)
+        has_backlog = checked >= batch_limit
+        _LAST_ORPHAN_SWEEP_AT = time.monotonic()
+        if has_backlog:
+            # Clear cooldown when a full page was processed so remaining orphan backlog drains promptly
+            try:
+                from backend.app.core.redis_client import get_redis
+
+                r = get_redis()
+                if r is not None:
+                    r.delete(_ORPHAN_SWEEP_COOLDOWN_KEY)
+            except Exception:
+                pass
+        if res.get("initiated") or res.get("refunded") or res.get("failed"):
+            logger.info("Scheduled orphan auto-refund sweep summary: %s", res)
+    except Exception as exc:
+        logger.warning("Scheduled orphan auto-refund sweep warning: %s", exc)
+    finally:
+        _release_distributed_tick_lock(orphan_owner, _ORPHAN_SWEEP_LOCK_KEY)
+    return has_backlog
 
 
 def run_reconcile_cycle(*, bypass_lock: bool = False) -> Tuple[int, bool]:
@@ -75,6 +165,9 @@ def run_reconcile_cycle(*, bypass_lock: bool = False) -> Tuple[int, bool]:
         except Exception as exc:
             logger.warning("Patient payment reconciler pass warning: %s", exc)
 
+        if not bypass_lock:
+            _renew_distributed_tick_lock(owner)
+
         try:
             from backend.app.services import corporate_payment_link_service
             upd_c, pending_c = corporate_payment_link_service.reconcile_stale_corporate_links_batch(limit=100)
@@ -82,6 +175,12 @@ def run_reconcile_cycle(*, bypass_lock: bool = False) -> Tuple[int, bool]:
             has_active_work = has_active_work or pending_c
         except Exception as exc:
             logger.warning("Corporate link reconciler pass warning: %s", exc)
+
+        if not bypass_lock:
+            _renew_distributed_tick_lock(owner)
+
+        if _run_scheduled_orphan_sweep(settings):
+            has_active_work = True
     finally:
         if not bypass_lock:
             _release_distributed_tick_lock(owner)

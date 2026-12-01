@@ -828,7 +828,7 @@ def reset_password(db: Session, reset_token: str, new_password: str) -> bool:
     # 2. Database update wrapped in atomic transaction with row locking and replay defense
     try:
         if not validate_password_policy(new_password):
-            raise ValueError("Password must be between 6 and 15 characters")
+            raise ValueError("Password must be 8–128 characters and not a common or weak password")
 
         uid_obj = uuid.UUID(user_id)
 

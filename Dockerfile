@@ -44,7 +44,7 @@ RUN mkdir -p /etc/apt/keyrings && \
 COPY requirements.txt /app/
 
 # Install Python dependencies
-RUN pip install --no-cache-dir --upgrade pip && \
+RUN pip install --no-cache-dir --upgrade pip "setuptools>=84.1.0" && \
     pip install --no-cache-dir -r requirements.txt
 
 # Install WhatsApp microservice Node dependencies

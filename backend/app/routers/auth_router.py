@@ -245,7 +245,7 @@ def reset_password(
     if not validate_password_policy(payload.new_password):
         raise HTTPException(
             status_code=400,
-            detail="Password must be between 6 and 15 characters",
+            detail="Password must be 8–128 characters and not a common or weak password",
         )
 
     try:
@@ -399,7 +399,7 @@ def change_my_password(
 
     if not validate_password_policy(payload.new_password):
         raise ValueError(
-            "Password must be between 6 and 15 characters"
+            "Password must be 8–128 characters and not a common or weak password"
         )
     new_hash = hash_password(payload.new_password)
     user_repo.update_user(db, current_user.id, password_hash=new_hash, must_reset_password=False)

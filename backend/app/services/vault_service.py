@@ -189,10 +189,20 @@ def delete_item(db: Session, admin_id: uuid.UUID, item_id: uuid.UUID) -> bool:
 
     if item.storage_path:
         try:
-            delete_file_object(item.storage_path)
-            logger.info(f"Deleted vault ciphertext object from storage: {item.storage_path}")
+            deleted = delete_file_object(item.storage_path)
+            logger.info(f"Deleted vault ciphertext object from storage: {item.storage_path} (ok={deleted})")
         except Exception as e:
-            logger.warning(f"Storage deletion warning for vault item {item_id}: {e}")
+            logger.error(f"Storage deletion failed for vault item {item_id}: {e}")
+            raise HTTPException(
+                status_code=502,
+                detail="Failed to remove encrypted document from object storage; vault record preserved.",
+            )
+        if not deleted:
+            logger.error(f"Storage deletion returned False for vault item {item_id} ({item.storage_path})")
+            raise HTTPException(
+                status_code=502,
+                detail="Failed to remove encrypted document from object storage; vault record preserved.",
+            )
 
     db.delete(item)
     db.commit()

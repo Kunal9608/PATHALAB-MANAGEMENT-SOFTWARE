@@ -240,9 +240,9 @@ def delete_patient_tests(db: Session, patient_id: uuid.UUID):
 
 def get_today_stats(db: Session):
     today = date.today()
-    # SARGable equality on sample_date utilizes covering Index-Only Scan idx_patients_sample_date_cover
+    # SARGable equality on sample_date utilizes covering Index-Only Scan idx_patients_sample_date_cover (Heap Fetches: 0)
     stats = db.query(
-        func.count(Patient.id),
+        func.count(),
         func.sum(Patient.amount_paid),
     ).filter(
         Patient.sample_date == today,

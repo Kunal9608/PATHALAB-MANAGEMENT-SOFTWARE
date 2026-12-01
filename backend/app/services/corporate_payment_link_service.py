@@ -1031,7 +1031,7 @@ def initiate_corporate_refund(
             refund_id=refund_id,
             refund_amount=float(refund_amt),
             refund_note=payload.refund_reason,
-            idempotency_key=f"cref-{link_row.id}",
+            idempotency_key=f"cref-{refund_id}",
         )
     except cashfree_gateway.CashfreeGatewayError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
@@ -1561,7 +1561,7 @@ async def ainitiate_corporate_refund(
             refund_id=refund_id,
             refund_amount=float(refund_amt),
             refund_note=payload.refund_reason,
-            idempotency_key=f"cref-{link_record_id}",
+            idempotency_key=f"cref-{refund_id}",
         )
     except cashfree_gateway.CashfreeGatewayError as exc:
         if not exc.retryable:
@@ -2165,9 +2165,7 @@ def export_admin_corporate_payments_csv(
         "Created By",
     ])
 
-    def _safe(v: Any) -> str:
-        s = "" if v is None else str(v)
-        return ("'" + s) if s.startswith(("=", "+", "-", "@")) else s
+    from backend.app.core.security import sanitize_csv_cell as _safe
 
     for lnk, inv, comp, camp, usr in rows:
         it = _to_admin_corp_item(lnk, inv, comp, camp, usr)

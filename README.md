@@ -1,19 +1,8 @@
 <div align="center">
 
+<img src="docs/readme-hero.svg" alt="PATHLAB MANAGEMENT SOFTWARE" width="100%" />
+
 <br/>
-
-```text
-██████╗  █████╗ ████████╗██╗  ██╗██╗      █████╗ ██████╗ 
-██╔══██╗██╔══██╗╚══██╔══╝██║  ██║██║     ██╔══██╗██╔══██╗
-██████╔╝███████║   ██║   ███████║██║     ███████║██████╔╝
-██╔═══╝ ██╔══██║   ██║   ██╔══██║██║     ██╔══██║██╔══██╗
-██║     ██║  ██║   ██║   ██║  ██║███████╗██║  ██║██████╔╝
-╚═╝     ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═════╝ 
-```
-
-<h1><code>𝗠 𝗔 𝗡 𝗔 𝗚 𝗘 𝗠 𝗘 𝗡 𝗧 &nbsp; 𝗦 𝗢 𝗙 𝗧 𝗪 𝗔 𝗥 𝗘</code></h1>
-
-<h3><code>Obsidian Dark (#030407)</code> · <code>Volt Accent (#D4FF24)</code> · <code>Electric Cobalt (#1558C9)</code> · <code>Clinical Light Parity</code></h3>
 
 **PATHLAB MANAGEMENT SOFTWARE** is a production-hardened, full-stack Diagnostic Laboratory Management Platform engineered for high-throughput clinical operations (10k+ req/s readiness, keyset pagination, L1/L2 stampede-safe caching, and 39-table PostgreSQL RLS), merchant-hosted **Cashfree Dynamic UPI QR** checkout with **36h Orphan & Overpayment Auto-Refunds**, minimal black structured diagnostic PDF reporting, GST corporate bulk billing, zero-knowledge **AES-256-GCM** document vaulting, isolated **QR-Paired WhatsApp** automation, and a globally rate-limited **AI Clinical Copilot**.
 
@@ -145,47 +134,23 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 
 ```text
 pathlab-management-software/
-├── alembic/versions/                              # 20 forward-only schema, RLS, scale-index, lease & Cashfree migrations
-│   ├── 6742aa9f0232_initial_migration.py          # Base clinical, staff, test & report tables
-│   ├── 5ce8dc2ce415_add_trigram_indexes.py        # pg_trgm fuzzy patient search indexes
-│   ├── 7a8b9c0d1e2f_offline_sync_and_security_hardening.py
-│   ├── 8b9c0d1e2f3a_supabase_security_and_index_hardening.py
-│   ├── 9c0d1e2f3a4b_admin_important_documents_vault.py
-│   ├── a2b3c4d5e6f7_enterprise_database_hardening_and_indexes.py
-│   ├── b3c4d5e6f7a8_corporate_and_government_bulk_billing.py
-│   ├── c4d5e6f7a8b9_widen_encrypted_corporate_company_columns.py
-│   ├── d5e6f7a8b9c0_enterprise_security_outbox_counters_rls.py
-│   ├── e6f7a8b9c0d1_scale_50m_covering_prefix_indexes.py
-│   ├── f7a8b9c0d1e2_patient_global_summary_sharded_trigger.py
-│   ├── a8b9c0d1e2f3_cashfree_upi_payments.py
-│   ├── g8c9d0e1f2a3_patient_refund_and_cancelled_status.py
-│   ├── h9d0e1f2a3b4_corporate_cashfree_payment_links.py
-│   ├── i0e1f2a3b4c5_merge_alembic_heads.py        # Unified payment & corporate heads
-│   ├── j1f2a3b4c5d6_corporate_payment_links_rls.py
-│   ├── k2a3b4c5d6e7_admin_management_and_otp.py
-│   ├── l3b4c5d6e7f8_refund_50m_partial_indexes.py
-│   ├── m4c5d6e7f8a9_worker_leases_offline_recovery_and_indexes.py
-│   └── n5d6e7f8a9b0_scale_indexes_and_complete_rls.py               # Scale indexes & complete 39-table RLS (head)
+├── alembic/versions/            # 20 forward-only migrations (head: n5d6e7f8a9b0)
 ├── backend/app/
-│   ├── core/                                      # config, db/RLS, redis_client, scale_cache, lab_settings, ai_limiter, limiter, security, upload_security, log_filter
-│   ├── middleware/                                # Normalized JSON error middleware with request_id
-│   ├── models/                                    # User, Patient, Test, PaymentAttempt, PaymentWebhookEvent, AdminVaultItem, CorporateBilling, Reliability
-│   ├── repositories/                              # Keyset pagination, atomic counters, audit outbox, session repo
-│   ├── routers/                                   # 13 FastAPI routers (auth, patients, offline_patient, payments/webhooks, reports, tests, corporate, finance, vault, copilot, whatsapp, staff, security)
-│   ├── schemas/                                   # Pydantic v2 contracts (Decimal finance, Cashfree orders/webhooks)
-│   └── services/                                  # cashfree_gateway, payment_service, payment_reconciler, corporate_payment_link_service, patient_service, offline_patient_service, background_jobs, pdf/report/email/whatsapp services
+│   ├── core/                    # config, db/RLS, redis, scale_cache, lab_settings, security
+│   ├── middleware/              # Normalized JSON error middleware (request_id)
+│   ├── models/                  # User, Patient, Test, PaymentAttempt, Vault, Corporate
+│   ├── repositories/            # Keyset pagination, atomic counters, audit, sessions
+│   ├── routers/                 # 13 FastAPI routers (auth, patients, payments, reports, etc.)
+│   ├── schemas/                 # Pydantic v2 contracts (Decimal finance, Cashfree)
+│   └── services/                # Cashfree, 36h auto-refunds, PDF, Brevo, WhatsApp, Copilot
 ├── frontend/
-│   ├── admin/                                     # 15 Admin SPA pages
-│   ├── staff/                                     # 5 Staff scoped SPA pages
-│   ├── assets/css|js/                             # tokens.css, components.css, theme.js, shell.js, api-client.js, table.js, patient-form.js, cashfree-due-collector.js, offline-queue.js, vault-crypto.js, copilot.js
-│   ├── profile.html · index.html · offline.html · 404.html
-│   └── manifest.json & service-worker.js
-├── WHATSAPP/service/                              # Isolated Node.js 20 + Baileys WhatsApp microservice
-├── Dockerfile                                     # Python 3.11-slim + Node 20 LTS + non-root `appuser`
-├── docker-compose.yml                             # db (pgvector/pg16), redis (AOF), whatsapp, web
-├── requirements.txt                               # Pinned/bounded Python dependencies (pip-audit clean)
-├── .gitignore & .dockerignore                     # Ignores secrets, uploads/, storage/, *.enc, tests/, sessions
-└── .env.example                                   # Sanitized environment template (copy to root `.env`)
+│   ├── admin/                   # 15 Admin SPA pages
+│   ├── staff/                   # 5 Staff scoped SPA pages
+│   ├── assets/css|js/           # Design tokens, shell, table, patient-form, cashfree, vault
+│   └── index.html · profile.html · manifest.json · service-worker.js
+├── WHATSAPP/service/            # Isolated Node.js 20 + Baileys WhatsApp microservice
+├── docs/readme-hero.svg         # Responsive SVG README banner
+├── Dockerfile · docker-compose.yml · requirements.txt · .env.example
 ```
 
 ---

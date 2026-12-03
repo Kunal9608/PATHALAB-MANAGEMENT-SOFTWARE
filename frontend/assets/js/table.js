@@ -73,8 +73,8 @@ class DataTable {
 
   _buildShell() {
     this.container.innerHTML = `
-      <div class="table-wrapper">
-        <table class="data-table" id="${this.container.id}-table">
+      <div class="table-wrapper dt-responsive-wrap">
+        <table class="data-table dt-responsive" id="${this.container.id}-table">
           <thead>
             <tr>${this.columns.map(c =>
               `<th${c.width ? ` style="width:${c.width}"` : ''}>${c.label}</th>`
@@ -96,10 +96,18 @@ class DataTable {
     this.pagesEl = document.getElementById(`${this.container.id}-pages`);
   }
 
+  _colKind(label) {
+    const clean = String(label || '').trim().toLowerCase();
+    if (/^(s\.?\s*no\.?|#)$/.test(clean)) return 'sno';
+    if (/^(actions?|details)$/.test(clean)) return 'actions';
+    if (/^(name|test name.*|patient|company|organization|description|message|endpoint|user|title|remarks)$/.test(clean)) return 'wide';
+    return 'std';
+  }
+
   _skeletonRows(n) {
     return Array.from({ length: n }).map(() => `
-      <tr>
-        ${this.columns.map(() => `<td><span class="skel skel-text skel-w-full"></span></td>`).join('')}
+      <tr class="dt-skel-row">
+        ${this.columns.map(col => `<td data-label="${escapeHtml(col.label || '')}" data-col-kind="${this._colKind(col.label)}"><span class="skel skel-text skel-w-full"></span></td>`).join('')}
       </tr>
     `).join('');
   }
@@ -156,7 +164,7 @@ class DataTable {
         if (!this.container || !document.contains(this.container)) return;
         if (this.tbody) {
           this.tbody.innerHTML = `
-            <tr><td colspan="${this.columns.length}" class="table-empty">
+            <tr class="dt-empty-row"><td colspan="${this.columns.length}" class="table-empty">
               <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
               Failed to load data.
             </td></tr>
@@ -182,7 +190,7 @@ class DataTable {
     if (!this.tbody || !document.contains(this.tbody)) return;
     if (!items.length) {
       this.tbody.innerHTML = `
-        <tr><td colspan="${this.columns.length}" class="table-empty">
+        <tr class="dt-empty-row"><td colspan="${this.columns.length}" class="table-empty">
           <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           ${this.emptyMessage}
         </td></tr>
@@ -196,7 +204,8 @@ class DataTable {
           const val = col.key ? (row[col.key] ?? '') : '';
           const globalIndex = (this.page - 1) * this.pageSize + index + 1;
           const cell = col.render ? col.render(val, row, globalIndex) : escapeHtml(String(val));
-          return `<td>${cell}</td>`;
+          const kind = this._colKind(col.label);
+          return `<td data-label="${escapeHtml(col.label || '')}" data-col-kind="${kind}">${cell}</td>`;
         }).join('')}
       </tr>
     `).join('');

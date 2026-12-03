@@ -509,7 +509,8 @@
   .filters-bar-pro .topbar-search {
     width: 100% !important;
     min-width: 0 !important;
-    flex: 1 1 100%;
+    max-width: 100% !important;
+    flex: 1 1 100% !important;
   }
   .filters-bar .form-input,
   .filters-bar .form-select,

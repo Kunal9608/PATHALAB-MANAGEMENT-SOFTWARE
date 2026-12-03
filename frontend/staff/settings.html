@@ -185,6 +185,18 @@
       color: var(--color-ink-muted);
     }
 
+    @media (max-width: 768px) {
+      .page-content {
+        display: flex;
+        flex-direction: column;
+      }
+      .page-header                   { order: 0; }
+      .settings-section--preferences { order: 1; margin-bottom: 16px; }
+      .settings-section--sessions    { order: 2; margin-bottom: 16px; }
+      .settings-section--security    { order: 3; margin-bottom: 16px; }
+      .settings-section--history     { order: 4; margin-bottom: 16px; }
+    }
+
     @media (max-width: 640px) {
       .card-footer-actions {
         flex-direction: column;
@@ -221,7 +233,7 @@
       </div>
 
       <!-- Preferences & Session -->
-      <div class="settings-section">
+      <div class="settings-section settings-section--preferences">
         <div class="settings-section-title">Preferences & Session</div>
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--color-border);">
           <div>
@@ -240,7 +252,7 @@
       </div>
 
       <!-- Security & Password (Upgraded to match My Profile) -->
-      <div class="card security-card">
+      <div class="card security-card settings-section--security">
         <div class="card-header">
           <div class="section-header-left">
             <div class="section-icon-badge">
@@ -344,7 +356,7 @@
       </div>
 
       <!-- Active Sessions -->
-      <div class="settings-section">
+      <div class="settings-section settings-section--sessions">
         <div class="settings-section-title">My Active Sessions</div>
         <div id="my-sessions-list">
           <span class="skel skel-text skel-w-full mb-3"></span>
@@ -353,7 +365,7 @@
       </div>
 
       <!-- My Login History -->
-      <div class="settings-section">
+      <div class="settings-section settings-section--history">
         <div class="settings-section-title">My Login History</div>
         <div id="my-login-history-container"></div>
       </div>

@@ -487,6 +487,22 @@
     @media (max-width: 960px) {
       .settings-grid { grid-template-columns: 1fr; }
     }
+    @media (max-width: 768px) {
+      .settings-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .settings-col {
+        display: contents;
+      }
+      .settings-section--preferences   { order: 1; }
+      .settings-section--sessions      { order: 2; }
+      .settings-section--lab           { order: 3; }
+      .settings-section--notifications { order: 4; }
+      #whatsapp-settings-card          { order: 5; }
+      .settings-section--danger        { order: 6; }
+    }
     @media (max-width: 600px) {
       .form-grid-2 { grid-template-columns: 1fr; }
       .settings-section { padding: 18px; }
@@ -538,7 +554,7 @@
         <!-- Left Column -->
         <div class="settings-col">
           <!-- Lab Configuration -->
-          <section class="settings-section">
+          <section class="settings-section settings-section--lab">
             <div class="settings-card-head">
               <div class="settings-card-title-group">
                 <div class="settings-card-icon" aria-hidden="true">
@@ -647,7 +663,7 @@
         <!-- Right Column -->
         <div class="settings-col">
           <!-- Preferences & Session -->
-          <section class="settings-section">
+          <section class="settings-section settings-section--preferences">
             <div class="settings-card-head">
               <div class="settings-card-title-group">
                 <div class="settings-card-icon" aria-hidden="true">
@@ -677,7 +693,7 @@
           </section>
 
           <!-- Notification Providers -->
-          <section class="settings-section">
+          <section class="settings-section settings-section--notifications">
             <div class="settings-card-head">
               <div class="settings-card-title-group">
                 <div class="settings-card-icon" aria-hidden="true">
@@ -778,7 +794,7 @@
           </section>
 
           <!-- Active Sessions -->
-          <section class="settings-section">
+          <section class="settings-section settings-section--sessions">
             <div class="settings-card-head">
               <div class="settings-card-title-group">
                 <div class="settings-card-icon" aria-hidden="true">

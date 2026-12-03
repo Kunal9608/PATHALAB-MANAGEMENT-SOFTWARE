@@ -197,6 +197,9 @@ const API = (() => {
       let res;
       try {
         res = await fetch(path, init);
+        if (window.OfflineQueue && typeof window.OfflineQueue.markOnline === 'function') {
+          window.OfflineQueue.markOnline();
+        }
       } catch (err) {
         let errorMsg = 'Network connection failed';
         let category = 'NETWORK_ERROR';

@@ -123,14 +123,48 @@ const OfflineQueue = (() => {
     });
   }
 
+  let _lastServerOkAt = 0;
+
   // ── Connectivity detection ────────────────────────────────────────────────
-  async function isOnline() {
-    if (!navigator.onLine) return false;
+  async function _probeHealthUrl(url) {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const tid = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
     try {
-      const res = await fetch('/health', { method: 'GET', cache: 'no-store' });
-      return res.ok;
+      const res = await fetch(url, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      return !!res && res.ok;
     } catch {
       return false;
+    } finally {
+      if (tid) clearTimeout(tid);
+    }
+  }
+
+  async function isOnline() {
+    if (!navigator.onLine) return false;
+    if (await _probeHealthUrl('/health')) {
+      _lastServerOkAt = Date.now();
+      return true;
+    }
+    // Retry once after a short delay (handles cold-start/SW/Opera preconnect races)
+    await new Promise(r => setTimeout(r, 450));
+    if (!navigator.onLine) return false;
+    if (await _probeHealthUrl('/health') || await _probeHealthUrl('/api/v1/settings/lab/public')) {
+      _lastServerOkAt = Date.now();
+      return true;
+    }
+    return false;
+  }
+
+  function markOnline() {
+    _lastServerOkAt = Date.now();
+    if (!onlineBanner) onlineBanner = document.querySelector('.offline-banner');
+    if (onlineBanner && onlineBanner.classList.contains('state-offline') && !onlineBanner.textContent.includes('Conflict')) {
+      updateBanner('hide');
+      broadcastState('dismiss');
     }
   }
 
@@ -470,6 +504,10 @@ const OfflineQueue = (() => {
       const online = await isOnline();
       const items = await getAll();
       if (!online) {
+        // Avoid flashing a false offline banner immediately after a live API response succeeded
+        if (navigator.onLine && (Date.now() - _lastServerOkAt) < 4000) {
+          return;
+        }
         updateBanner('offline', items.length);
         broadcastState('offline', items.length);
       } else {
@@ -538,7 +576,7 @@ const OfflineQueue = (() => {
     });
   }
 
-  return { enqueue, flush, getAll, isOnline, resolveConflict, remove, retryItem, retryAll, stop, clear, purgeUserQueue };
+  return { enqueue, flush, getAll, isOnline, markOnline, resolveConflict, remove, retryItem, retryAll, stop, clear, purgeUserQueue };
 })();
 
 window.OfflineQueue = OfflineQueue;

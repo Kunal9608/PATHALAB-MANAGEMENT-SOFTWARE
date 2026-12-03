@@ -7,7 +7,7 @@
  *  - HTML pages: Network-first, fallback to cache, then offline page
  */
 
-const CACHE_VERSION = 'akriti-v22';
+const CACHE_VERSION = 'akriti-v23';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const PAGES_CACHE   = `${CACHE_VERSION}-pages`;
 
@@ -77,15 +77,8 @@ self.addEventListener('fetch', event => {
   // Skip non-GET and cross-origin
   if (request.method !== 'GET' || url.origin !== location.origin) return;
 
-  // API calls — network-only (auth cookies, can't cache)
-  if (url.pathname.startsWith('/api/')) {
-    event.respondWith(fetch(request));
-    return;
-  }
-
-  // Health check — network-only
-  if (url.pathname === '/health') {
-    event.respondWith(fetch(request));
+  // API calls & /health — bypass SW intercept so browser handles network natively
+  if (url.pathname.startsWith('/api/') || url.pathname === '/health') {
     return;
   }
 

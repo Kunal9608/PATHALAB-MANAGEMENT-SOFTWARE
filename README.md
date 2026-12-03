@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/readme-hero.svg" alt="PATHLAB MANAGEMENT SOFTWARE" width="100%" />
+<img src=".github/readme-hero.svg" alt="PATHLAB MANAGEMENT SOFTWARE" width="100%" />
 
 <br/>
 
@@ -149,7 +149,7 @@ pathlab-management-software/
 │   ├── assets/css|js/           # Design tokens, shell, table, patient-form, cashfree, vault
 │   └── index.html · profile.html · manifest.json · service-worker.js
 ├── WHATSAPP/service/            # Isolated Node.js 20 + Baileys WhatsApp microservice
-├── docs/readme-hero.svg         # Responsive SVG README banner
+├── .github/readme-hero.svg      # Responsive SVG README banner
 ├── Dockerfile · docker-compose.yml · requirements.txt · .env.example
 ```
 

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="100%" role="img" aria-label="PATHLAB MANAGEMENT SOFTWARE">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#030407" />
+      <stop offset="55%" stop-color="#0B0E17" />
+      <stop offset="100%" stop-color="#111624" />
+    </linearGradient>
+    <radialGradient id="cobaltGlow" cx="18%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="#1558C9" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#1558C9" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="voltGlow" cx="86%" cy="78%" r="48%">
+      <stop offset="0%" stop-color="#D4FF24" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#D4FF24" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="accentLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1558C9" />
+      <stop offset="50%" stop-color="#60A5FA" />
+      <stop offset="100%" stop-color="#D4FF24" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="300" rx="18" fill="url(#bg)" />
+  <rect width="1200" height="300" rx="18" fill="url(#cobaltGlow)" />
+  <rect width="1200" height="300" rx="18" fill="url(#voltGlow)" />
+  <rect x="1.5" y="1.5" width="1197" height="297" rx="17" fill="none" stroke="#1C2438" stroke-width="2" />
+
+  <!-- Subtle clinical grid lines -->
+  <g stroke="#1C2438" stroke-width="1" opacity="0.45">
+    <line x1="0" y1="75" x2="1200" y2="75" />
+    <line x1="0" y1="225" x2="1200" y2="225" />
+    <line x1="300" y1="0" x2="300" y2="300" />
+    <line x1="900" y1="0" x2="900" y2="300" />
+  </g>
+
+  <!-- Top status pill -->
+  <rect x="448" y="34" width="304" height="32" rx="16" fill="#0F1422" stroke="#1E3A6E" stroke-width="1.2" />
+  <circle cx="468" cy="50" r="5" fill="#D4FF24" />
+  <text x="606" y="55" text-anchor="middle" fill="#93C5FD" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" font-weight="700" letter-spacing="1.6">
+    PRODUCTION RELEASE · COMPLETED
+  </text>
+
+  <!-- Main Title -->
+  <text x="600" y="136" text-anchor="middle" fill="#F5F7FA" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="56" font-weight="900" letter-spacing="3.5">
+    PATHLAB
+  </text>
+  <text x="600" y="184" text-anchor="middle" fill="#D4FF24" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="800" letter-spacing="7">
+    MANAGEMENT SOFTWARE
+  </text>
+
+  <!-- Accent divider -->
+  <rect x="370" y="206" width="460" height="3" rx="1.5" fill="url(#accentLine)" />
+
+  <!-- Concise capability bar -->
+  <text x="600" y="246" text-anchor="middle" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="500" letter-spacing="0.4">
+    FastAPI · PostgreSQL 39-Table RLS · Cashfree UPI &amp; 36h Auto-Refunds · Minimal PDF · Zero-Knowledge Vault
+  </text>
+</svg>

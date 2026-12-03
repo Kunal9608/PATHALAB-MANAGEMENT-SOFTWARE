@@ -233,7 +233,8 @@ class WhatsAppServiceClient:
     def send_otp(self, mobile: str, otp_code: str, name: Optional[str] = None) -> bool:
         """Deliver a 6-digit OTP to patient's mobile number via WhatsApp."""
         clean_mobile = "".join(filter(str.isdigit, str(mobile)))
-        lab_name = settings.LAB_NAME or "Akriti Diagnostics Center"
+        from backend.app.core.lab_settings import get_effective_lab_settings
+        lab_name = get_effective_lab_settings().get("lab_name") or settings.LAB_NAME or "Akriti Diagnostics Center"
         greeting = f"Hello *{name}*," if name else "Hello,"
         message = (
             f"🏥 *{lab_name}*\n"
@@ -260,7 +261,8 @@ class WhatsAppServiceClient:
             logger.warning("No valid mobile number for WhatsApp report delivery")
             return False
 
-        lab_name = settings.LAB_NAME or "Akriti Diagnostics Center"
+        from backend.app.core.lab_settings import get_effective_lab_settings
+        lab_name = get_effective_lab_settings().get("lab_name") or settings.LAB_NAME or "Akriti Diagnostics Center"
         caption = (
             f"🏥 *{lab_name}*\n"
             f"_Official Digital Pathology Report_\n"

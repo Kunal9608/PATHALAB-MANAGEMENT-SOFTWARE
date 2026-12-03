@@ -15,7 +15,7 @@ logging.getLogger().addFilter(SensitiveDataRedactingFilter())
 for _h in logging.getLogger().handlers:
     _h.addFilter(SensitiveDataRedactingFilter())
 
-from fastapi import FastAPI, Depends, Request
+from fastapi import FastAPI, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,7 +24,14 @@ from slowapi.errors import RateLimitExceeded
 from backend.app.core.limiter import limiter
 
 from backend.app.config import settings
-from backend.app.dependencies import require_admin, get_current_user
+from backend.app.dependencies import (
+    require_admin,
+    get_current_user,
+    get_current_user_stateless,
+    require_admin_stateless,
+    aget_current_user_stateless,
+    arequire_admin_stateless,
+)
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from backend.app.middleware.error_handler import (
     http_exception_handler,
@@ -197,113 +204,140 @@ def _render_html_with_nonce(file_path: Path, nonce: str, status_code: int = 200)
     )
 
 
-# ── Clean URLs Middleware ────────────────────────────────────────────────────
-@app.middleware("http")
-async def clean_urls_middleware(request: Request, call_next):
-    import secrets as _secrets
-    nonce = getattr(request.state, "csp_nonce", None) or _secrets.token_urlsafe(16)
-    request.state.csp_nonce = nonce
-
-    path = request.url.path
-
-    # If path starts with API prefix or health or static paths with dots, bypass
-    if path.startswith("/api/") or path == "/health" or path.startswith("/docs") or path.startswith("/redoc"):
-        return await call_next(request)
-
-    # Check if request is for root /
-    if path == "/":
-        file_path = FRONTEND_DIR / "index.html"
-        if file_path.is_file():
-            return _render_html_with_nonce(file_path, nonce, status_code=200)
-
-    # Explicit handling for error pages without redirect loops
-    if path in ("/404", "/404.html"):
-        file_path = FRONTEND_DIR / "404.html"
-        if file_path.is_file():
-            return _render_html_with_nonce(
-                file_path, nonce, status_code=404 if path != "/404.html" else 200
-            )
-
-    if path in ("/offline", "/offline.html"):
-        file_path = FRONTEND_DIR / "offline.html"
-        if file_path.is_file():
-            return _render_html_with_nonce(file_path, nonce, status_code=200)
-
-    # Check if request is for a clean HTML path (e.g. /admin/dashboard)
-    last_segment = path.split("/")[-1]
-    if not path.endswith("/") and "." not in last_segment:
-        rel_path = path.lstrip("/")
-        file_path = FRONTEND_DIR / f"{rel_path}.html"
-        if file_path.is_file():
-            return _render_html_with_nonce(file_path, nonce, status_code=200)
-
-    # If path ends in .html directly, redirect to clean URL
-    if path.endswith(".html"):
-        clean_path = path[:-5]
-        if clean_path.endswith("/index"):
-            clean_path = clean_path[:-5] or "/"
-        from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=clean_path, status_code=301)
-
-    return await call_next(request)
+# ── Pure ASGI Clean URLs + Security Headers Middleware ───────────────────────
+_API_CSP_BYTES = b"default-src 'none'; frame-ancestors 'none'"
+_X_FRAME_OPTIONS_BYTES = b"DENY"
+_X_CONTENT_TYPE_OPTIONS_BYTES = b"nosniff"
+_X_XSS_PROTECTION_BYTES = b"1; mode=block"
+_REFERRER_POLICY_BYTES = b"strict-origin-when-cross-origin"
+_HSTS_BYTES = b"max-age=31536000; includeSubDomains; preload"
+_PERMISSIONS_POLICY_BYTES = (
+    b"accelerometer=(), camera=(self), geolocation=(), gyroscope=(), "
+    b"magnetometer=(), microphone=(), payment=(), usb=()"
+)
 
 
-# ── Web Security Headers Middleware ──────────────────────────────────────────
-@app.middleware("http")
-async def add_security_headers(request: Request, call_next):
-    import secrets as _secrets
-    if not getattr(request.state, "csp_nonce", None):
-        request.state.csp_nonce = _secrets.token_urlsafe(16)
-    response = await call_next(request)
-    nonce = request.state.csp_nonce
+def _apply_asgi_security_headers(raw_headers: list, *, is_api: bool, nonce: str = "") -> list:
+    existing = set()
+    cleaned = []
+    for k, v in raw_headers:
+        kl = k.lower()
+        if kl == b"server":
+            continue
+        existing.add(kl)
+        cleaned.append((k, v))
 
-    # 1. Content Security Policy (CSP) - Strict per-request nonce (zero 'unsafe-inline' in script-src)
-    csp_directives = (
-        "default-src 'self'; "
-        f"script-src 'self' 'nonce-{nonce}' https://sdk.cashfree.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://www.google.com; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://sdk.cashfree.com; "
-        "font-src 'self' https://fonts.gstatic.com; "
-        "img-src 'self' data: blob: https://api.qrserver.com https://sandbox.cashfree.com https://api.cashfree.com https://payments.cashfree.com https://cashfree.com; "
-        "connect-src 'self' https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://www.google.com https://www.gstatic.com https://www.google.com/recaptcha/; "
-        "frame-src 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/ https://www.google.com/; "
-        "frame-ancestors 'none';"
-    )
-    if "Content-Security-Policy" not in response.headers:
-        response.headers["Content-Security-Policy"] = csp_directives
-    
-    # 2. Prevent clickjacking
-    response.headers["X-Frame-Options"] = "DENY"
-    
-    # 3. Prevent MIME type sniffing
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    
-    # 4. Cross-Site Scripting protection (legacy browsers)
-    response.headers["X-XSS-Protection"] = "1; mode=block"
-    
-    # 5. Referrer Policy
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    
-    # 6. HTTP Strict Transport Security (HSTS) - only in production
-    if settings.is_production:
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains; preload"
-    
-    # 7. Permissions Policy — allow camera only on self for admin biometric face enrollment
-    response.headers["Permissions-Policy"] = (
-        "accelerometer=(), "
-        "camera=(self), "
-        "geolocation=(), "
-        "gyroscope=(), "
-        "magnetometer=(), "
-        "microphone=(), "
-        "payment=(), "
-        "usb=()"
-    )
-    
-    # 8. Remove server fingerprinting header
-    if "server" in response.headers:
-        del response.headers["server"]
-        
-    return response
+    if b"content-security-policy" not in existing:
+        if is_api:
+            cleaned.append((b"content-security-policy", _API_CSP_BYTES))
+        else:
+            csp = (
+                "default-src 'self'; "
+                f"script-src 'self' 'nonce-{nonce}' https://sdk.cashfree.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/ https://www.google.com; "
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://sdk.cashfree.com; "
+                "font-src 'self' https://fonts.gstatic.com; "
+                "img-src 'self' data: blob: https://api.qrserver.com https://sandbox.cashfree.com https://api.cashfree.com https://payments.cashfree.com https://cashfree.com; "
+                "connect-src 'self' https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://www.google.com https://www.gstatic.com https://www.google.com/recaptcha/; "
+                "frame-src 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/ https://www.google.com/; "
+                "frame-ancestors 'none';"
+            ).encode("latin-1")
+            cleaned.append((b"content-security-policy", csp))
+
+    cleaned.append((b"x-frame-options", _X_FRAME_OPTIONS_BYTES))
+    cleaned.append((b"x-content-type-options", _X_CONTENT_TYPE_OPTIONS_BYTES))
+    cleaned.append((b"x-xss-protection", _X_XSS_PROTECTION_BYTES))
+    cleaned.append((b"referrer-policy", _REFERRER_POLICY_BYTES))
+    cleaned.append((b"permissions-policy", _PERMISSIONS_POLICY_BYTES))
+    if settings.is_production and b"strict-transport-security" not in existing:
+        cleaned.append((b"strict-transport-security", _HSTS_BYTES))
+    return cleaned
+
+
+class _SecurityAndCleanURLMiddleware:
+    """Zero-allocation pure ASGI middleware for API routes; full nonce CSP & clean URLs for HTML."""
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+
+        # High-RPS fast path: API, health & docs skip BaseHTTPMiddleware, token_urlsafe & HTML checks
+        if path.startswith("/api/") or path == "/health" or path.startswith("/docs") or path.startswith("/redoc") or path == "/openapi.json":
+            async def api_send(message):
+                if message["type"] == "http.response.start":
+                    message = dict(message)
+                    message["headers"] = _apply_asgi_security_headers(
+                        list(message.get("headers") or ()), is_api=True
+                    )
+                await send(message)
+
+            await self.app(scope, receive, api_send)
+            return
+
+        import secrets as _secrets
+        nonce = _secrets.token_urlsafe(16)
+        state = scope.setdefault("state", {})
+        if isinstance(state, dict):
+            state["csp_nonce"] = nonce
+
+        async def html_send(message):
+            if message["type"] == "http.response.start":
+                message = dict(message)
+                message["headers"] = _apply_asgi_security_headers(
+                    list(message.get("headers") or ()), is_api=False, nonce=nonce
+                )
+            await send(message)
+
+        if path == "/":
+            file_path = FRONTEND_DIR / "index.html"
+            if file_path.is_file():
+                resp = _render_html_with_nonce(file_path, nonce, status_code=200)
+                await resp(scope, receive, html_send)
+                return
+
+        if path in ("/404", "/404.html"):
+            file_path = FRONTEND_DIR / "404.html"
+            if file_path.is_file():
+                resp = _render_html_with_nonce(
+                    file_path, nonce, status_code=404 if path != "/404.html" else 200
+                )
+                await resp(scope, receive, html_send)
+                return
+
+        if path in ("/offline", "/offline.html"):
+            file_path = FRONTEND_DIR / "offline.html"
+            if file_path.is_file():
+                resp = _render_html_with_nonce(file_path, nonce, status_code=200)
+                await resp(scope, receive, html_send)
+                return
+
+        last_segment = path.split("/")[-1]
+        if not path.endswith("/") and "." not in last_segment:
+            rel_path = path.lstrip("/")
+            file_path = FRONTEND_DIR / f"{rel_path}.html"
+            if file_path.is_file():
+                resp = _render_html_with_nonce(file_path, nonce, status_code=200)
+                await resp(scope, receive, html_send)
+                return
+
+        if path.endswith(".html"):
+            clean_path = path[:-5]
+            if clean_path.endswith("/index"):
+                clean_path = clean_path[:-5] or "/"
+            from fastapi.responses import RedirectResponse
+            resp = RedirectResponse(url=clean_path, status_code=301)
+            await resp(scope, receive, html_send)
+            return
+
+        await self.app(scope, receive, html_send)
+
+
+app.add_middleware(_SecurityAndCleanURLMiddleware)
 
 
 # ── Exception handlers ────────────────────────────────────────────────────────
@@ -338,22 +372,29 @@ app.include_router(payment_router.router)
 
 # ── Health check ──────────────────────────────────────────────────────────────
 @app.get("/health")
-def health(check_db: bool = False):
+async def health(check_db: bool = False):
     if check_db:
+        from starlette.concurrency import run_in_threadpool
         from sqlalchemy import text
         from backend.app.core.db import SessionLocal
-        db = SessionLocal()
-        try:
-            db.execute(text("SELECT 1"))
-            return {"status": "ok", "service": "Akriti Lab Management System", "database": "connected"}
-        except Exception as e:
-            detail = str(e) if not settings.is_production else "Database unreachable"
+
+        def _ping():
+            db = SessionLocal()
+            try:
+                db.execute(text("SELECT 1"))
+                return None
+            except Exception as e:
+                return str(e) if not settings.is_production else "Database unreachable"
+            finally:
+                db.close()
+
+        err = await run_in_threadpool(_ping)
+        if err is not None:
             return JSONResponse(
                 status_code=503,
-                content={"status": "error", "service": "Akriti Lab Management System", "database": "disconnected", "detail": detail}
+                content={"status": "error", "service": "Akriti Lab Management System", "database": "disconnected", "detail": err}
             )
-        finally:
-            db.close()
+        return {"status": "ok", "service": "Akriti Lab Management System", "database": "connected"}
     return {"status": "ok", "service": "Akriti Lab Management System"}
 
 
@@ -386,80 +427,33 @@ async def db_interface_exception_handler(request: Request, exc: InterfaceError):
 
 
 # ── Settings API (lab config) ─────────────────────────────────────────────────
-_LAB_SETTINGS_FILE = Path("uploads/lab_settings.json")
-
-
-def _load_persisted_lab_settings() -> dict:
-    """Load persisted operational lab settings from Redis cache or local storage."""
-    try:
-        from backend.app.core.redis_client import get_redis
-        r = get_redis()
-        if r:
-            cached = r.get("akriti:lab_settings_overlay")
-            if cached:
-                import json
-                return json.loads(cached)
-    except Exception:
-        pass
-
-    if _LAB_SETTINGS_FILE.is_file():
-        try:
-            import json
-            return json.loads(_LAB_SETTINGS_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return {}
-
-
-def _save_persisted_lab_settings(data: dict) -> None:
-    """Persist operational lab settings to Redis and durable local storage."""
-    import json
-    try:
-        from backend.app.core.redis_client import get_redis
-        r = get_redis()
-        if r:
-            r.set("akriti:lab_settings_overlay", json.dumps(data))
-    except Exception:
-        pass
-
-    try:
-        _LAB_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _LAB_SETTINGS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    except Exception as e:
-        logger.warning(f"Failed to persist lab settings to disk: {e}")
-
-
-def _get_effective_lab_settings() -> dict:
-    """Return effective settings merging environment defaults with persisted overrides."""
-    overlay = _load_persisted_lab_settings()
-    from backend.app.services import notification_service
-    return {
-        "lab_name": overlay.get("lab_name") or settings.LAB_NAME,
-        "lab_upi_vpa": overlay.get("lab_upi_vpa") or settings.LAB_UPI_VPA,
-        "lab_phone": overlay.get("lab_phone") or settings.LAB_PHONE,
-        "lab_address": overlay.get("lab_address") or settings.LAB_ADDRESS,
-        "lab_gstin": overlay.get("lab_gstin") or settings.LAB_GSTIN,
-        "report_footer": overlay.get("report_footer", ""),
-        "email_notifications_enabled": notification_service.EMAIL_NOTIFICATIONS_ENABLED,
-        "recaptcha_site_key": settings.RECAPTCHA_SITE_KEY,
-        "recaptcha_enabled": settings.ENABLE_RECAPTCHA,
-    }
+from backend.app.core.lab_settings import (
+    load_persisted_lab_settings as _load_persisted_lab_settings,
+    save_persisted_lab_settings as _save_persisted_lab_settings,
+    get_effective_lab_settings as _get_effective_lab_settings,
+)
 
 
 @app.get("/api/v1/settings/lab")
-def get_lab_settings(current_user=Depends(get_current_user)):
-    """Authenticated users (Admin & Staff): returns lab configuration."""
+async def get_lab_settings(response: Response, current_user=Depends(aget_current_user_stateless)):
+    """Authenticated users (Admin & Staff): returns lab configuration without acquiring a DB session."""
+    response.headers["Cache-Control"] = "private, max-age=300"
     return _get_effective_lab_settings()
 
 
 @app.get("/api/v1/settings/lab/public")
-def get_lab_settings_public():
-    """Public endpoint: returns only minimal info needed for login page (reCAPTCHA, lab name)."""
-    overlay = _load_persisted_lab_settings()
+async def get_lab_settings_public(response: Response):
+    """Public endpoint: returns lab display details and reCAPTCHA config for public/login pages."""
+    response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=600"
+    eff = _get_effective_lab_settings()
     return {
-        "recaptcha_site_key": settings.RECAPTCHA_SITE_KEY,
-        "recaptcha_enabled": settings.ENABLE_RECAPTCHA,
-        "lab_name": overlay.get("lab_name", settings.LAB_NAME),
+        "recaptcha_site_key": eff["recaptcha_site_key"],
+        "recaptcha_enabled": eff["recaptcha_enabled"],
+        "lab_name": eff["lab_name"],
+        "lab_address": eff["lab_address"],
+        "lab_phone": eff["lab_phone"],
+        "lab_gstin": eff["lab_gstin"],
+        "report_footer": eff["report_footer"],
     }
 
 
@@ -479,7 +473,7 @@ class LabSettingsPatchSchema(PydanticBaseModel):
 @app.patch("/api/v1/settings/lab")
 def patch_lab_settings(
     payload: LabSettingsPatchSchema,
-    current_user=Depends(require_admin),
+    current_user=Depends(require_admin_stateless),
 ):
     update = payload.model_dump(exclude_none=True)
     if "email_notifications_enabled" in update:
@@ -505,16 +499,19 @@ def delete_request_otp(
 ):
     from backend.app.core.db import SessionLocal
     from backend.app.core.security import verify_password
+    from backend.app.dependencies import get_client_ip
+    from backend.app.repositories import user_repo
     from backend.app.services import auth_service
     from fastapi import HTTPException
-    
-    is_valid, _ = verify_password(payload.password, current_user.password_hash)
-    if not is_valid:
-        raise HTTPException(status_code=400, detail="Incorrect account password")
-        
+
     db = SessionLocal()
     try:
-        ip = request.client.host if request.client else "0.0.0.0"
+        db_user = user_repo.get_by_id(db, current_user.id)
+        is_valid, _ = verify_password(payload.password, db_user.password_hash if db_user else "")
+        if not is_valid:
+            raise HTTPException(status_code=400, detail="Incorrect account password")
+
+        ip = get_client_ip(request)
         auth_service.request_otp(db, current_user.email, "delete_verify", ip)
     finally:
         db.close()
@@ -535,6 +532,8 @@ def delete_everything(
 ):
     from backend.app.core.db import SessionLocal
     from backend.app.core.security import verify_password
+    from backend.app.dependencies import get_client_ip
+    from backend.app.repositories import user_repo
     from backend.app.services import auth_service, pdf_generator, audit_service
     from fastapi.responses import StreamingResponse, JSONResponse
     from fastapi import HTTPException
@@ -544,15 +543,16 @@ def delete_everything(
 
     clean_logger = logging.getLogger("akriti.cleanup")
 
-    # 1. Verify Password
-    is_valid, _ = verify_password(payload.password, current_user.password_hash)
-    if not is_valid:
-        raise HTTPException(status_code=400, detail="Incorrect account password")
-
     db = SessionLocal()
     try:
+        # 1. Verify Password against fresh DB user (current_user may come from Redis session cache without password_hash)
+        db_user = user_repo.get_by_id(db, current_user.id)
+        is_valid, _ = verify_password(payload.password, db_user.password_hash if db_user else "")
+        if not is_valid:
+            raise HTTPException(status_code=400, detail="Incorrect account password")
+
         # 2. Verify OTP
-        ip = request.client.host if request.client else "0.0.0.0"
+        ip = get_client_ip(request)
         ua = request.headers.get("user-agent")
         try:
             auth_service.verify_otp_code(db, current_user.email, payload.otp, "delete_verify", ip, ua)

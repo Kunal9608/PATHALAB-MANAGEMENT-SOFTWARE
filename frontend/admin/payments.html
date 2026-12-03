@@ -969,7 +969,7 @@
         key: null,
         label: 'Actions',
         render: (_, row) => {
-          const canSync = ['CREATED', 'PENDING', 'REFUND_PENDING', 'REQUIRES_REVIEW'].includes(row.status);
+          const canSync = ['CREATED', 'PENDING', 'REFUND_PENDING', 'REQUIRES_REVIEW', 'CANCELLED', 'EXPIRED'].includes(row.status);
           const canRefund = row.status === 'SUCCESS';
           return `
             <div class="pay-actions-cell">
@@ -1085,7 +1085,7 @@
     `;
 
     const actionBtns = [];
-    if (['CREATED', 'PENDING', 'REFUND_PENDING', 'REQUIRES_REVIEW'].includes(item.status)) {
+    if (['CREATED', 'PENDING', 'REFUND_PENDING', 'REQUIRES_REVIEW', 'CANCELLED', 'EXPIRED'].includes(item.status)) {
       actionBtns.push(`<button type="button" class="btn btn-secondary" id="detail-sync-btn">Sync with Cashfree</button>`);
     }
     if (item.status === 'SUCCESS') {

@@ -254,11 +254,13 @@ def verify_report(db: Session, report_id: uuid.UUID, short_hash: Optional[str] =
     if not matches:
         return {"verified": False, "message": "Invalid verification token — authenticity cannot be confirmed"}
 
+    from backend.app.core.lab_settings import get_effective_lab_settings
+    lab_name = get_effective_lab_settings().get("lab_name") or "Akriti Diagnostics Center"
     return {
         "verified": True,
         "report_version": report.version,
         "issued_on": report.uploaded_at.strftime("%d %B %Y") if report.uploaded_at else "Unknown",
-        "message": "Verified authentic — officially issued by Akriti Diagnostics Center",
+        "message": f"Verified authentic — officially issued by {lab_name}",
     }
 
 

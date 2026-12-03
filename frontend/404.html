@@ -270,8 +270,8 @@
   <!-- Top Header -->
   <header class="brand-nav">
     <a href="/" class="brand-logo" id="homeLogoLink">
-      <div class="brand-logo-icon">A</div>
-      <span>Akriti Diagnostics</span>
+      <div class="brand-logo-icon" id="brandLogoMark">A</div>
+      <span id="brandLogoName">Akriti Diagnostics</span>
     </a>
     <div class="brand-system-tag">PathLab OS</div>
   </header>
@@ -331,11 +331,30 @@
 
   <!-- Footer -->
   <footer class="error-footer">
-    <p>&copy; <span id="yearSpan">2026</span> Akriti Diagnostics Center. All diagnostic records and operations are protected.</p>
+    <p>&copy; <span id="yearSpan">2026</span> <span id="footerLabName">Akriti Diagnostics Center</span>. All diagnostic records and operations are protected.</p>
   </footer>
 
   <script>
     (function() {
+      function applyLabBranding(cfg) {
+        const name = String(cfg && cfg.lab_name || '').trim();
+        if (!name) return;
+        document.title = `404 — Page Not Found | ${name}`;
+        const markEl = document.getElementById('brandLogoMark');
+        const nameEl = document.getElementById('brandLogoName');
+        const footEl = document.getElementById('footerLabName');
+        if (markEl) markEl.textContent = (name.match(/[A-Za-z0-9]/) || ['A'])[0].toUpperCase();
+        if (nameEl) nameEl.textContent = name;
+        if (footEl) footEl.textContent = name;
+      }
+      try {
+        const cachedLab = JSON.parse(localStorage.getItem('akriti_lab_settings') || 'null');
+        if (cachedLab) applyLabBranding(cachedLab);
+      } catch (_) {}
+      fetch('/api/v1/settings/lab/public', { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null)
+        .then(cfg => { if (cfg) applyLabBranding(cfg); })
+        .catch(() => {});
       // 1. Safe Display of Requested Path
       const pathEl = document.getElementById('pathDisplay');
       const textEl = document.getElementById('requestedPathText');

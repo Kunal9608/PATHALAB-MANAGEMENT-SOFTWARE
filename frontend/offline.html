@@ -305,8 +305,8 @@
   <!-- Top Header -->
   <header class="brand-nav">
     <a href="/" class="brand-logo" id="homeLogoLink">
-      <div class="brand-logo-icon">A</div>
-      <span>Akriti Diagnostics</span>
+      <div class="brand-logo-icon" id="brandLogoMark">A</div>
+      <span id="brandLogoName">Akriti Diagnostics</span>
     </a>
     <div class="status-pill offline" id="statusPill" aria-live="polite">
       <span class="status-dot"></span>
@@ -381,11 +381,24 @@
 
   <!-- Footer -->
   <footer class="error-footer">
-    <p>&copy; <span id="yearSpan">2026</span> Akriti Diagnostics Center. PathLab OS offline persistence active.</p>
+    <p>&copy; <span id="yearSpan">2026</span> <span id="footerLabName">Akriti Diagnostics Center</span>. PathLab OS offline persistence active.</p>
   </footer>
 
   <script>
     (function() {
+      try {
+        const cachedLab = JSON.parse(localStorage.getItem('akriti_lab_settings') || 'null');
+        const name = String(cachedLab && cachedLab.lab_name || '').trim();
+        if (name) {
+          document.title = `You're Offline — ${name}`;
+          const markEl = document.getElementById('brandLogoMark');
+          const nameEl = document.getElementById('brandLogoName');
+          const footEl = document.getElementById('footerLabName');
+          if (markEl) markEl.textContent = (name.match(/[A-Za-z0-9]/) || ['A'])[0].toUpperCase();
+          if (nameEl) nameEl.textContent = name;
+          if (footEl) footEl.textContent = name;
+        }
+      } catch (_) {}
       const statusPill = document.getElementById('statusPill');
       const statusText = document.getElementById('statusPillText');
       const banner = document.getElementById('statusBanner');

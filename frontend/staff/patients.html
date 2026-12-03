@@ -1157,16 +1157,20 @@
 
     confirmBtn.onclick = async () => {
       if (collector.settled) {
+        const isCash = modeSelect.value === 'cash';
         cleanupModal();
-        Toast.show('Payment verified & collected successfully! Dues cleared.', 'success');
+        Toast.show(isCash ? 'Cash payment recorded & dues cleared.' : 'Cashfree UPI payment verified & dues cleared.', 'success');
         if (onSuccess) onSuccess();
         return;
       }
       confirmBtn.disabled = true;
-      confirmBtn.innerHTML = '<span class="btn-loading-spinner"></span> Verifying...';
+      confirmBtn.innerHTML = modeSelect.value === 'cash'
+        ? '<span class="btn-loading-spinner"></span> Recording Cash...'
+        : '<span class="btn-loading-spinner"></span> Verifying...';
       try {
-        await collector.settle();
-        Toast.show('Payment collected successfully! Dues cleared.', 'success');
+        const settledRes = await collector.settle();
+        const isCash = (settledRes && settledRes.payment_mode === 'cash') || modeSelect.value === 'cash';
+        Toast.show(isCash ? 'Cash payment recorded successfully! Dues cleared.' : 'Cashfree UPI payment verified & dues cleared.', 'success');
         cleanupModal();
         table.refresh();
         if (document.getElementById('patient-panel').classList.contains('open')) {
@@ -1582,13 +1586,15 @@
     const paySecEl = document.getElementById('report-modal-payment-section');
     if (chk && chk.checked && !(paySecEl && paySecEl.dataset.alreadySettled === 'true')) {
       try {
+        const selectedMode = document.getElementById('modal-payment-mode')?.value || 'cash';
+        let settledRes = null;
         if (activeReportDueController) {
-          await activeReportDueController.settle();
+          settledRes = await activeReportDueController.settle();
         } else {
-          const mode = document.getElementById('modal-payment-mode').value;
-          await API.post(`/api/payments/patient-due/${currentPatientId}/settle`, { payment_mode: mode });
+          settledRes = await API.post(`/api/payments/patient-due/${currentPatientId}/settle`, { payment_mode: selectedMode });
         }
-        Toast.show('Payment verified & completed', 'success');
+        const paidInCash = (settledRes && settledRes.payment_mode === 'cash') || selectedMode === 'cash';
+        Toast.show(paidInCash ? 'Cash payment recorded & dues cleared' : 'Cashfree UPI payment verified & completed', 'success');
       } catch (err) {
         Toast.show(err.message || 'Complete Cashfree payment before marking paid', 'warning');
         btn.removeAttribute('aria-busy');

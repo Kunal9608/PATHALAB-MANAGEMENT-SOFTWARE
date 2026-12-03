@@ -111,7 +111,7 @@ def update_user(db: Session, user_id: uuid.UUID, **kwargs) -> Optional[User]:
 
 
 def count_active_staff(db: Session) -> int:
-    return db.query(User).filter(
+    return db.query(User.id).filter(
         User.role == RoleEnum.staff,
         User.is_active == True,
         User.deactivated_at.is_(None)

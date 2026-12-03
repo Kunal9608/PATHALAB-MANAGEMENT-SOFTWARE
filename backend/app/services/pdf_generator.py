@@ -67,9 +67,17 @@ def generate_patients_pdf(patients) -> bytes:
     )
 
     story = []
-    
+
+    try:
+        from backend.app.core.lab_settings import get_effective_lab_settings
+        lab_name = get_effective_lab_settings().get("lab_name") or "AKRITI DIAGNOSTICS CENTER"
+    except Exception:
+        from backend.app.config import settings
+        lab_name = getattr(settings, "LAB_NAME", "AKRITI DIAGNOSTICS CENTER")
+
     # Header
-    story.append(Paragraph("AKRITI DIAGNOSTICS CENTER", title_style))
+    import html as _html
+    story.append(Paragraph(_html.escape(lab_name.upper()), title_style))
     story.append(Paragraph(
         f"Patient Records Backup (Past 15 Days) — Generated on {datetime.now().strftime('%d-%b-%Y %H:%M:%S')}<br/>"
         f"Total Records: {len(patients)}",

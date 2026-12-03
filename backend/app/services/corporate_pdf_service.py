@@ -41,9 +41,10 @@ def _fmt_money(val) -> str:
 
 class NumberedCanvas(canvas.Canvas):
     """Two-pass canvas for dynamic 'Page X of Y' footer numbering in pure black & white."""
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, lab_name: str = "AKRITI DIAGNOSTICS CENTER", **kwargs):
         super().__init__(*args, **kwargs)
         self._saved_page_states = []
+        self._lab_name = (lab_name or "AKRITI DIAGNOSTICS CENTER").upper()
 
     def showPage(self):
         self._saved_page_states.append(dict(self.__dict__))
@@ -63,7 +64,7 @@ class NumberedCanvas(canvas.Canvas):
         self.setFillColor(colors.HexColor("#333333"))
         text = f"Page {self._pageNumber} of {page_count}"
         self.drawRightString(A4[0] - 36, 18, text)
-        footer_note = "AKRITI DIAGNOSTICS CENTER  |  Official Computer-Generated Commercial Tax Invoice"
+        footer_note = f"{self._lab_name}  |  Official Computer-Generated Commercial Tax Invoice"
         self.drawString(36, 18, footer_note)
         self.setStrokeColor(colors.HexColor("#444444"))
         self.setLineWidth(0.5)
@@ -80,8 +81,8 @@ def generate_corporate_invoice_pdf(invoice, lab_settings: dict = None) -> bytes:
     """
     if not lab_settings:
         try:
-            from backend.app.main import _get_effective_lab_settings
-            lab_settings = _get_effective_lab_settings()
+            from backend.app.core.lab_settings import get_effective_lab_settings
+            lab_settings = get_effective_lab_settings()
         except Exception:
             lab_settings = {}
 
@@ -572,7 +573,7 @@ def generate_corporate_invoice_pdf(invoice, lab_settings: dict = None) -> bytes:
     story.append(KeepTogether(notice_table))
 
     # Build document with dynamic page numbering
-    doc.build(story, canvasmaker=NumberedCanvas)
+    doc.build(story, canvasmaker=lambda *a, **kw: NumberedCanvas(*a, lab_name=lab_name, **kw))
     return buffer.getvalue()
 
 

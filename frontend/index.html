@@ -56,8 +56,8 @@
     <div class="card-body">
       <!-- Brand -->
       <div class="brand-hero">
-        <div class="brand-hero-mark">A</div>
-        <h1 class="font-display" style="font-size: var(--text-2xl); font-weight:700; color: var(--color-ink);">Akriti Diagnostics</h1>
+        <div class="brand-hero-mark" id="brand-hero-mark">A</div>
+        <h1 class="font-display js-lab-name" style="font-size: var(--text-2xl); font-weight:700; color: var(--color-ink);">Akriti Diagnostics Center</h1>
         <p class="text-muted text-sm" style="margin-top: 4px;">Lab Management System</p>
       </div>
 
@@ -100,7 +100,7 @@
             Sign In
           </button>
           <p class="login-terms-note">
-            By signing in, you agree to Akriti Diagnostics Center&apos;s
+            By signing in, you agree to <span class="js-lab-name">Akriti Diagnostics Center</span>&apos;s
             <button type="button" class="terms-inline-link js-open-terms">Terms &amp; Conditions</button>.
           </p>
         </form>
@@ -138,7 +138,7 @@
           </div>
           <button type="submit" class="btn btn-primary btn-lg" style="width:100%" id="otp-btn">Send OTP</button>
           <p class="login-terms-note">
-            By signing in, you agree to Akriti Diagnostics Center&apos;s
+            By signing in, you agree to <span class="js-lab-name">Akriti Diagnostics Center</span>&apos;s
             <button type="button" class="terms-inline-link js-open-terms">Terms &amp; Conditions</button>.
           </p>
         </form>
@@ -189,7 +189,7 @@
     <div class="modal-header">
       <div>
         <h2 class="modal-title" id="terms-modal-title">Terms &amp; Conditions</h2>
-        <p class="text-xs text-muted" style="margin:3px 0 0;">Akriti Diagnostics Center &mdash; PathLab OS Portal Usage &amp; Security Policy</p>
+        <p class="text-xs text-muted" style="margin:3px 0 0;"><span class="js-lab-name">Akriti Diagnostics Center</span> &mdash; PathLab OS Portal Usage &amp; Security Policy</p>
       </div>
       <button type="button" class="modal-close" id="terms-modal-close" aria-label="Close">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -197,14 +197,14 @@
     </div>
     <div class="modal-body terms-doc" style="max-height:68vh;overflow-y:auto;">
       <div class="terms-doc-meta">
-        <strong>Akriti Diagnostics Center</strong><br>
-        Address: Near Pushpanjali Motors, Pirpaindi Road, Godda &ndash; 814133, Jharkhand &bull; Helpline: 9934527801
+        <strong class="js-lab-name">Akriti Diagnostics Center</strong><br>
+        <span id="terms-doc-address-phone">Address: Near Pushpanjali Motors, Pirpaindi Road, Godda &ndash; 814133, Jharkhand &bull; Helpline: 9876543210</span>
       </div>
 
       <div class="terms-section">
         <h3>1. Authorized Access &amp; Account Security</h3>
         <ul>
-          <li>Access to PathLab OS is strictly restricted to authorized administrators, pathologists, and laboratory staff of Akriti Diagnostics Center.</li>
+          <li>Access to PathLab OS is strictly restricted to authorized administrators, pathologists, and laboratory staff of <span class="js-lab-name">Akriti Diagnostics Center</span>.</li>
           <li>Login credentials, OTPs, and session tokens are personal and non-transferable. Sharing accounts or bypassing authentication controls is prohibited.</li>
           <li>Newly provisioned staff accounts must reset their temporary password on first sign-in. Inactive sessions automatically log out after 30 minutes for terminal safety.</li>
         </ul>
@@ -239,7 +239,7 @@
       <div class="terms-section">
         <h3>6. Policy Updates &amp; Contact</h3>
         <p>
-          Akriti Diagnostics Center may update these operational terms as clinical, regulatory, or security standards evolve. Continued sign-in constitutes acceptance of the active terms. For assistance or access queries, contact Lab Administration at <strong>9934527801</strong>.
+          <span class="js-lab-name">Akriti Diagnostics Center</span> may update these operational terms as clinical, regulatory, or security standards evolve. Continued sign-in constitutes acceptance of the active terms. For assistance or access queries, contact Lab Administration at <strong class="js-lab-phone">9876543210</strong>.
         </p>
       </div>
     </div>
@@ -302,9 +302,46 @@
   }
 
 
+  function applyPublicLabSettings(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    const labName = String(cfg.lab_name || '').trim();
+    const labAddr = String(cfg.lab_address || '').trim();
+    const labPhone = String(cfg.lab_phone || '').trim();
+
+    if (labName) {
+      document.title = `Login — ${labName}`;
+      const metaDesc = document.querySelector('meta[name="description"]');
+      if (metaDesc) metaDesc.setAttribute('content', `Sign in to ${labName} Lab Management System`);
+      const markChar = (labName.match(/[A-Za-z0-9]/) || ['A'])[0].toUpperCase();
+      const markEl = document.getElementById('brand-hero-mark');
+      if (markEl) markEl.textContent = markChar;
+      document.querySelectorAll('.js-lab-name').forEach(el => { el.textContent = labName; });
+    }
+    if (labPhone) {
+      document.querySelectorAll('.js-lab-phone').forEach(el => { el.textContent = labPhone; });
+    }
+    const addrPhoneEl = document.getElementById('terms-doc-address-phone');
+    if (addrPhoneEl && (labAddr || labPhone)) {
+      const parts = [];
+      if (labAddr) parts.push(`Address: ${labAddr}`);
+      if (labPhone) parts.push(`Helpline: ${labPhone}`);
+      addrPhoneEl.textContent = parts.join(' • ');
+    }
+  }
+
+  try {
+    const cachedLab = JSON.parse(localStorage.getItem('akriti_lab_settings') || 'null');
+    if (cachedLab) applyPublicLabSettings(cachedLab);
+  } catch (_) {}
+
   // Load Settings and optionally load reCAPTCHA script
   try {
-    const settings = await API.get('/api/v1/settings/lab/public', { silent: true });
+    const settings = await API.get('/api/v1/settings/lab/public', { silent: true, cache: false });
+    applyPublicLabSettings(settings);
+    try {
+      const prev = JSON.parse(localStorage.getItem('akriti_lab_settings') || '{}');
+      localStorage.setItem('akriti_lab_settings', JSON.stringify({ ...prev, ...settings }));
+    } catch (_) {}
     recaptchaKey = settings.recaptcha_site_key;
     recaptchaEnabled = settings.recaptcha_enabled;
     

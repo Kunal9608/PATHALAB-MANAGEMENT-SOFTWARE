@@ -95,9 +95,10 @@
         }
         if (state && state.settled) {
           this.settled = true;
-          this.currentAttempt = state.successful_attempt || this.currentAttempt;
+          const verifiedUpi = (state.successful_attempt && state.successful_attempt.status === 'SUCCESS') ? state.successful_attempt : null;
+          this.currentAttempt = verifiedUpi;
           if (this.getMode() === 'qr') {
-            this.renderSuccessState(this.currentAttempt, state);
+            this.renderSuccessState(verifiedUpi, state);
           }
           this.renderCashNotice();
           this._notifySettled(state);
@@ -446,9 +447,19 @@
     renderSuccessState(attempt, state) {
       this.unmountQr();
       if (!this.qrContainerEl) return;
-      const amt = (attempt && attempt.amount) || (state && state.net_payable) || this.dueAmount;
-      const ordId = attempt && attempt.cashfree_order_id ? attempt.cashfree_order_id : 'Verified';
-      const cfPayId = attempt && attempt.cf_payment_id ? attempt.cf_payment_id : null;
+      const isCashfreeSuccess = Boolean(attempt && attempt.status === 'SUCCESS');
+      if (!isCashfreeSuccess) {
+        const cashAmt = (state && (state.net_payable ?? state.amount_paid)) || this.dueAmount;
+        this.qrContainerEl.innerHTML = `
+          <div style="padding:16px;text-align:center;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.45);border-radius:10px">
+            <div style="font-size:15px;font-weight:800;color:#34d399;margin-bottom:4px;display:inline-flex;align-items:center;gap:6px;justify-content:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>Dues Already Settled</div>
+            <div style="font-size:13px;color:var(--color-ink);margin-bottom:4px">${state && state.payment_mode === 'cash' ? 'Dues cleared via Cash' : `No pending balance (${fmtINR(cashAmt)} total)`}</div>
+          </div>`;
+        return;
+      }
+      const amt = attempt.amount || (state && state.net_payable) || this.dueAmount;
+      const ordId = attempt.cashfree_order_id ? attempt.cashfree_order_id : 'Verified';
+      const cfPayId = attempt.cf_payment_id ? attempt.cf_payment_id : null;
       this.qrContainerEl.innerHTML = `
         <div style="padding:16px;text-align:center;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.45);border-radius:10px">
           <div style="font-size:15px;font-weight:800;color:#34d399;margin-bottom:4px;display:inline-flex;align-items:center;gap:6px;justify-content:center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>Payment Successful</div>
@@ -461,6 +472,14 @@
 
     async cancelActiveAttempt() {
       if (!this.currentAttempt || !this.currentAttempt.payment_attempt_id) return;
+      if (this.pollTimer) {
+        clearTimeout(this.pollTimer);
+        this.pollTimer = null;
+      }
+      if (this.countdownTimer) {
+        clearInterval(this.countdownTimer);
+        this.countdownTimer = null;
+      }
       try {
         const res = await API.post(`/api/payments/${this.currentAttempt.payment_attempt_id}/cancel`, {
           reason: 'Cancelled by staff on Patients dues modal',
@@ -505,10 +524,22 @@
         return settledRes;
       }
 
+      if (this.pollTimer) {
+        clearTimeout(this.pollTimer);
+        this.pollTimer = null;
+      }
+      if (this.countdownTimer) {
+        clearInterval(this.countdownTimer);
+        this.countdownTimer = null;
+      }
       const settledRes = await API.post(`/api/payments/patient-due/${this.patientId}/settle`, {
         payment_mode: 'cash',
       });
+      this.unmountQr();
+      this.currentAttempt = null;
+      this.dueState = settledRes;
       this.settled = true;
+      this.renderCashNotice();
       return settledRes;
     }
   }

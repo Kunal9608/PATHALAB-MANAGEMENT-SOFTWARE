@@ -192,10 +192,26 @@ def get_ops_metrics(admin=Depends(require_admin), db: Session = Depends(get_db))
     except AIRateLimiterUnavailableError:
         ai_stats = {"redis_connected": False, "status": "unavailable"}
 
-    outbox_pending = db.query(AuditOutbox).filter(AuditOutbox.status == "pending").count()
-    outbox_dead = db.query(AuditOutbox).filter(AuditOutbox.status == "dead_letter").count()
-    jobs_pending = db.query(BackgroundJob).filter(BackgroundJob.status == "pending").count()
-    jobs_dead = db.query(BackgroundJob).filter(BackgroundJob.status == "dead_letter").count()
+    from sqlalchemy import func
+    outbox_rows = (
+        db.query(AuditOutbox.status, func.count(AuditOutbox.id))
+        .filter(AuditOutbox.status.in_(("pending", "dead_letter")))
+        .group_by(AuditOutbox.status)
+        .all()
+    )
+    outbox_map = dict(outbox_rows)
+    outbox_pending = int(outbox_map.get("pending", 0))
+    outbox_dead = int(outbox_map.get("dead_letter", 0))
+
+    job_rows = (
+        db.query(BackgroundJob.status, func.count(BackgroundJob.id))
+        .filter(BackgroundJob.status.in_(("pending", "dead_letter")))
+        .group_by(BackgroundJob.status)
+        .all()
+    )
+    job_map = dict(job_rows)
+    jobs_pending = int(job_map.get("pending", 0))
+    jobs_dead = int(job_map.get("dead_letter", 0))
 
     return {
         "db_pool": pool_stats,

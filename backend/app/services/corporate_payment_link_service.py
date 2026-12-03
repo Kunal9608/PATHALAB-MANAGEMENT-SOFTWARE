@@ -1852,7 +1852,15 @@ def list_admin_corporate_payments(
         .outerjoin(User, CorporatePaymentLink.created_by == User.id)
     )
     filtered = _apply_admin_corp_filters(base_q, q=q, status=status, from_date=from_date, to_date=to_date)
-    total = filtered.count()
+    if (q or "").strip():
+        total = filtered.count()
+    else:
+        # Fast scalar count without 4-table outer joins when no text search is active
+        count_q = _apply_admin_corp_filters(
+            db.query(func.count()).select_from(CorporatePaymentLink),
+            q=None, status=status, from_date=from_date, to_date=to_date,
+        )
+        total = int(count_q.scalar() or 0)
     offset = max(0, (page - 1) * page_size)
     rows = (
         filtered.order_by(

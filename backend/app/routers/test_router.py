@@ -1,11 +1,17 @@
 """Test catalog router."""
-from fastapi import APIRouter, Depends, Query, Body, HTTPException
+from fastapi import APIRouter, Depends, Query, Body, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 from typing import Optional, Any, List, Dict
 import uuid
 
 from backend.app.core.db import get_db
-from backend.app.dependencies import get_current_user, require_admin
+from backend.app.core.scale_cache import lazy_db_session, invalidate_namespace
+from backend.app.dependencies import (
+    get_current_user,
+    get_current_user_stateless,
+    aget_current_user_stateless,
+    require_admin,
+)
 from backend.app.schemas.test import TestCreate, TestUpdate, DoctorCreate, DoctorUpdate
 from backend.app.services import test_service
 from backend.app.repositories import test_repo
@@ -17,16 +23,22 @@ router = APIRouter(tags=["tests"])
 test_router = APIRouter(prefix="/tests")
 
 @test_router.get("")
-def list_tests(
+async def list_tests(
+    request: Request,
     active_only: bool = True,
     q: Optional[str] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(30, ge=1, le=1000),
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(aget_current_user_stateless),
 ):
-    """Paginated + searchable test catalog."""
-    return test_service.get_tests_paginated(db, active_only, q, page, page_size)
+    """Paginated + searchable test catalog (non-blocking L1 byte hit, zero DB on cache hit)."""
+    return await test_service.aget_tests_paginated_response(
+        lambda: lazy_db_session(request),
+        active_only,
+        q,
+        page,
+        page_size,
+    )
 
 
 @test_router.get("/{test_id}/price-history")
@@ -60,14 +72,15 @@ def get_price_history(
 @test_router.get("/{test_id}")
 def get_test(
     test_id: uuid.UUID,
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    request: Request,
+    response: Response,
+    current_user=Depends(get_current_user_stateless),
 ):
-    t = test_repo.get_test_by_id(db, test_id)
+    response.headers["Cache-Control"] = "private, max-age=15"
+    t = test_service.get_test_detail_cached(lambda: lazy_db_session(request), test_id)
     if not t:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Test not found")
-    return test_service._test_to_dict(t)
+    return t
 
 
 @test_router.post("", status_code=201)
@@ -105,15 +118,13 @@ def soft_delete_test(
 
 
 @test_router.get("/{test_id}/parameters")
-def get_test_parameters(
+async def get_test_parameters(
     test_id: uuid.UUID,
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    request: Request,
+    current_user=Depends(aget_current_user_stateless),
 ):
     from backend.app.services import test_parameter_service
-    from backend.app.schemas.test_parameter import TestParameterResponse
-    params = test_parameter_service.get_test_parameters(db, test_id)
-    return [TestParameterResponse.model_validate(p) for p in params]
+    return await test_parameter_service.aget_test_parameters_response(lambda: lazy_db_session(request), test_id)
 
 
 @test_router.post("/{test_id}/parameters")
@@ -142,6 +153,7 @@ def seed_parameters_endpoint(
     """Admin endpoint to trigger pre-population of test parameters for standard tests."""
     from backend.seed.seed_parameters import seed_test_parameters
     count = seed_test_parameters(db)
+    invalidate_namespace("tests")
     return {"status": "ok", "seeded_tests_count": count, "seeded_count": count}
 
 
@@ -149,15 +161,21 @@ def seed_parameters_endpoint(
 doctor_router = APIRouter(prefix="/doctors")
 
 @doctor_router.get("")
-def list_doctors(
+async def list_doctors(
+    request: Request,
     include_inactive: bool = Query(False),
     q: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=1000),
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
+    current_user=Depends(aget_current_user_stateless),
 ):
-    return test_service.get_doctors_paginated(db, include_inactive, q, page, page_size)
+    return await test_service.aget_doctors_paginated_response(
+        lambda: lazy_db_session(request),
+        include_inactive,
+        q,
+        page,
+        page_size,
+    )
 
 
 @doctor_router.post("", status_code=201)

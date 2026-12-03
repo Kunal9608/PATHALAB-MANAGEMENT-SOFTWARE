@@ -37,6 +37,9 @@ def verify_password(plain: str, hashed: str) -> Tuple[bool, bool]:
     Returns (is_valid, needs_rehash).
     Handles automatic bcrypt migration and Argon2 parameter upgrades.
     """
+    if not plain or not hashed or not isinstance(hashed, str):
+        return (False, False)
+
     if hashed.startswith("$2"):
         # Legacy bcrypt hash
         pw_bytes = plain.encode('utf-8')

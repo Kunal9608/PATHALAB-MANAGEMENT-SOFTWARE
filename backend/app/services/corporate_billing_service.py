@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, date, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, List, Dict, Any, Tuple
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func, or_, and_, desc, text
 from fastapi import HTTPException
 
@@ -1218,7 +1218,7 @@ def get_invoices_paginated(
         joinedload(CorporateInvoice.company),
         joinedload(CorporateInvoice.camp),
         joinedload(CorporateInvoice.creator),
-        joinedload(CorporateInvoice.email_logs)
+        selectinload(CorporateInvoice.email_logs)
     ).order_by(CorporateInvoice.created_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
 
     today = date.today()

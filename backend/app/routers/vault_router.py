@@ -26,13 +26,17 @@ class VaultUnlockVerifySchema(BaseModel):
 def verify_vault_unlock(
     payload: VaultUnlockVerifySchema,
     current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
 ):
     """
     Verify the administrator's account password to unlock the private vault.
     Ensures the vault password is the admin's account password.
     """
     from backend.app.core.security import verify_password
-    is_valid, _ = verify_password(payload.password, current_user.password_hash)
+    from backend.app.repositories import user_repo
+
+    db_user = user_repo.get_by_id(db, current_user.id)
+    is_valid, _ = verify_password(payload.password, db_user.password_hash if db_user else "")
     if not is_valid:
         raise HTTPException(status_code=400, detail="Incorrect account password")
     return {"status": "ok", "message": "Password verified successfully"}

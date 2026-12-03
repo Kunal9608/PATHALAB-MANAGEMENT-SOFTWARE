@@ -845,10 +845,14 @@ const PatientForm = (() => {
       }
     }
 
-    // Fetch lab name once for header
+    // Fetch lab name once from Shell cache (avoids redundant /settings/lab requests)
     if (!labSettingsCache) {
       try {
-        labSettingsCache = (await API.get('/api/v1/settings/lab', { silent: true })) || {};
+        labSettingsCache = (
+          window.Shell && typeof window.Shell.getLabSettings === 'function'
+            ? await window.Shell.getLabSettings()
+            : await API.get('/api/v1/settings/lab', { silent: true })
+        ) || {};
       } catch {
         labSettingsCache = {};
       }

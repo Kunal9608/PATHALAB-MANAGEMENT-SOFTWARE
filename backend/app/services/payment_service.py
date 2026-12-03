@@ -136,6 +136,24 @@ def _sync_patient_on_refund(
     refund_reason = (attempt.refund_reason or "").strip()[:255] or None
     refund_state = "REFUNDED" if attempt.status == "REFUNDED" else "REFUND_PENDING"
 
+    # Protect active patient's valid paid balance & status when refunding unapplied overpayment/duplicate excess
+    non_deductible_excess = Decimal("0.00")
+    if bool(attempt.overpayment_flag):
+        if str(attempt.registration_draft_id or "").startswith("due_"):
+            applied_part = _q2(reg_meta.get("applied_amount") or 0) if reg_meta.get("due_applied") is True else Decimal("0.00")
+            non_deductible_excess = max(Decimal("0.00"), _q2(_q2(attempt.amount) - applied_part))
+        elif patient.payment_attempt_id != attempt.id:
+            non_deductible_excess = _q2(attempt.amount)
+
+    deductible_refund_amt = max(Decimal("0.00"), _q2(refund_amt - non_deductible_excess))
+    if bool(attempt.overpayment_flag) and deductible_refund_amt <= Decimal("0.00"):
+        reg_meta["patient_refund_applied"] = True
+        reg_meta["patient_refund_deducted"] = "0.00"
+        reg_meta["patient_refund_added"] = str(refund_amt)
+        reg_meta["overpayment_refund_preserved_patient"] = True
+        attempt.registration_payload = reg_meta
+        return patient
+
     if refund_reason:
         patient.refund_reason = refund_reason
     patient.refund_status = refund_state
@@ -143,16 +161,16 @@ def _sync_patient_on_refund(
     if attempt.status == "REFUNDED":
         patient.refunded_at = now
 
-    if reg_meta.get("patient_refund_applied") is not True and refund_amt > Decimal("0.00"):
+    if reg_meta.get("patient_refund_applied") is not True and deductible_refund_amt > Decimal("0.00"):
         prev_paid = _q2(patient.amount_paid or 0)
         prev_refunded = _q2(getattr(patient, "refunded_amount", None) or 0)
-        deduct = min(prev_paid, refund_amt)
+        deduct = min(prev_paid, deductible_refund_amt)
         new_paid = max(Decimal("0.00"), _q2(prev_paid - deduct))
         patient.amount_paid = float(new_paid)
-        patient.refunded_amount = float(_q2(prev_refunded + refund_amt))
+        patient.refunded_amount = float(_q2(prev_refunded + deductible_refund_amt))
         reg_meta["patient_refund_applied"] = True
         reg_meta["patient_refund_deducted"] = str(deduct)
-        reg_meta["patient_refund_added"] = str(refund_amt)
+        reg_meta["patient_refund_added"] = str(deductible_refund_amt)
         if cancel_order is not None:
             reg_meta["cancel_order_requested"] = bool(cancel_order)
     else:
@@ -313,8 +331,9 @@ def _enqueue_auto_refund_admin_alert_if_applicable(
     error_detail: Optional[str] = None,
 ) -> bool:
     """
-    Send an admin email (to the exact report-release recipient) ONLY when an
-    automatic 36h-initiated refund reaches SUCCESS or FAILED/CANCELLED/REQUIRES_REVIEW.
+    Send an admin email (to the exact report-release / PDF-upload recipient) when an
+    automatic 36h refund is initiated (PENDING/ONHOLD/INITIATED) or settles to
+    SUCCESS or FAILED/CANCELLED/REQUIRES_REVIEW.
     Manual admin-initiated refunds never trigger this alert.
     """
     meta = dict(attempt.registration_payload or {})
@@ -322,13 +341,16 @@ def _enqueue_auto_refund_admin_alert_if_applicable(
         return False
 
     norm_status = str(refund_status or "").strip().upper()
-    if norm_status in ("SUCCESS", "REFUNDED"):
+    if norm_status in ("INITIATED", "INITIATING", "PENDING", "ONHOLD"):
+        outcome_key = "INITIATED"
+    elif norm_status in ("SUCCESS", "REFUNDED"):
         outcome_key = "SUCCESS"
     elif norm_status in ("FAILED", "CANCELLED", "REQUIRES_REVIEW"):
         outcome_key = "FAILED"
     else:
         return False
 
+    # Same recipient chain as report_service.upload_report (`notify_report_ready`)
     admin_email = (
         getattr(settings, "MAIL_FROM", None)
         or getattr(settings, "MAIL_USERNAME", None)
@@ -342,6 +364,19 @@ def _enqueue_auto_refund_admin_alert_if_applicable(
     ts_ist = datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST")
     clean_mobile = "".join(filter(str.isdigit, str(meta.get("mobile") or meta.get("customer_phone") or "")))
     patient_name = meta.get("patient_name") or meta.get("name") or "Unregistered Patient"
+    patient_code = ""
+    if attempt.patient_id is not None:
+        pat_row = db.query(Patient.patient_code, Patient.name, Patient.mobile).filter(Patient.id == attempt.patient_id).first()
+        if pat_row:
+            patient_code = str(pat_row.patient_code or "").strip()
+            if patient_name == "Unregistered Patient" and pat_row.name:
+                patient_name = pat_row.name
+            if not clean_mobile and pat_row.mobile:
+                clean_mobile = "".join(filter(str.isdigit, str(pat_row.mobile)))
+    if not patient_code:
+        inv_ref = str(attempt.invoice_ref or "").strip()
+        if inv_ref and inv_ref not in ("DRAFT", "ORPHAN_DRAFT"):
+            patient_code = inv_ref
 
     background_jobs.enqueue_job(
         db,
@@ -350,7 +385,9 @@ def _enqueue_auto_refund_admin_alert_if_applicable(
             "event_type": "auto_refund_admin_alert",
             "recipient": str(admin_email).strip(),
             "context": {
+                "auto_refund_kind": str(meta.get("auto_refund_kind") or "orphan"),
                 "patient_name": patient_name,
+                "patient_code": patient_code,
                 "mobile": clean_mobile or "N/A",
                 "refund_amount": float(attempt.refund_amount or attempt.amount or 0),
                 "refund_status": norm_status,
@@ -359,7 +396,7 @@ def _enqueue_auto_refund_admin_alert_if_applicable(
                 "refund_id": attempt.refund_id or "N/A",
                 "cf_refund_id": attempt.cf_refund_id or "",
                 "bank_reference": attempt.bank_reference or "",
-                "refund_reason": attempt.refund_reason or "Automatic 36h orphan payment refund",
+                "refund_reason": attempt.refund_reason or "Automatic 36h payment refund",
                 "error_detail": error_detail or meta.get("last_auto_refund_error") or "",
                 "timestamp_ist": ts_ist,
             },
@@ -522,12 +559,40 @@ def _apply_due_credit_locked(
     credit_amt = _q2(attempt.amount or 0)
 
     if remaining_due <= Decimal("0.00"):
-        reg_meta["due_applied"] = True
+        was_late_after_cancel = bool(reg_meta.get("late_after_cancel")) or str(attempt.reconciliation_note or "").lower().startswith("late ")
+        reg_meta["due_applied"] = False if was_late_after_cancel else True
         reg_meta["due_apply_note"] = f"Already settled before {source}"
         attempt.registration_payload = reg_meta
+        if not attempt.overpayment_flag:
+            attempt.overpayment_flag = True
+            attempt.reconciliation_note = (
+                f"Late/duplicate UPI payment received ({source}); patient dues were already cleared "
+                f"(INR {current_paid} paid, payment_mode={getattr(patient.payment_mode, 'value', patient.payment_mode)}). "
+                "Refund this duplicate UPI transaction."
+            )
+            audit_service.log(
+                db,
+                "payment.late_due_overpayment",
+                actor_user_id=actor_user_id or attempt.cashier_user_id,
+                entity_type="payment_attempt",
+                entity_id=attempt.id,
+                after={
+                    "order_id": attempt.cashfree_order_id,
+                    "cf_payment_id": attempt.cf_payment_id,
+                    "patient_code": patient.patient_code,
+                    "amount": str(credit_amt),
+                    "source": source,
+                },
+            )
         return patient
 
     applied_amt = min(remaining_due, credit_amt)
+    if credit_amt > remaining_due and not attempt.overpayment_flag:
+        attempt.overpayment_flag = True
+        attempt.reconciliation_note = (
+            f"UPI payment INR {credit_amt} exceeded remaining due INR {remaining_due} ({source}). "
+            "Review excess amount for partial refund."
+        )
     new_paid = _q2(current_paid + applied_amt)
     patient.amount_paid = float(new_paid)
     patient.payment_mode = "qr"
@@ -621,6 +686,9 @@ def _mark_attempt_success(
         return
 
     # Check if another primary successful attempt already exists on this draft (late dual-pay / overpayment protection)
+    prior_status = attempt.status
+    was_terminal_before = prior_status in ("CANCELLED", "EXPIRED", "FAILED")
+
     other_primary_success = (
         db.query(PaymentAttempt)
         .filter(
@@ -651,6 +719,52 @@ def _mark_attempt_success(
                 "amount": str(expected_amt),
             },
         )
+    elif (
+        was_terminal_before
+        and not attempt.patient_id
+        and not str(attempt.registration_draft_id or "").startswith("due_")
+    ):
+        # Check if staff already completed this registration draft via Cash/offline sync after cancelling QR
+        from backend.app.models.cached_patient_registration import CachedPatientRegistration
+        already_reg_code = None
+        cached_reg = (
+            db.query(CachedPatientRegistration)
+            .filter(
+                CachedPatientRegistration.temp_ref_id == attempt.registration_draft_id,
+                CachedPatientRegistration.permanent_patient_id.isnot(None),
+            )
+            .first()
+        )
+        if cached_reg is not None:
+            already_reg_code = cached_reg.permanent_patient_code or str(cached_reg.permanent_patient_id)
+        else:
+            reg_mobile = str((attempt.registration_payload or {}).get("mobile") or "").strip()
+            if reg_mobile:
+                recent_pat = (
+                    db.query(Patient)
+                    .filter(
+                        Patient.mobile == reg_mobile,
+                        Patient.deleted_at.is_(None),
+                        Patient.created_at >= (_as_utc(attempt.created_at) - timedelta(minutes=30)),
+                        Patient.amount_paid >= expected_amt,
+                    )
+                    .order_by(Patient.created_at.desc())
+                    .first()
+                )
+                if recent_pat is not None:
+                    already_reg_code = recent_pat.patient_code
+
+        if already_reg_code:
+            attempt.overpayment_flag = True
+            attempt.reconciliation_note = (
+                f"Late UPI payment received after order was {prior_status}; patient "
+                f"{already_reg_code} was already registered (likely Cash). Refund or reconcile."
+            )
+        else:
+            attempt.reconciliation_note = (
+                f"Late UPI payment recovered after order was {prior_status} ({source}). "
+                "Verify in Incomplete / Paid Registrations or refund if Cash was taken."
+            )
 
     if cf_payment_id:
         attempt.cf_payment_id = str(cf_payment_id)
@@ -662,11 +776,17 @@ def _mark_attempt_success(
     attempt.error_code = None
     attempt.error_message = None
 
+    if was_terminal_before:
+        reg_meta = dict(attempt.registration_payload or {})
+        reg_meta["late_after_cancel"] = True
+        reg_meta["prior_terminal_status"] = prior_status
+        attempt.registration_payload = reg_meta
+
     if attempt.status != "SUCCESS":
         transition_payment_status(attempt, "SUCCESS")
         audit_service.log(
             db,
-            "payment.succeeded",
+            "payment.late_success_recovered" if was_terminal_before else "payment.succeeded",
             actor_user_id=actor_user_id,
             entity_type="payment_attempt",
             entity_id=attempt.id,
@@ -675,12 +795,24 @@ def _mark_attempt_success(
                 "cf_payment_id": attempt.cf_payment_id,
                 "bank_reference": attempt.bank_reference,
                 "amount": str(expected_amt),
+                "prior_status": prior_status,
                 "source": source,
                 "overpayment": bool(attempt.overpayment_flag),
             },
         )
     if not attempt.overpayment_flag:
+        if was_terminal_before and str(attempt.registration_draft_id or "").startswith("due_"):
+            attempt.reconciliation_note = (
+                f"Late UPI payment recovered after order was {prior_status} ({source})."
+            )
         _apply_due_credit_locked(db, attempt, actor_user_id=actor_user_id, source=source)
+
+    try:
+        from backend.app.core import scale_cache
+        scale_cache.invalidate_namespace("payment_summary")
+        scale_cache.invalidate_namespace("finance")
+    except Exception:
+        pass
 
 
 def _fetch_reconcile_snapshot(status: str, cashfree_order_id: str) -> Dict[str, Any]:
@@ -1146,7 +1278,9 @@ def _prepare_upi_order_phase1(
     expires_at = now + timedelta(minutes=expiry_mins)
     expiry_iso = expires_at.astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat(timespec="seconds")
 
-    phone = "".join(c for c in str(payload.customer_phone or settings.LAB_PHONE or "9999999999") if c.isdigit())[-10:]
+    from backend.app.core.lab_settings import get_effective_lab_settings
+    eff_lab_phone = get_effective_lab_settings().get("lab_phone") or settings.LAB_PHONE
+    phone = "".join(c for c in str(payload.customer_phone or eff_lab_phone or "9999999999") if c.isdigit())[-10:]
     if len(phone) != 10 or phone[0] not in "6789":
         phone = "9999999999"
     cust_seed = f"{clinic_id}:{payload.registration_draft_id}:{phone}"
@@ -1436,19 +1570,33 @@ def _tx_run(fn):
         return fn(db)
 
 
+def _should_reconcile_attempt(attempt: PaymentAttempt, *, reconcile_terminal: bool = False) -> bool:
+    if attempt.status in ("CREATED", "PENDING", "REQUIRES_REVIEW", "REFUND_PENDING"):
+        return True
+    if attempt.status in ("CANCELLED", "EXPIRED") and not attempt.cf_payment_id:
+        if reconcile_terminal:
+            return True
+        now = datetime.now(timezone.utc)
+        age = now - _as_utc(attempt.created_at)
+        since_verified = now - _as_utc(attempt.last_verified_at) if attempt.last_verified_at else timedelta(hours=1)
+        return age <= timedelta(hours=24) and since_verified >= timedelta(seconds=10)
+    return False
+
+
 def get_payment_status(
     db: Session,
     payment_id: uuid.UUID,
     current_user,
     *,
     reconcile: bool = True,
+    reconcile_terminal: bool = False,
 ) -> CashfreePaymentResponse:
     attempt = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).first()
     if not attempt:
         raise HTTPException(status_code=404, detail="Payment record not found")
     _authorize_attempt_access(attempt, current_user, db=db)
 
-    if reconcile and attempt.status in ("CREATED", "PENDING", "REQUIRES_REVIEW", "REFUND_PENDING"):
+    if reconcile and _should_reconcile_attempt(attempt, reconcile_terminal=reconcile_terminal):
         st, oid = attempt.status, attempt.cashfree_order_id
         snap = _fetch_reconcile_snapshot(st, oid)
         locked = db.query(PaymentAttempt).filter(PaymentAttempt.id == payment_id).with_for_update().first()
@@ -1465,6 +1613,7 @@ async def aget_payment_status(
     current_user,
     *,
     reconcile: bool = True,
+    reconcile_terminal: bool = False,
 ) -> CashfreePaymentResponse:
     def _read():
         with SessionLocal() as db:
@@ -1472,7 +1621,7 @@ async def aget_payment_status(
             if not attempt:
                 raise HTTPException(status_code=404, detail="Payment record not found")
             _authorize_attempt_access(attempt, current_user, db=db)
-            needs_rec = reconcile and attempt.status in ("CREATED", "PENDING", "REQUIRES_REVIEW", "REFUND_PENDING")
+            needs_rec = reconcile and _should_reconcile_attempt(attempt, reconcile_terminal=reconcile_terminal)
             return attempt.status, attempt.cashfree_order_id, needs_rec, _to_response(attempt, reused=True)
 
     st, oid, needs_rec, initial_resp = await run_in_threadpool(_read)
@@ -2325,7 +2474,9 @@ def _prepare_patient_due_phase1(
     expires_at = now + timedelta(minutes=expiry_mins)
     expiry_iso = expires_at.astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat(timespec="seconds")
 
-    phone = "".join(c for c in str(patient.mobile or settings.LAB_PHONE or "9999999999") if c.isdigit())[-10:]
+    from backend.app.core.lab_settings import get_effective_lab_settings
+    eff_lab_phone = get_effective_lab_settings().get("lab_phone") or settings.LAB_PHONE
+    phone = "".join(c for c in str(patient.mobile or eff_lab_phone or "9999999999") if c.isdigit())[-10:]
     if len(phone) != 10 or phone[0] not in "6789":
         phone = "9999999999"
     customer_id = "cust_" + hashlib.sha256(f"{clinic_id}:due:{patient.id}:{phone}".encode("utf-8")).hexdigest()[:20]
@@ -2641,7 +2792,7 @@ def get_patient_due_state(
         .all()
     )
 
-    targets = [(a.id, a.status, a.cashfree_order_id) for a in attempts if a.status in ("CREATED", "PENDING")] if (reconcile and settings.cashfree_configured) else []
+    targets = [(a.id, a.status, a.cashfree_order_id) for a in attempts if _should_reconcile_attempt(a)] if (reconcile and settings.cashfree_configured) else []
     snaps = [(aid, _fetch_reconcile_snapshot(st, oid)) for aid, st, oid in targets]
     has_unapplied_success = any(
         a.status == "SUCCESS" and not a.overpayment_flag and dict(a.registration_payload or {}).get("due_applied") is not True
@@ -2669,7 +2820,7 @@ def get_patient_due_state(
         att_map = {a.id: a for a in attempts}
         for aid, snap in snaps:
             att = att_map.get(aid)
-            if att and att.status in ("CREATED", "PENDING"):
+            if att and att.status in ("CREATED", "PENDING", "CANCELLED", "EXPIRED"):
                 _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
         for att in attempts:
             if att.status == "SUCCESS" and not att.overpayment_flag:
@@ -2711,7 +2862,7 @@ async def aget_patient_due_state(
                 .order_by(PaymentAttempt.created_at.desc())
                 .all()
             )
-            targets = [(a.id, a.status, a.cashfree_order_id) for a in attempts if a.status in ("CREATED", "PENDING")] if (reconcile and settings.cashfree_configured) else []
+            targets = [(a.id, a.status, a.cashfree_order_id) for a in attempts if _should_reconcile_attempt(a)] if (reconcile and settings.cashfree_configured) else []
             has_unapplied = any(
                 a.status == "SUCCESS" and not a.overpayment_flag and dict(a.registration_payload or {}).get("due_applied") is not True
                 for a in attempts
@@ -2751,7 +2902,7 @@ async def aget_patient_due_state(
             att_map = {a.id: a for a in attempts}
             for aid, snap in paired:
                 att = att_map.get(aid)
-                if att and att.status in ("CREATED", "PENDING"):
+                if att and att.status in ("CREATED", "PENDING", "CANCELLED", "EXPIRED"):
                     _apply_reconcile_snapshot_locked(db, att, snap, actor_user_id=current_user.id)
             for att in attempts:
                 if att.status == "SUCCESS" and not att.overpayment_flag:
@@ -2958,9 +3109,11 @@ def settle_patient_due(
     )
     db.commit()
     try:
-        from backend.app.core import copilot_cache
+        from backend.app.core import copilot_cache, scale_cache
         if patient.patient_code:
             copilot_cache.invalidate_patient_sync(str(patient.patient_code))
+        scale_cache.invalidate_namespace("finance")
+        scale_cache.invalidate_namespace("payment_summary")
     except Exception:
         pass
 
@@ -3162,103 +3315,117 @@ def _apply_admin_payment_filters(
                 Patient.name.ilike(pat),
                 Patient.patient_code.ilike(pat),
                 Patient.mobile.ilike(pat),
-                cast(PaymentAttempt.registration_payload, String).ilike(pat),
+                PaymentAttempt.registration_payload["name"].astext.ilike(pat),
+                PaymentAttempt.registration_payload["mobile"].astext.ilike(pat),
             )
         )
     return query
 
 
 def _compute_admin_summary(db: Session, clinic_id: uuid.UUID) -> AdminPaymentSummary:
-    now_ist = datetime.now(IST)
-    today_start_utc = datetime.combine(now_ist.date(), time.min, tzinfo=IST).astimezone(timezone.utc)
+    from backend.app.core import scale_cache
 
-    collected_statuses = ("SUCCESS", "REFUND_PENDING", "REFUNDED")
-    row = (
-        db.query(
-            func.count(PaymentAttempt.id).label("total_tx"),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (PaymentAttempt.status.in_(collected_statuses), PaymentAttempt.amount),
-                        else_=0,
-                    )
-                ),
-                0,
-            ).label("gross_collected"),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (
-                            (PaymentAttempt.status.in_(collected_statuses))
-                            & (func.coalesce(PaymentAttempt.paid_at, PaymentAttempt.created_at) >= today_start_utc),
-                            PaymentAttempt.amount,
-                        ),
-                        else_=0,
-                    )
-                ),
-                0,
-            ).label("today_collected"),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (
-                            PaymentAttempt.status.in_(("REFUND_PENDING", "REFUNDED")),
-                            func.coalesce(PaymentAttempt.refund_amount, PaymentAttempt.amount),
-                        ),
-                        else_=0,
-                    )
-                ),
-                0,
-            ).label("refunded_total"),
-            func.coalesce(func.sum(case((PaymentAttempt.status == "SUCCESS", 1), else_=0)), 0).label("success_count"),
-            func.coalesce(
-                func.sum(case((PaymentAttempt.status.in_(("CREATED", "PENDING")), 1), else_=0)), 0
-            ).label("pending_count"),
-            func.coalesce(
-                func.sum(case((PaymentAttempt.status.in_(("FAILED", "EXPIRED", "CANCELLED")), 1), else_=0)), 0
-            ).label("failed_count"),
-            func.coalesce(
-                func.sum(case((PaymentAttempt.status == "REFUND_PENDING", 1), else_=0)), 0
-            ).label("refund_pending_count"),
-            func.coalesce(
-                func.sum(case((PaymentAttempt.status == "REFUNDED", 1), else_=0)), 0
-            ).label("refunded_count"),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (
-                            (PaymentAttempt.status == "REQUIRES_REVIEW") | (PaymentAttempt.overpayment_flag.is_(True)),
-                            1,
-                        ),
-                        else_=0,
-                    )
-                ),
-                0,
-            ).label("review_count"),
+    def _compute() -> dict:
+        now_ist = datetime.now(IST)
+        today_start_utc = datetime.combine(now_ist.date(), time.min, tzinfo=IST).astimezone(timezone.utc)
+
+        collected_statuses = ("SUCCESS", "REFUND_PENDING", "REFUNDED")
+        row = (
+            db.query(
+                func.count(PaymentAttempt.id).label("total_tx"),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (PaymentAttempt.status.in_(collected_statuses), PaymentAttempt.amount),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ).label("gross_collected"),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                (PaymentAttempt.status.in_(collected_statuses))
+                                & (func.coalesce(PaymentAttempt.paid_at, PaymentAttempt.created_at) >= today_start_utc),
+                                PaymentAttempt.amount,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ).label("today_collected"),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                PaymentAttempt.status.in_(("REFUND_PENDING", "REFUNDED")),
+                                func.coalesce(PaymentAttempt.refund_amount, PaymentAttempt.amount),
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ).label("refunded_total"),
+                func.coalesce(func.sum(case((PaymentAttempt.status == "SUCCESS", 1), else_=0)), 0).label("success_count"),
+                func.coalesce(
+                    func.sum(case((PaymentAttempt.status.in_(("CREATED", "PENDING")), 1), else_=0)), 0
+                ).label("pending_count"),
+                func.coalesce(
+                    func.sum(case((PaymentAttempt.status.in_(("FAILED", "EXPIRED", "CANCELLED")), 1), else_=0)), 0
+                ).label("failed_count"),
+                func.coalesce(
+                    func.sum(case((PaymentAttempt.status == "REFUND_PENDING", 1), else_=0)), 0
+                ).label("refund_pending_count"),
+                func.coalesce(
+                    func.sum(case((PaymentAttempt.status == "REFUNDED", 1), else_=0)), 0
+                ).label("refunded_count"),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                (PaymentAttempt.status == "REQUIRES_REVIEW") | (PaymentAttempt.overpayment_flag.is_(True)),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ).label("review_count"),
+            )
+            .filter(PaymentAttempt.clinic_id == clinic_id)
+            .one()
         )
-        .filter(PaymentAttempt.clinic_id == clinic_id)
-        .one()
-    )
 
-    gross_collected = _q2(row.gross_collected)
-    refunded_total = _q2(row.refunded_total)
-    net_collected = max(Decimal("0.00"), _q2(gross_collected - refunded_total))
-    env_label = "sandbox" if "sandbox" in (settings.CASHFREE_ENV or "").lower() else "production"
-    return AdminPaymentSummary(
-        cashfree_configured=bool(settings.cashfree_configured),
-        cashfree_env=env_label,
-        total_collected=gross_collected,
-        today_collected=_q2(row.today_collected),
-        refunded_total=refunded_total,
-        net_collected=net_collected,
-        total_transactions=int(row.total_tx or 0),
-        success_count=int(row.success_count or 0),
-        pending_count=int(row.pending_count or 0),
-        failed_count=int(row.failed_count or 0),
-        refund_pending_count=int(row.refund_pending_count or 0),
-        refunded_count=int(row.refunded_count or 0),
-        review_count=int(row.review_count or 0),
+        gross_collected = _q2(row.gross_collected)
+        refunded_total = _q2(row.refunded_total)
+        net_collected = max(Decimal("0.00"), _q2(gross_collected - refunded_total))
+        env_label = "sandbox" if "sandbox" in (settings.CASHFREE_ENV or "").lower() else "production"
+        return {
+            "cashfree_configured": bool(settings.cashfree_configured),
+            "cashfree_env": env_label,
+            "total_collected": str(gross_collected),
+            "today_collected": str(_q2(row.today_collected)),
+            "refunded_total": str(refunded_total),
+            "net_collected": str(net_collected),
+            "total_transactions": int(row.total_tx or 0),
+            "success_count": int(row.success_count or 0),
+            "pending_count": int(row.pending_count or 0),
+            "failed_count": int(row.failed_count or 0),
+            "refund_pending_count": int(row.refund_pending_count or 0),
+            "refunded_count": int(row.refunded_count or 0),
+            "review_count": int(row.review_count or 0),
+        }
+
+    data = scale_cache.get_or_compute(
+        "payment_summary",
+        f"clinic:{clinic_id}",
+        _compute,
+        redis_ttl=15,
+        l1_ttl=2.0,
+        distributed_singleflight=True,
     )
+    return AdminPaymentSummary(**data)
 
 
 def list_admin_payments(
@@ -3283,7 +3450,15 @@ def list_admin_payments(
         base_q, q=q, status=status, from_date=from_date, to_date=to_date
     )
 
-    total = filtered_q.count()
+    if (q or "").strip():
+        total = filtered_q.count()
+    else:
+        # Fast scalar count without outer joins when no text search is active
+        count_q = _apply_admin_payment_filters(
+            db.query(func.count()).select_from(PaymentAttempt).filter(PaymentAttempt.clinic_id == clinic_id),
+            q=None, status=status, from_date=from_date, to_date=to_date,
+        )
+        total = int(count_q.scalar() or 0)
     offset = max(0, (page - 1) * page_size)
     rows = (
         filtered_q.order_by(
@@ -3319,7 +3494,8 @@ def sync_pending_admin_payments(
         )
 
     clinic_id = resolve_clinic_id(current_admin)
-    pending_rows = (
+    recent_terminal_cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    active_rows = (
         db.query(PaymentAttempt)
         .filter(
             PaymentAttempt.clinic_id == clinic_id,
@@ -3330,6 +3506,20 @@ def sync_pending_admin_payments(
         .with_for_update()
         .all()
     )
+    terminal_rows = (
+        db.query(PaymentAttempt)
+        .filter(
+            PaymentAttempt.clinic_id == clinic_id,
+            PaymentAttempt.status.in_(("CANCELLED", "EXPIRED")),
+            PaymentAttempt.cf_payment_id.is_(None),
+            PaymentAttempt.created_at >= recent_terminal_cutoff,
+        )
+        .order_by(PaymentAttempt.created_at.desc())
+        .limit(10)
+        .with_for_update()
+        .all()
+    )
+    pending_rows = active_rows + terminal_rows
     updated = 0
     for att in pending_rows:
         before_status = att.status
@@ -3339,11 +3529,18 @@ def sync_pending_admin_payments(
             updated += 1
 
     db.commit()
+    if updated > 0:
+        try:
+            from backend.app.core import scale_cache
+            scale_cache.invalidate_namespace("payment_summary")
+            scale_cache.invalidate_namespace("finance")
+        except Exception:
+            pass
     _flush_whatsapp_events(db)
     return AdminPaymentBulkSyncResponse(
         checked=len(pending_rows),
         updated=updated,
-        message=f"Synced {len(pending_rows)} pending Cashfree record(s); {updated} updated.",
+        message=f"Synced {len(pending_rows)} Cashfree record(s); {updated} updated.",
     )
 
 
@@ -3398,8 +3595,32 @@ def reconcile_stale_patient_payments_batch(limit: int = 100) -> tuple[int, bool]
             .limit(20)
             .all()
         )
+        recent_cancel_cutoff = now - timedelta(hours=24)
+        cancel_verify_cutoff = now - timedelta(seconds=60)
+        late_cancel_targets = (
+            db.query(
+                PaymentAttempt.id,
+                PaymentAttempt.status,
+                PaymentAttempt.cashfree_order_id,
+                PaymentAttempt.patient_id,
+                PaymentAttempt.clinic_id,
+                PaymentAttempt.registration_draft_id,
+            )
+            .filter(
+                PaymentAttempt.status.in_(("CANCELLED", "EXPIRED")),
+                PaymentAttempt.cf_payment_id.is_(None),
+                PaymentAttempt.created_at >= recent_cancel_cutoff,
+                or_(
+                    PaymentAttempt.last_verified_at.is_(None),
+                    PaymentAttempt.last_verified_at <= cancel_verify_cutoff,
+                ),
+            )
+            .order_by(func.coalesce(PaymentAttempt.last_verified_at, PaymentAttempt.created_at).asc())
+            .limit(10)
+            .all()
+        )
 
-    candidates = list(refund_targets) + list(order_targets)
+    candidates = list(refund_targets) + list(order_targets) + list(late_cancel_targets)
     if not candidates:
         return 0, False
 
@@ -3448,8 +3669,15 @@ def reconcile_stale_patient_payments_batch(limit: int = 100) -> tuple[int, bool]
             if att.status == "REFUND_PENDING":
                 remaining_refund_pending = True
         db.commit()
+        wake_jobs = bool(db.info.pop("_wake_jobs_worker", False))
         wa_events = list(db.info.pop("_pending_whatsapp_events", None) or [])
 
+    if wake_jobs:
+        try:
+            from backend.app.services.background_jobs import notify_jobs_worker
+            notify_jobs_worker()
+        except Exception:
+            pass
     if wa_events:
         _WHATSAPP_EXECUTOR.submit(_dispatch_whatsapp_events_list, wa_events)
     return updated, (remaining_refund_pending or bool(refund_targets))
@@ -3833,7 +4061,8 @@ def _finalize_orphan_auto_refund_phase3(
     now = datetime.now(timezone.utc)
     reg_meta = _merge_contact_into_meta(dict(attempt.registration_payload or {}), extra_contact)
     reg_meta["is_auto_refund_36h"] = True
-    if final_state in ("initiated", "refunded"):
+    is_overpayment_refund = str(reg_meta.get("auto_refund_kind") or "") == "overpayment" or bool(attempt.overpayment_flag)
+    if final_state in ("initiated", "refunded") and not is_overpayment_refund:
         att_str = str(attempt.id)
         draft_str = (attempt.registration_draft_id or "").strip()
         cached_candidates = (
@@ -3859,6 +4088,8 @@ def _finalize_orphan_auto_refund_phase3(
                 rec.status = "REFUNDED"
                 rec.failure_reason = f"Auto-refunded after {hours}h (no patient registered). Ref: {attempt.refund_id}"
                 rec.synced_at = now
+    if final_state in ("initiated", "refunded") and attempt.status == "REFUNDED" and attempt.patient_id and is_overpayment_refund:
+        _sync_patient_on_refund(db, attempt, actor_user_id=attempt.cashier_user_id)
     attempt.registration_payload = reg_meta
 
     audit_service.log(
@@ -3879,7 +4110,7 @@ def _finalize_orphan_auto_refund_phase3(
         },
     )
     _queue_refund_whatsapp(db, attempt, attempt.refund_status or "PENDING", reason=refund_reason)
-    if gw_ref_status in ("SUCCESS", "FAILED", "CANCELLED"):
+    if gw_ref_status in ("SUCCESS", "PENDING", "ONHOLD", "INITIATED", "FAILED", "CANCELLED"):
         _enqueue_auto_refund_admin_alert_if_applicable(
             db,
             attempt,
@@ -3900,7 +4131,9 @@ def _fetch_gateway_customer_contact(order_id: str) -> Optional[Dict[str, str]]:
     cust = order.get("customer_details") or {}
     if not isinstance(cust, dict):
         return None
-    lab_digits = "".join(c for c in str(getattr(settings, "LAB_PHONE", "") or "") if c.isdigit())[-10:]
+    from backend.app.core.lab_settings import get_effective_lab_settings
+    eff_lab_phone = get_effective_lab_settings().get("lab_phone") or getattr(settings, "LAB_PHONE", "")
+    lab_digits = "".join(c for c in str(eff_lab_phone or "") if c.isdigit())[-10:]
     raw_phone = "".join(c for c in str(cust.get("customer_phone") or "") if c.isdigit())[-10:]
     mobile = ""
     if len(raw_phone) == 10 and raw_phone[0] in "6789" and raw_phone not in ("9999999999", lab_digits):
@@ -3914,17 +4147,16 @@ def _fetch_gateway_customer_contact(order_id: str) -> Optional[Dict[str, str]]:
     return {"mobile": mobile, "patient_name": name, "email": email}
 
 
-def process_single_orphan_auto_refund(
+def _execute_auto_refund_36h(
     attempt_id: uuid.UUID,
+    claim_fn,
     *,
     hours: Optional[int] = None,
+    log_label: str = "36h auto-refund",
 ) -> str:
-    """
-    Execute 3-phase automatic refund for a single 36h+ unlinked SUCCESS PaymentAttempt.
-    Returns one of: 'initiated', 'refunded', 'skipped', 'failed', 'requires_review'.
-    """
+    """Shared 3-phase lock-free Cashfree refund execution for 36h orphan and verified overpayment refunds."""
     eff_hours = max(1, int(hours if hours is not None else getattr(settings, "ORPHAN_PAYMENT_AUTO_REFUND_HOURS", 36) or 36))
-    claim = _tx_run(lambda db: _claim_orphan_auto_refund_phase1(db, attempt_id, hours=eff_hours))
+    claim = _tx_run(lambda db: claim_fn(db, attempt_id, hours=eff_hours))
     if claim.get("action") == "requires_review":
         return "requires_review"
     if claim.get("action") != "claim":
@@ -3964,7 +4196,8 @@ def process_single_orphan_auto_refund(
             )
         except cashfree_gateway.CashfreeGatewayError as exc:
             logger.warning(
-                "36h auto-refund gateway call failed for order %s (retryable=%s): %s",
+                "%s gateway call failed for order %s (retryable=%s): %s",
+                log_label,
                 claim["order_id"],
                 exc.retryable,
                 exc.message,
@@ -3989,7 +4222,311 @@ def process_single_orphan_auto_refund(
             wake_payment_reconciler()
         except Exception:
             pass
+    try:
+        from backend.app.core import scale_cache
+        scale_cache.invalidate_namespace("payment_summary")
+    except Exception:
+        pass
     return outcome
+
+
+def process_single_orphan_auto_refund(
+    attempt_id: uuid.UUID,
+    *,
+    hours: Optional[int] = None,
+) -> str:
+    """Execute 3-phase automatic refund for a single 36h+ unlinked SUCCESS PaymentAttempt."""
+    return _execute_auto_refund_36h(
+        attempt_id,
+        _claim_orphan_auto_refund_phase1,
+        hours=hours,
+        log_label="36h orphan auto-refund",
+    )
+
+
+def _verify_overpayment_refund_amount_locked(
+    db: Session,
+    attempt: PaymentAttempt,
+) -> tuple[Decimal, Optional[str]]:
+    """
+    Strictly verify that an overpayment_flag=True PaymentAttempt represents genuine unapplied
+    overpayment/duplicate collection before initiating an automatic 36h Cashfree refund.
+    Returns (verified_refund_amount, reason_label) or (0.00, None) when verification fails.
+    """
+    if not bool(attempt.overpayment_flag) or attempt.status != "SUCCESS":
+        return Decimal("0.00"), None
+
+    reg_meta = dict(attempt.registration_payload or {})
+    draft_id = str(attempt.registration_draft_id or "").strip()
+    attempt_amt = _q2(attempt.amount)
+    if attempt_amt <= Decimal("0.00"):
+        return Decimal("0.00"), None
+
+    patient = None
+    if attempt.patient_id is not None:
+        patient = (
+            db.query(Patient)
+            .filter(Patient.id == attempt.patient_id, Patient.deleted_at.is_(None))
+            .with_for_update()
+            .first()
+        )
+        if patient:
+            pat_status = patient.status.value if hasattr(patient.status, "value") else str(patient.status or "")
+            if pat_status == "cancelled":
+                return Decimal("0.00"), None
+
+    # 1. Verified duplicate payment on the same registration/due draft alongside an active primary SUCCESS payment
+    other_primary = (
+        db.query(PaymentAttempt)
+        .filter(
+            PaymentAttempt.clinic_id == attempt.clinic_id,
+            PaymentAttempt.registration_draft_id == draft_id,
+            PaymentAttempt.id != attempt.id,
+            PaymentAttempt.status == "SUCCESS",
+            PaymentAttempt.overpayment_flag.is_(False),
+            PaymentAttempt.refund_id.is_(None),
+            PaymentAttempt.cf_refund_id.is_(None),
+        )
+        .first()
+    )
+    if other_primary is not None:
+        if attempt.patient_id is None or (
+            reg_meta.get("due_applied") is not True
+            and (patient is None or patient.payment_attempt_id != attempt.id)
+        ):
+            return attempt_amt, f"duplicate UPI payment alongside {other_primary.cashfree_order_id}"
+
+    # 2. Due-collection overpayment (paid after Cash/UPI already cleared dues, or excess over remaining due)
+    if draft_id.startswith("due_") and patient is not None:
+        _, _, _, _, due = _compute_patient_balances(patient)
+        if due > Decimal("0.00"):
+            return Decimal("0.00"), None
+        if reg_meta.get("due_applied") is not True and patient.payment_attempt_id != attempt.id:
+            return attempt_amt, f"duplicate due payment after {patient.patient_code} was already settled"
+        if reg_meta.get("due_applied") is True:
+            applied_part = _q2(reg_meta.get("applied_amount") or 0)
+            excess = _q2(attempt_amt - applied_part)
+            if excess > Decimal("0.00"):
+                return excess, f"excess INR {excess} over due balance on {patient.patient_code}"
+
+    # 3. Unlinked registration draft where patient was already registered via Cash/offline sync
+    if attempt.patient_id is None and not draft_id.startswith("due_"):
+        from backend.app.models.cached_patient_registration import CachedPatientRegistration
+
+        linked_pat = None
+        cached_reg = (
+            db.query(CachedPatientRegistration)
+            .filter(
+                CachedPatientRegistration.temp_ref_id == draft_id,
+                CachedPatientRegistration.permanent_patient_id.isnot(None),
+            )
+            .first()
+        )
+        if cached_reg is not None:
+            linked_pat = (
+                db.query(Patient)
+                .filter(Patient.id == cached_reg.permanent_patient_id, Patient.deleted_at.is_(None))
+                .with_for_update()
+                .first()
+            )
+        if linked_pat is None:
+            reg_mobile = str(reg_meta.get("mobile") or "").strip()
+            if reg_mobile:
+                linked_pat = (
+                    db.query(Patient)
+                    .filter(
+                        Patient.mobile == reg_mobile,
+                        Patient.deleted_at.is_(None),
+                        Patient.created_at >= (_as_utc(attempt.created_at) - timedelta(minutes=30)),
+                        Patient.amount_paid >= attempt_amt,
+                    )
+                    .order_by(Patient.created_at.desc())
+                    .with_for_update()
+                    .first()
+                )
+        if linked_pat is not None and linked_pat.payment_attempt_id != attempt.id:
+            _, _, _, _, linked_due = _compute_patient_balances(linked_pat)
+            if linked_due <= Decimal("0.00"):
+                return attempt_amt, f"duplicate payment after {linked_pat.patient_code} registered separately"
+
+    return Decimal("0.00"), None
+
+
+def _claim_overpayment_auto_refund_phase1(
+    db: Session,
+    attempt_id: uuid.UUID,
+    *,
+    hours: int,
+) -> Dict[str, Any]:
+    """
+    Phase 1: Acquire canonical locks, verify the overpayment is genuinely unapplied/duplicate,
+    and atomically claim REFUND_PENDING before calling Cashfree.
+    """
+    peek = db.query(
+        PaymentAttempt.clinic_id,
+        PaymentAttempt.registration_draft_id,
+        PaymentAttempt.patient_id,
+    ).filter(PaymentAttempt.id == attempt_id).first()
+    if not peek:
+        return {"action": "skip"}
+
+    if peek.patient_id:
+        db.query(Patient).filter(Patient.id == peek.patient_id).with_for_update().first()
+    if peek.registration_draft_id:
+        _acquire_draft_lock(db, peek.clinic_id, peek.registration_draft_id)
+
+    attempt = (
+        db.query(PaymentAttempt)
+        .filter(PaymentAttempt.id == attempt_id)
+        .with_for_update(skip_locked=True)
+        .first()
+    )
+    if not attempt:
+        return {"action": "skip"}
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=max(1, int(hours)))
+    paid_ref_time = _as_utc(attempt.paid_at or attempt.created_at)
+    if (
+        attempt.status != "SUCCESS"
+        or not bool(attempt.overpayment_flag)
+        or bool(attempt.refund_id)
+        or bool(attempt.cf_refund_id)
+        or str(attempt.refund_status or "").upper() in ("INITIATING", "PENDING", "ONHOLD", "SUCCESS")
+        or _q2(attempt.amount) <= Decimal("0.00")
+        or not paid_ref_time
+        or paid_ref_time > cutoff
+    ):
+        return {"action": "skip"}
+
+    reg_meta = dict(attempt.registration_payload or {})
+    prev_failures = int(reg_meta.get("auto_refund_attempts") or 0)
+    if prev_failures >= 5:
+        transition_payment_status(attempt, "REQUIRES_REVIEW")
+        attempt.reconciliation_note = (
+            f"36h overpayment auto-refund halted after {prev_failures} gateway failures; manual admin review required."
+        )
+        audit_service.log(
+            db,
+            "payment.overpayment_auto_refund_36h_halted",
+            actor_user_id=attempt.cashier_user_id,
+            entity_type="payment_attempt",
+            entity_id=attempt.id,
+            after={"order_id": attempt.cashfree_order_id, "attempts": prev_failures},
+        )
+        db.commit()
+        return {"action": "requires_review"}
+
+    verified_refund_amt, reason_detail = _verify_overpayment_refund_amount_locked(db, attempt)
+    if verified_refund_amt <= Decimal("0.00") or not reason_detail:
+        return {"action": "skip"}
+
+    if attempt.patient_id and (not reg_meta.get("mobile") or not reg_meta.get("patient_name")):
+        pat_row = db.query(Patient).filter(Patient.id == attempt.patient_id).first()
+        if pat_row:
+            if not reg_meta.get("mobile") and pat_row.mobile:
+                reg_meta["mobile"] = pat_row.mobile
+            if not reg_meta.get("patient_name") and pat_row.name:
+                reg_meta["patient_name"] = pat_row.name
+
+    next_try = prev_failures + 1
+    refund_id = f"AOVP_{attempt.id.hex[:20].upper()}_{next_try}"
+    idem_key = f"auto-refund-overpay-36h-{refund_id}"
+    refund_reason = f"Automatic 36h overpayment refund: {reason_detail}"[:255]
+
+    reg_meta["is_auto_refund_36h"] = True
+    reg_meta["auto_refund_kind"] = "overpayment"
+    attempt.registration_payload = reg_meta
+    transition_payment_status(attempt, "REFUND_PENDING")
+    attempt.refund_id = refund_id
+    attempt.refund_amount = verified_refund_amt
+    attempt.refund_reason = refund_reason
+    attempt.refund_status = "INITIATING"
+    attempt.reconciliation_note = f"36h verified overpayment auto-refund initiated at {now.isoformat()}"
+    oid = attempt.cashfree_order_id
+    needs_contact_lookup = not bool(reg_meta.get("mobile") or reg_meta.get("customer_phone"))
+    db.commit()
+    return {
+        "action": "claim",
+        "order_id": oid,
+        "refund_id": refund_id,
+        "refund_amt": verified_refund_amt,
+        "refund_reason": refund_reason,
+        "idem_key": idem_key,
+        "needs_contact_lookup": needs_contact_lookup,
+    }
+
+
+def process_single_overpayment_auto_refund(
+    attempt_id: uuid.UUID,
+    *,
+    hours: Optional[int] = None,
+) -> str:
+    """Execute 3-phase automatic refund for a single 36h+ verified overpaid PaymentAttempt."""
+    return _execute_auto_refund_36h(
+        attempt_id,
+        _claim_overpayment_auto_refund_phase1,
+        hours=hours,
+        log_label="36h overpayment auto-refund",
+    )
+
+
+def sweep_overpaid_attempts_for_auto_refund(
+    *,
+    limit: int = 20,
+    hours: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Find verified SUCCESS UPI payments flagged as overpayment after `hours` (default 36h),
+    strictly confirm overpayment truth against patient balances / primary orders, and initiate
+    automatic Cashfree refunds without impacting active patient paid balances.
+    """
+    eff_hours = max(1, int(hours if hours is not None else getattr(settings, "ORPHAN_PAYMENT_AUTO_REFUND_HOURS", 36) or 36))
+    if not settings.cashfree_configured or not getattr(settings, "ORPHAN_PAYMENT_AUTO_REFUND_ENABLED", True):
+        return {
+            "checked": 0,
+            "initiated": 0,
+            "refunded": 0,
+            "skipped": 0,
+            "failed": 0,
+            "requires_review": 0,
+            "hours_threshold": eff_hours,
+        }
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=eff_hours)
+    with SessionLocal() as db:
+        candidate_ids = [
+            row[0]
+            for row in (
+                db.query(PaymentAttempt.id)
+                .filter(
+                    PaymentAttempt.status == "SUCCESS",
+                    PaymentAttempt.overpayment_flag.is_(True),
+                    PaymentAttempt.refund_id.is_(None),
+                    PaymentAttempt.cf_refund_id.is_(None),
+                    PaymentAttempt.amount > 0,
+                    func.coalesce(PaymentAttempt.paid_at, PaymentAttempt.created_at) <= cutoff,
+                )
+                .order_by(func.coalesce(PaymentAttempt.paid_at, PaymentAttempt.created_at).asc())
+                .limit(max(1, min(int(limit or 20), 50)))
+                .all()
+            )
+        ]
+
+    summary = {
+        "checked": len(candidate_ids),
+        "initiated": 0,
+        "refunded": 0,
+        "skipped": 0,
+        "failed": 0,
+        "requires_review": 0,
+        "hours_threshold": eff_hours,
+    }
+    for aid in candidate_ids:
+        res = process_single_overpayment_auto_refund(aid, hours=eff_hours)
+        if res in summary:
+            summary[res] += 1
+    return summary
 
 
 def sweep_orphan_paid_attempts_for_auto_refund(
@@ -4021,6 +4558,7 @@ def sweep_orphan_paid_attempts_for_auto_refund(
                 db.query(PaymentAttempt.id)
                 .filter(
                     PaymentAttempt.status == "SUCCESS",
+                    PaymentAttempt.overpayment_flag.is_(False),
                     PaymentAttempt.patient_id.is_(None),
                     ~PaymentAttempt.registration_draft_id.like("due_%"),
                     PaymentAttempt.refund_id.is_(None),

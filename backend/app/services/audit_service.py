@@ -27,6 +27,7 @@ _SENSITIVE_KEY_TOKENS = (
 )
 
 _worker_stop = threading.Event()
+_worker_wake = threading.Event()
 _worker_thread: Optional[threading.Thread] = None
 
 
@@ -181,6 +182,7 @@ def log(
     if db is not None:
         try:
             db.add(outbox_row)
+            _worker_wake.set()
             return outbox_row
         except Exception as exc:
             _logger.warning(f"Failed adding audit_outbox in caller session ({exc}); using standalone tx")
@@ -188,6 +190,7 @@ def log(
     with SessionLocal() as isolated_db:
         isolated_db.add(outbox_row)
         isolated_db.commit()
+    _worker_wake.set()
     return outbox_row
 
 
@@ -266,11 +269,12 @@ def _audit_worker_loop() -> None:
     while not _worker_stop.is_set():
         try:
             cnt = flush_audit_outbox_batch(100)
-            if cnt == 0:
-                _worker_stop.wait(0.75)
+            if cnt == 0 and not _worker_stop.is_set():
+                _worker_wake.wait(10.0)
+                _worker_wake.clear()
         except Exception as exc:
             _logger.warning(f"Audit outbox worker iteration warning: {exc}")
-            _worker_stop.wait(2.0)
+            _worker_stop.wait(5.0)
 
 
 def start_audit_worker() -> None:
@@ -278,12 +282,14 @@ def start_audit_worker() -> None:
     if _worker_thread and _worker_thread.is_alive():
         return
     _worker_stop.clear()
+    _worker_wake.clear()
     _worker_thread = threading.Thread(target=_audit_worker_loop, name="akriti-audit-outbox", daemon=True)
     _worker_thread.start()
 
 
 def stop_audit_worker(timeout: float = 2.0) -> None:
     _worker_stop.set()
+    _worker_wake.set()
     if _worker_thread and _worker_thread.is_alive():
         _worker_thread.join(timeout=timeout)
 

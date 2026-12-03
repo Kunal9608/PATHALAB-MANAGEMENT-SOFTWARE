@@ -196,7 +196,8 @@ def download_report(report_id: uuid.UUID,
     from fastapi.responses import Response, FileResponse
     
     disposition = "attachment" if action == "download" else "inline"
-    filename = report.original_filename or 'report.pdf'
+    raw_name = (report.original_filename or "report.pdf").replace('"', "").replace("\r", "").replace("\n", "")
+    filename = os.path.basename(raw_name.replace("\\", "/")) or "report.pdf"
     
     headers = {
         "Content-Disposition": f"{disposition}; filename=\"{filename}\"",

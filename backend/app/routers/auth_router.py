@@ -391,7 +391,8 @@ def change_my_password(
     ip = get_client_ip(request)
     ua = request.headers.get("user-agent")
     if payload.current_password:
-        is_valid, _ = verify_password(payload.current_password, current_user.password_hash)
+        db_user = user_repo.get_by_id(db, current_user.id)
+        is_valid, _ = verify_password(payload.current_password, db_user.password_hash if db_user else "")
         if not is_valid:
             raise ValueError("Current password is incorrect")
     else:

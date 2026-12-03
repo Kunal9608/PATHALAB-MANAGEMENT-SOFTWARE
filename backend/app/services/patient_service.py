@@ -53,7 +53,7 @@ def _check_duplicates(
     except Exception:
         pass
 
-    # 1. Real-time duplicate detection: same mobile within 5 hours
+    # 1. Single-query duplicate detection: same mobile within 5 hours (+ same-day tests check)
     time_threshold = datetime.now(timezone.utc) - timedelta(hours=5)
     recent_query = db.query(Patient).filter(
         Patient.mobile == mobile,
@@ -63,7 +63,8 @@ def _check_duplicates(
     if exclude_patient_id:
         recent_query = recent_query.filter(Patient.id != exclude_patient_id)
 
-    recent_patient = recent_query.order_by(Patient.created_at.desc()).first()
+    recent_rows = recent_query.order_by(Patient.created_at.desc()).all()
+    recent_patient = recent_rows[0] if recent_rows else None
     if recent_patient:
         if not force_duplicate:
             existing_info = {
@@ -95,17 +96,8 @@ def _check_duplicates(
             },
         )
 
-    # 2. Same day, same tests check (within the same 5-hour duplicate window)
-    query = db.query(Patient).filter(
-        Patient.mobile == mobile,
-        Patient.sample_date == sample_date,
-        Patient.created_at >= time_threshold,
-        Patient.deleted_at.is_(None)
-    )
-    if exclude_patient_id:
-        query = query.filter(Patient.id != exclude_patient_id)
-
-    existing_patients = query.all()
+    # 2. Same day, same tests check (reuses the single 5-hour query result)
+    existing_patients = [p for p in recent_rows if p.sample_date == sample_date]
     if existing_patients:
         existing_patient_ids = [p.id for p in existing_patients]
         duplicates = db.query(PatientTest).filter(
@@ -437,6 +429,11 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
 
     response_payload = _patient_to_dict(db, patient)
     db.commit()
+    try:
+        from backend.app.core import scale_cache
+        scale_cache.invalidate_namespace("finance")
+    except Exception:
+        pass
     if enqueued_reg_job:
         try:
             from backend.app.services import background_jobs
@@ -631,6 +628,11 @@ def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
         after=update_data,
     )
     db.commit()
+    try:
+        from backend.app.core import scale_cache
+        scale_cache.invalidate_namespace("finance")
+    except Exception:
+        pass
     if enqueued_status_job:
         try:
             from backend.app.services import background_jobs
@@ -756,8 +758,10 @@ def generate_qr_payload(db: Session, patient_id: uuid.UUID) -> str:
     if due <= 0:
         due = float(patient.total_amount or 0)
 
-    vpa = settings.LAB_UPI_VPA
-    lab_name = settings.LAB_NAME.replace(" ", "%20")
+    from backend.app.core.lab_settings import get_effective_lab_settings
+    eff = get_effective_lab_settings()
+    vpa = eff.get("lab_upi_vpa") or settings.LAB_UPI_VPA
+    lab_name = (eff.get("lab_name") or settings.LAB_NAME).replace(" ", "%20")
     return (
         f"upi://pay?pa={vpa}&pn={lab_name}"
         f"&am={due:.2f}&cu=INR&tn={patient.patient_code}"

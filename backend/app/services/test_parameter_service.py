@@ -9,10 +9,39 @@ from backend.app.models.test_parameter import TestParameter
 from backend.app.schemas.test_parameter import TestParameterCreate, TestParameterBulkSave
 from backend.app.schemas.report_entry import ReportEntrySubmit
 from backend.app.services import audit_service, report_service
+from backend.app.core import scale_cache
 
 
 def get_test_parameters(db: Session, test_id: uuid.UUID) -> List[TestParameter]:
     return test_parameter_repo.get_by_test_id(db, test_id)
+
+
+def get_test_parameters_cached(db_factory, test_id: uuid.UUID) -> List[dict]:
+    from backend.app.schemas.test_parameter import TestParameterResponse
+
+    def _compute():
+        with db_factory() as lazy_db:
+            params = test_parameter_repo.get_by_test_id(lazy_db, test_id)
+            return [TestParameterResponse.model_validate(p).model_dump(mode="json") for p in params]
+
+    return scale_cache.get_or_compute("tests", f"params:{test_id}", _compute, redis_ttl=60)
+
+
+async def aget_test_parameters_response(db_factory, test_id: uuid.UUID):
+    from backend.app.schemas.test_parameter import TestParameterResponse
+
+    def _compute():
+        with db_factory() as lazy_db:
+            params = test_parameter_repo.get_by_test_id(lazy_db, test_id)
+            return [TestParameterResponse.model_validate(p).model_dump(mode="json") for p in params]
+
+    return await scale_cache.aget_json_response(
+        "tests",
+        f"params:{test_id}",
+        _compute,
+        redis_ttl=60,
+        cache_control="private, max-age=15",
+    )
 
 
 def save_test_parameters(db: Session, test_id: uuid.UUID, payload: TestParameterBulkSave, admin_id: uuid.UUID) -> List[TestParameter]:
@@ -29,6 +58,7 @@ def save_test_parameters(db: Session, test_id: uuid.UUID, payload: TestParameter
         after={"count": len(new_params)}
     )
     db.commit()
+    scale_cache.invalidate_namespace("tests")
     return new_params
 
 

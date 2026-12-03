@@ -96,8 +96,10 @@ async def reconcile_payment_status(
     request: Request,
     current_user=Depends(get_current_user_stateless),
 ):
-    """Explicit server-side reconciliation against Cashfree API (never accepts client payment truth)."""
-    return await payment_service.aget_payment_status(payment_id, current_user, reconcile=True)
+    """Explicit server-side reconciliation against Cashfree API (checks active & cancelled orders)."""
+    return await payment_service.aget_payment_status(
+        payment_id, current_user, reconcile=True, reconcile_terminal=True
+    )
 
 
 @router.post("/api/payments/{payment_id}/cancel", response_model=CashfreePaymentResponse)
@@ -286,9 +288,21 @@ def sweep_orphan_paid_attempts_admin(
 ):
     """
     Admin only: scan verified SUCCESS UPI payments older than 36h without a linked patient
-    and initiate automatic Cashfree refunds safely (idempotent, lock-safe).
+    OR verified overpaid/duplicate payments, and initiate automatic Cashfree refunds safely.
     """
-    return payment_service.sweep_orphan_paid_attempts_for_auto_refund(limit=25)
+    orphan_res = payment_service.sweep_orphan_paid_attempts_for_auto_refund(limit=25)
+    overpay_res = payment_service.sweep_overpaid_attempts_for_auto_refund(limit=25)
+    return {
+        "checked": orphan_res["checked"] + overpay_res["checked"],
+        "initiated": orphan_res["initiated"] + overpay_res["initiated"],
+        "refunded": orphan_res["refunded"] + overpay_res["refunded"],
+        "skipped": orphan_res["skipped"] + overpay_res["skipped"],
+        "failed": orphan_res["failed"] + overpay_res["failed"],
+        "requires_review": orphan_res["requires_review"] + overpay_res["requires_review"],
+        "hours_threshold": orphan_res["hours_threshold"],
+        "orphan": orphan_res,
+        "overpayment": overpay_res,
+    }
 
 
 @router.get("/api/payments/admin/export-csv")

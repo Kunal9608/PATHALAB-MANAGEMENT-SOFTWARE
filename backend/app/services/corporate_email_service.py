@@ -43,6 +43,12 @@ def validate_email_address(email_str: str, field_name: str = "recipient") -> str
 
 def get_default_email_template(invoice: CorporateInvoice, active_link: Optional[Any] = None) -> Dict[str, Any]:
     """Generates default subject, body, and Cashfree payment link state for the composer."""
+    try:
+        from backend.app.core.lab_settings import get_effective_lab_settings
+        lab_name = get_effective_lab_settings().get("lab_name") or "Akriti Diagnostics Center"
+    except Exception:
+        lab_name = "Akriti Diagnostics Center"
+
     inv_num = invoice.invoice_number or "DRAFT"
     comp_name = invoice.company.company_name if invoice.company else "Valued Organization"
     camp_name = invoice.camp.camp_name if invoice.camp else "Corporate Diagnostic Services"
@@ -56,15 +62,15 @@ def get_default_email_template(invoice: CorporateInvoice, active_link: Optional[
     is_part_paid = (invoice.status == "partially_paid") or (invoice.paid_amount and invoice.paid_amount > Decimal("0.00") and not is_paid)
 
     if is_paid:
-        subject = f"Official Paid Tax Invoice & Payment Receipt {inv_num} – Akriti Diagnostics Center | PathLab"
+        subject = f"Official Paid Tax Invoice & Payment Receipt {inv_num} – {lab_name} | PathLab"
         status_note = "Payment Status: FULLY PAID (Zero Balance Outstanding)"
         intro_line = f"Full payment has been received and cleared. Please find attached the official Paid Tax Invoice and payment receipt for diagnostic services provided during {camp_name}."
     elif is_part_paid:
-        subject = f"Updated Tax Invoice (Partially Paid) {inv_num} – Akriti Diagnostics Center | PathLab"
+        subject = f"Updated Tax Invoice (Partially Paid) {inv_num} – {lab_name} | PathLab"
         status_note = f"Payment Status: PARTIALLY PAID (Remaining Due: ₹{outstanding_amt})"
         intro_line = f"Please find attached the updated Tax Invoice reflecting recent payments for diagnostic services provided during {camp_name}."
     else:
-        subject = f"Invoice {inv_num} – Akriti Diagnostics Center | PathLab"
+        subject = f"Invoice {inv_num} – {lab_name} | PathLab"
         status_note = f"Payment Status: PENDING (Due Date: {due_date})"
         intro_line = f"Please find attached the commercial tax invoice for diagnostic services provided during {camp_name}."
 
@@ -73,7 +79,7 @@ def get_default_email_template(invoice: CorporateInvoice, active_link: Optional[
 
     message = f"""{greeting}
 
-Greetings from Akriti Diagnostics Center.
+Greetings from {lab_name}.
 
 {intro_line}
 
@@ -91,9 +97,9 @@ For any clarification or assistance, please contact our accounts department.
 
 Note: This is a computer-generated bill. No physical signature or stamp is required.
 
-Thank you for choosing Akriti Diagnostics Center.
+Thank you for choosing {lab_name}.
 
-Accounts Department — Akriti Diagnostics Center"""
+Accounts Department — {lab_name}"""
 
     return {
         "subject": subject,
@@ -497,10 +503,11 @@ def send_corporate_payment_receipt_email(
 
     lab_settings: Optional[dict] = None
     try:
-        from backend.app.main import _get_effective_lab_settings
-        lab_settings = _get_effective_lab_settings()
+        from backend.app.core.lab_settings import get_effective_lab_settings
+        lab_settings = get_effective_lab_settings()
     except Exception:
         lab_settings = None
+    lab_name = (lab_settings or {}).get("lab_name") or "Akriti Diagnostics Center"
 
     inv_num = invoice.invoice_number or "INVOICE"
     inv_num_clean = inv_num.replace("/", "_").replace(" ", "_")
@@ -519,9 +526,9 @@ def send_corporate_payment_receipt_email(
     )
     amt_now_str = f"{Decimal(str(payment.amount or 0)):,.2f}"
     subject = (
-        f"Payment Confirmed · Paid Tax Invoice & Receipt {inv_num} – Akriti Diagnostics Center"
+        f"Payment Confirmed · Paid Tax Invoice & Receipt {inv_num} – {lab_name}"
         if is_fully_paid
-        else f"Payment Received (₹{amt_now_str}) · Updated Invoice {inv_num} – Akriti Diagnostics Center"
+        else f"Payment Received (₹{amt_now_str}) · Updated Invoice {inv_num} – {lab_name}"
     )
 
     if payment.payment_date:
@@ -543,7 +550,7 @@ def send_corporate_payment_receipt_email(
 
     text_content = (
         f"{greeting}\n\n"
-        f"Payment Confirmed — Akriti Diagnostics Center\n"
+        f"Payment Confirmed — {lab_name}\n"
         f"• Invoice Number: {inv_num}\n"
         f"• Amount Received: ₹{amt_now_str}\n"
         f"• Payment Mode: {mode_label}\n"
@@ -557,7 +564,7 @@ def send_corporate_payment_receipt_email(
             if is_fully_paid
             else "The payment has been credited to your invoice ledger. The updated official PDF is attached.\n"
         )
-        + "\nAccounts Department — Akriti Diagnostics Center"
+        + f"\nAccounts Department — {lab_name}"
     )
 
     context = {
@@ -811,11 +818,17 @@ def send_corporate_refund_email(
     r_status_val = str(refund_status or link_row.refund_status or stage).upper()
     utr_val = str(bank_reference or "").strip()
 
+    try:
+        from backend.app.core.lab_settings import get_effective_lab_settings
+        lab_name = get_effective_lab_settings().get("lab_name") or "Akriti Diagnostics Center"
+    except Exception:
+        lab_name = "Akriti Diagnostics Center"
+
     if stage == "initiated":
-        subject = f"Corporate Refund Initiated — Invoice {inv_num} | AKRITI DIAGNOSTICS CENTER"
+        subject = f"Corporate Refund Initiated — Invoice {inv_num} | {lab_name.upper()}"
         text_content = (
             f"{greeting}\n\n"
-            f"Corporate Refund Initiated — Akriti Diagnostics Center\n"
+            f"Corporate Refund Initiated — {lab_name}\n"
             f"• Organization: {comp_name}\n"
             f"• Invoice Number: {inv_num} (Date: {inv_date_display})\n"
             f"• Refund Amount: ₹{ref_amt_str}\n"
@@ -827,13 +840,13 @@ def send_corporate_refund_email(
             f"• Expected Timeline: 5–7 business days to original payment source\n"
             f"• Updated Invoice Balance: ₹{balance_str} ({inv_status_label})\n\n"
             f"You will receive a confirmation email once the refund settles.\n\n"
-            f"Accounts Department — Akriti Diagnostics Center"
+            f"Accounts Department — {lab_name}"
         )
     elif stage == "success":
-        subject = f"Corporate Refund Successful — Invoice {inv_num} | AKRITI DIAGNOSTICS CENTER"
+        subject = f"Corporate Refund Successful — Invoice {inv_num} | {lab_name.upper()}"
         text_content = (
             f"{greeting}\n\n"
-            f"Corporate Refund Successful — Akriti Diagnostics Center\n"
+            f"Corporate Refund Successful — {lab_name}\n"
             f"• Organization: {comp_name}\n"
             f"• Invoice Number: {inv_num}\n"
             f"• Refund Amount: ₹{ref_amt_str}\n"
@@ -843,13 +856,13 @@ def send_corporate_refund_email(
             + f"• Completed At: {timestamp_display}\n"
             f"• Refund Status: {r_status_val}\n"
             f"• Updated Invoice Balance: ₹{balance_str} ({inv_status_label})\n\n"
-            f"Accounts Department — Akriti Diagnostics Center"
+            f"Accounts Department — {lab_name}"
         )
     else:
-        subject = f"Corporate Refund Update — Invoice {inv_num} | AKRITI DIAGNOSTICS CENTER"
+        subject = f"Corporate Refund Update — Invoice {inv_num} | {lab_name.upper()}"
         text_content = (
             f"{greeting}\n\n"
-            f"Corporate Refund Update — Akriti Diagnostics Center\n"
+            f"Corporate Refund Update — {lab_name}\n"
             f"• Organization: {comp_name}\n"
             f"• Invoice Number: {inv_num}\n"
             f"• Attempted Refund Amount: ₹{ref_amt_str}\n"
@@ -859,8 +872,8 @@ def send_corporate_refund_email(
             f"• Updated At: {timestamp_display}\n"
             f"• Restored Invoice Balance: ₹{balance_str} ({inv_status_label})\n\n"
             f"The refund could not be completed, so the invoice ledger remains settled/unchanged. "
-            f"Please contact Akriti Diagnostics Accounts Support for assistance.\n\n"
-            f"Accounts Department — Akriti Diagnostics Center"
+            f"Please contact {lab_name} Accounts Support for assistance.\n\n"
+            f"Accounts Department — {lab_name}"
         )
 
     safe_context = {

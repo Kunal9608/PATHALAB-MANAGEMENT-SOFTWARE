@@ -26,16 +26,29 @@ def get_all_tests(db: Session, active_only: bool = True) -> List[Test]:
     return q.order_by(*_test_order_by()).all()
 
 
-def get_tests_paginated(
+def _build_tests_filtered_query(
     db: Session,
+    *,
     active_only: bool = True,
     q: Optional[str] = None,
-    page: int = 1,
-    page_size: int = 30,
-) -> Tuple[List[Test], int]:
-    from sqlalchemy import or_
-    from sqlalchemy.orm import selectinload
-    query = db.query(Test).options(selectinload(Test.parameters))
+    with_param_count: bool = False,
+):
+    from sqlalchemy import func, or_
+    if with_param_count:
+        from backend.app.models.test_parameter import TestParameter
+        param_cnt_sq = (
+            db.query(
+                TestParameter.test_id.label("tid"),
+                func.count(TestParameter.id).label("cnt"),
+            )
+            .group_by(TestParameter.test_id)
+            .subquery()
+        )
+        query = db.query(Test, func.coalesce(param_cnt_sq.c.cnt, 0)).outerjoin(
+            param_cnt_sq, Test.id == param_cnt_sq.c.tid
+        )
+    else:
+        query = db.query(Test)
     if active_only:
         query = query.filter(Test.is_active == True)
     if q:
@@ -46,6 +59,18 @@ def get_tests_paginated(
             Test.category.ilike(pattern),
         )
         query = query.filter(search_filter)
+    return query
+
+
+def get_tests_paginated_with_counts(
+    db: Session,
+    active_only: bool = True,
+    q: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 30,
+) -> Tuple[List[Tuple[Test, int]], int]:
+    """Fetch paginated tests with scalar SQL parameter counts (zero TestParameter row hydration)."""
+    from sqlalchemy import or_
     count_q = db.query(Test.id)
     if active_only:
         count_q = count_q.filter(Test.is_active == True)
@@ -59,8 +84,25 @@ def get_tests_paginated(
             )
         )
     total = count_q.count()
-    items = query.order_by(*_test_order_by()).offset((page - 1) * page_size).limit(page_size).all()
+    items = (
+        _build_tests_filtered_query(db, active_only=active_only, q=q, with_param_count=True)
+        .order_by(*_test_order_by())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
     return items, total
+
+
+def get_tests_paginated(
+    db: Session,
+    active_only: bool = True,
+    q: Optional[str] = None,
+    page: int = 1,
+    page_size: int = 30,
+) -> Tuple[List[Test], int]:
+    rows, total = get_tests_paginated_with_counts(db, active_only, q, page, page_size)
+    return [t for t, _cnt in rows], total
 
 
 def get_test_by_id(db: Session, test_id: uuid.UUID) -> Optional[Test]:

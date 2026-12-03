@@ -71,6 +71,8 @@ class Settings(BaseSettings):
     REDIS_DEFAULT_TTL: int = 300
     REDIS_NEGATIVE_TTL: int = 60
     REDIS_FINANCE_TTL: int = 60
+    REDIS_MAX_CONNECTIONS: int = 512
+    SCALE_L1_TTL_SECONDS: float = 2.0
     REDIS_SSL_VERIFY: bool = True
     REDIS_SSL_CA_CERTS: Optional[str] = None
 
@@ -221,7 +223,6 @@ class Settings(BaseSettings):
     MAIL_TLS: bool = True
     MAIL_SSL: bool = False
     BREVO_API_KEY: str = ""
-    WASENDER_API_KEY: str = ""
 
 
     # Lab

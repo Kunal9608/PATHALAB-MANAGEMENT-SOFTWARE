@@ -777,6 +777,7 @@ const Shell = (() => {
       if (typeof window.Theme !== 'undefined' && typeof window.Theme.bindButtons === 'function') {
         window.Theme.bindButtons();
       }
+      Shell.loadAndApplyLabBranding?.();
       return window._me;
     }
 
@@ -858,6 +859,7 @@ const Shell = (() => {
       `;
 
       _sidebarRendered = true;
+      Shell.loadAndApplyLabBranding?.();
 
       // Logout
       document.getElementById('logout-btn')?.addEventListener('click', async (e) => {
@@ -1053,6 +1055,98 @@ async function performLogout() {
   } catch (_) {}
   window.location.href = '/';
 }
+const _LAB_CACHE_TTL_MS = 15 * 60 * 1000; // 15 min client cache; invalidated immediately on settings save
+let _labSettingsInflight = null;
+
+Shell.applyLabBranding = function(cfg, options = {}) {
+  if (!cfg || typeof cfg !== 'object') return;
+  try {
+    localStorage.setItem('akriti_lab_settings', JSON.stringify(cfg));
+    if (options.markFresh !== false) {
+      localStorage.setItem('akriti_lab_settings_ts', String(Date.now()));
+    }
+  } catch (_) {}
+
+  const labName = String(cfg.lab_name || '').trim();
+  const labAddr = String(cfg.lab_address || '').trim();
+  const labPhone = String(cfg.lab_phone || '').trim();
+  const labGstin = String(cfg.lab_gstin || '').trim();
+  const labUpi = String(cfg.lab_upi_vpa || '').trim();
+  const labFooter = String(cfg.report_footer || '').trim();
+
+  if (labName) {
+    const markChar = (labName.match(/[A-Za-z0-9]/) || ['A'])[0].toUpperCase();
+    document.querySelectorAll('.sidebar-brand .brand-mark').forEach(el => { el.textContent = markChar; });
+    document.querySelectorAll('.sidebar-brand .brand-name, .js-lab-name, [data-lab-name]').forEach(el => {
+      el.textContent = labName;
+    });
+    if (!window._akritiPagePrefix) {
+      const idx = document.title.indexOf(' — ');
+      window._akritiPagePrefix = idx >= 0 ? document.title.slice(0, idx) : '';
+    }
+    if (window._akritiPagePrefix) {
+      document.title = `${window._akritiPagePrefix} — ${labName}`;
+    }
+  }
+  if (labAddr) {
+    document.querySelectorAll('.js-lab-address, [data-lab-address]').forEach(el => { el.textContent = labAddr; });
+  }
+  if (labPhone) {
+    document.querySelectorAll('.js-lab-phone, [data-lab-phone]').forEach(el => { el.textContent = labPhone; });
+  }
+  if (labGstin) {
+    document.querySelectorAll('.js-lab-gstin, [data-lab-gstin]').forEach(el => { el.textContent = labGstin; });
+  }
+  if (labUpi) {
+    document.querySelectorAll('.js-lab-upi, [data-lab-upi]').forEach(el => { el.textContent = labUpi; });
+  }
+  if (labFooter) {
+    document.querySelectorAll('.js-lab-footer, [data-lab-footer]').forEach(el => { el.textContent = labFooter; });
+  }
+};
+
+Shell.getLabSettings = async function(options = {}) {
+  let cached = null;
+  let fresh = false;
+  try {
+    cached = JSON.parse(localStorage.getItem('akriti_lab_settings') || 'null');
+    const ts = parseInt(localStorage.getItem('akriti_lab_settings_ts') || '0', 10);
+    fresh = Boolean(cached && ts && (Date.now() - ts) < _LAB_CACHE_TTL_MS);
+  } catch (_) {}
+  if (cached && !options.refresh && fresh) {
+    return cached;
+  }
+  if (_labSettingsInflight) return _labSettingsInflight;
+  _labSettingsInflight = API.get('/api/v1/settings/lab', { silent: true, cache: false })
+    .then(latest => {
+      if (latest && typeof latest === 'object') {
+        Shell.applyLabBranding(latest);
+        return latest;
+      }
+      return cached || {};
+    })
+    .catch(() => cached || {})
+    .finally(() => { _labSettingsInflight = null; });
+  return _labSettingsInflight;
+};
+
+Shell.loadAndApplyLabBranding = function() {
+  let isFresh = false;
+  try {
+    const cached = JSON.parse(localStorage.getItem('akriti_lab_settings') || 'null');
+    if (cached) Shell.applyLabBranding(cached, { markFresh: false });
+    const ts = parseInt(localStorage.getItem('akriti_lab_settings_ts') || '0', 10);
+    isFresh = Boolean(cached && ts && (Date.now() - ts) < _LAB_CACHE_TTL_MS);
+  } catch (_) {}
+  if (!isFresh && typeof API !== 'undefined' && typeof API.get === 'function') {
+    Shell.getLabSettings({ refresh: true }).catch(() => {});
+  }
+};
+
+window.addEventListener('akriti:lab-settings-updated', (e) => {
+  if (e && e.detail) Shell.applyLabBranding(e.detail);
+});
+
 Shell.logout = performLogout;
 
 // Global delegated handlers for modal close, back navigation, target click, and logout (works across all SPA views)

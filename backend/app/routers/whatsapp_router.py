@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.db import get_db
 from backend.app.config import settings
-from backend.app.dependencies import require_admin, get_current_user
+from backend.app.dependencies import require_admin, get_current_user, get_client_ip
+from backend.app.core.limiter import limiter
 from backend.app.models.user import User
 from backend.app.models.otp_request import OtpRequest, OtpPurposeEnum
 from backend.app.services.whatsapp_service import whatsapp_service
@@ -32,7 +33,7 @@ _otp_mobile_cooldown = {}
 
 class TestMessageRequest(BaseModel):
     to: str
-    message: Optional[str] = "Hello! This is a test message from Akriti Diagnostics Center WhatsApp service."
+    message: Optional[str] = None
 
     @field_validator("to")
     @classmethod
@@ -138,7 +139,10 @@ def send_test_message(payload: TestMessageRequest, admin: User = Depends(require
             detail="WhatsApp is not connected. Please scan QR code in Settings first."
         )
 
-    ok = whatsapp_service.send_text(payload.to, payload.message)
+    from backend.app.core.lab_settings import get_effective_lab_settings
+    lab_name = get_effective_lab_settings().get("lab_name") or settings.LAB_NAME or "Akriti Diagnostics Center"
+    msg_text = (payload.message or "").strip() or f"Hello! This is a test message from {lab_name} WhatsApp service."
+    ok = whatsapp_service.send_text(payload.to, msg_text)
     if not ok:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -151,6 +155,7 @@ def send_test_message(payload: TestMessageRequest, admin: User = Depends(require
 # ── Patient WhatsApp OTP Endpoints ──────────────────────────────────────────
 
 @router.post("/otp/request")
+@limiter.limit("10/minute")
 def request_whatsapp_otp(payload: WhatsAppOtpRequest, request: Request, db: Session = Depends(get_db)):
     """
     Request a 6-digit WhatsApp OTP for patient registration/verification.
@@ -164,7 +169,7 @@ def request_whatsapp_otp(payload: WhatsAppOtpRequest, request: Request, db: Sess
         )
 
     mobile = payload.mobile
-    ip = request.client.host if request.client else "0.0.0.0"
+    ip = get_client_ip(request)
     r = get_redis()
     now_ts = datetime.now(timezone.utc).timestamp()
 
@@ -228,7 +233,8 @@ def request_whatsapp_otp(payload: WhatsAppOtpRequest, request: Request, db: Sess
 
 
 @router.post("/otp/verify")
-def verify_whatsapp_otp(payload: WhatsAppOtpVerify, db: Session = Depends(get_db)):
+@limiter.limit("15/minute")
+def verify_whatsapp_otp(request: Request, payload: WhatsAppOtpVerify, db: Session = Depends(get_db)):
     """
     Verify 6-digit WhatsApp OTP.
     Enforces expiry, single-use, and max 3 incorrect attempts.

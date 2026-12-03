@@ -867,6 +867,10 @@
     document.getElementById('lab-phone').value   = lab.lab_phone   || '';
     document.getElementById('lab-gstin').value   = lab.lab_gstin   || '';
     document.getElementById('lab-footer').value  = lab.report_footer || '';
+    const waTestEl = document.getElementById('wa-test-text');
+    if (waTestEl && !waTestEl.value.trim()) {
+      waTestEl.value = `Hello! This is a test message from ${lab.lab_name || 'PathLab OS'} WhatsApp Service. Integration is active.`;
+    }
 
     const toggleEmailBtn = document.getElementById('toggle-email');
     if (toggleEmailBtn) {
@@ -921,13 +925,17 @@
     btn.setAttribute('aria-busy', 'true');
     btn.innerHTML = `<span class="btn-loading-spinner"></span> Saving...`;
     try {
-      await API.patch('/api/v1/settings/lab', {
+      const updatedLab = await API.patch('/api/v1/settings/lab', {
         lab_name:      labNameVal,
         lab_address:   document.getElementById('lab-address')?.value?.trim() || '',
         lab_phone:     document.getElementById('lab-phone')?.value?.trim() || '',
         lab_gstin:     document.getElementById('lab-gstin')?.value?.trim() || '',
         report_footer: document.getElementById('lab-footer')?.value?.trim() || '',
       });
+      if (updatedLab && typeof updatedLab === 'object') {
+        window.Shell?.applyLabBranding?.(updatedLab);
+        window.dispatchEvent(new CustomEvent('akriti:lab-settings-updated', { detail: updatedLab }));
+      }
       Toast.show('Lab settings saved', 'success');
     } catch { Toast.show('Failed to save settings', 'error'); }
     finally { btn.removeAttribute('aria-busy'); btn.innerHTML = 'Save Lab Settings'; }
@@ -1231,7 +1239,8 @@
         const phoneEl = document.getElementById('wa-connected-phone');
         if (phoneEl) phoneEl.textContent = res.phone ? `+${res.phone}` : (res.user_jid || 'WhatsApp Connected');
         const nameEl = document.getElementById('wa-connected-name');
-        if (nameEl) nameEl.textContent = res.name || 'Akriti Diagnostics WhatsApp';
+        const activeLabName = document.getElementById('lab-name')?.value?.trim() || 'PathLab OS';
+        if (nameEl) nameEl.textContent = res.name || `${activeLabName} WhatsApp`;
         const timeEl = document.getElementById('wa-connected-time');
         if (timeEl && res.connected_at) {
           timeEl.textContent = `Connected since ${formatDateTime(res.connected_at)}`;
@@ -1440,7 +1449,7 @@
       </div>
       <div class="form-field mb-4">
         <label class="form-label" for="wa-test-text">Message Content</label>
-        <textarea class="form-input" id="wa-test-text" rows="3" placeholder="Hello from Akriti Diagnostics WhatsApp Service!">Hello! This is a test message from Akriti Diagnostics WhatsApp Service. Integration is active.</textarea>
+        <textarea class="form-input" id="wa-test-text" rows="3" placeholder="Enter WhatsApp test message..."></textarea>
       </div>
     </div>
     <div class="modal-footer">

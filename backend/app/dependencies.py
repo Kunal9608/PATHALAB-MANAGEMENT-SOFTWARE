@@ -82,7 +82,34 @@ def invalidate_cached_user_sessions(db: Session, user_id: uuid.UUID) -> None:
         pass
 
 
+def _load_user_from_local_only(sid: str, expected_uid: str) -> Optional[User]:
+    now_mono = _time.monotonic()
+    with _LOCAL_AUTH_CACHE_LOCK:
+        entry = _LOCAL_AUTH_CACHE.get(sid)
+        if entry is not None:
+            exp, data = entry
+            if now_mono < exp and str(data.get("id") or "") == expected_uid and data.get("is_active") and not data.get("is_locked"):
+                return _build_detached_user(data)
+            _LOCAL_AUTH_CACHE.pop(sid, None)
+    return None
+
+
+def _store_user_local_micro(sid: str, payload: dict, ttl_seconds: float) -> None:
+    if ttl_seconds <= 0:
+        return
+    with _LOCAL_AUTH_CACHE_LOCK:
+        if len(_LOCAL_AUTH_CACHE) > 4096:
+            _LOCAL_AUTH_CACHE.clear()
+        _LOCAL_AUTH_CACHE[sid] = (_time.monotonic() + ttl_seconds, payload)
+
+
 def _load_user_from_redis(sid: str, expected_uid: str) -> Optional[User]:
+    # Tier 1: Sub-second L1 micro-cache (cleared immediately on local logout/revoke)
+    local_user = _load_user_from_local_only(sid, expected_uid)
+    if local_user is not None:
+        return local_user
+
+    # Tier 2: Shared Redis session cache
     try:
         from backend.app.core.redis_client import get_redis
         r = get_redis()
@@ -93,19 +120,10 @@ def _load_user_from_redis(sid: str, expected_uid: str) -> Optional[User]:
             data = _json.loads(raw)
             if str(data.get("id") or "") != expected_uid or not data.get("is_active") or data.get("is_locked"):
                 return None
+            _store_user_local_micro(sid, data, 0.75)
             return _build_detached_user(data)
     except Exception:
         pass
-
-    # Fallback ultra-short 2s in-process cache only when Redis isn't active
-    now_mono = _time.monotonic()
-    with _LOCAL_AUTH_CACHE_LOCK:
-        entry = _LOCAL_AUTH_CACHE.get(sid)
-        if entry is not None:
-            exp, data = entry
-            if now_mono < exp and str(data.get("id") or "") == expected_uid and data.get("is_active") and not data.get("is_locked"):
-                return _build_detached_user(data)
-            _LOCAL_AUTH_CACHE.pop(sid, None)
     return None
 
 
@@ -134,12 +152,10 @@ def _store_user_in_redis(sid: str, user: User) -> None:
         r = get_redis()
         if r is not None:
             r.setex(_auth_cache_key(sid), ttl, _json.dumps(payload))
+            _store_user_local_micro(sid, payload, min(0.75, float(ttl)))
             return
         # Short local fallback cache (2s) when Redis isn't available
-        with _LOCAL_AUTH_CACHE_LOCK:
-            if len(_LOCAL_AUTH_CACHE) > 4096:
-                _LOCAL_AUTH_CACHE.clear()
-            _LOCAL_AUTH_CACHE[sid] = (_time.monotonic() + min(2.0, float(ttl)), payload)
+        _store_user_local_micro(sid, payload, min(2.0, float(ttl)))
     except Exception:
         pass
 
@@ -268,6 +284,78 @@ def require_admin_stateless(
     if override is not None:
         return override()
     current_user = get_current_user_stateless(request=request, credentials=credentials)
+    user_role = getattr(current_user.role, "value", current_user.role)
+    if user_role != RoleEnum.admin and user_role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return current_user
+
+
+def _resolve_stateless_miss(sid: str, user_id: str) -> User:
+    from backend.app.core.db import SessionLocal
+    from backend.app.models.active_session import ActiveSession
+
+    cached_user = _load_user_from_redis(sid, user_id)
+    if cached_user is not None:
+        return cached_user
+
+    with SessionLocal() as db:
+        session = db.query(ActiveSession).filter(ActiveSession.id == uuid.UUID(sid)).first()
+        if not session or session.revoked_at is not None:
+            raise HTTPException(status_code=401, detail="Session has been terminated by another device login")
+
+        user = user_repo.get_by_id(db, uuid.UUID(user_id))
+        if not user or not user.is_active:
+            raise HTTPException(status_code=401, detail="User inactive or not found")
+        if getattr(user, "is_locked", False):
+            raise HTTPException(status_code=403, detail="Account is locked. Please contact administrator.")
+
+        _store_user_in_redis(sid, user)
+        _ = (
+            user.id,
+            user.role,
+            user.view_scope,
+            user.name,
+            user.email,
+            user.staff_code,
+            getattr(user, "branch_id", None),
+            user.created_at,
+            user.is_active,
+            user.is_locked,
+        )
+        db.expunge(user)
+        return user
+
+
+async def aget_current_user_stateless(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> User:
+    """Async stateless auth: returns directly in event loop on L1 hit, offloads cold Redis/DB to threadpool."""
+    from starlette.concurrency import run_in_threadpool
+
+    override = getattr(getattr(request, "app", None), "dependency_overrides", {}).get(get_current_user)
+    if override is not None:
+        return await run_in_threadpool(override)
+
+    user_id, sid = _extract_verified_claims(request, credentials)
+    local_user = _load_user_from_local_only(sid, user_id)
+    if local_user is not None:
+        return local_user
+    return await run_in_threadpool(_resolve_stateless_miss, sid, user_id)
+
+
+async def arequire_admin_stateless(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+) -> User:
+    """Async admin guard matching aget_current_user_stateless zero-threadpool fast path."""
+    from starlette.concurrency import run_in_threadpool
+
+    override = getattr(getattr(request, "app", None), "dependency_overrides", {}).get(require_admin)
+    if override is not None:
+        return await run_in_threadpool(override)
+
+    current_user = await aget_current_user_stateless(request=request, credentials=credentials)
     user_role = getattr(current_user.role, "value", current_user.role)
     if user_role != RoleEnum.admin and user_role != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")

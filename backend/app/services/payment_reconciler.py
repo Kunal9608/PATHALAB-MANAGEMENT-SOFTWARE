@@ -122,12 +122,13 @@ def _run_scheduled_orphan_sweep(settings) -> bool:
         from backend.app.services import payment_service
 
         batch_limit = 50
-        res = payment_service.sweep_orphan_paid_attempts_for_auto_refund(limit=batch_limit)
-        checked = int(res.get("checked") or 0)
+        res_orphan = payment_service.sweep_orphan_paid_attempts_for_auto_refund(limit=batch_limit)
+        res_overpay = payment_service.sweep_overpaid_attempts_for_auto_refund(limit=batch_limit)
+        checked = max(int(res_orphan.get("checked") or 0), int(res_overpay.get("checked") or 0))
         has_backlog = checked >= batch_limit
         _LAST_ORPHAN_SWEEP_AT = time.monotonic()
         if has_backlog:
-            # Clear cooldown when a full page was processed so remaining orphan backlog drains promptly
+            # Clear cooldown when a full page was processed so remaining orphan/overpay backlog drains promptly
             try:
                 from backend.app.core.redis_client import get_redis
 
@@ -136,8 +137,11 @@ def _run_scheduled_orphan_sweep(settings) -> bool:
                     r.delete(_ORPHAN_SWEEP_COOLDOWN_KEY)
             except Exception:
                 pass
-        if res.get("initiated") or res.get("refunded") or res.get("failed"):
-            logger.info("Scheduled orphan auto-refund sweep summary: %s", res)
+        if (
+            res_orphan.get("initiated") or res_orphan.get("refunded") or res_orphan.get("failed")
+            or res_overpay.get("initiated") or res_overpay.get("refunded") or res_overpay.get("failed")
+        ):
+            logger.info("Scheduled 36h auto-refund sweep summary: orphan=%s overpayment=%s", res_orphan, res_overpay)
     except Exception as exc:
         logger.warning("Scheduled orphan auto-refund sweep warning: %s", exc)
     finally:

@@ -9,6 +9,7 @@ from backend.app.models.expense import Expense
 from backend.app.models.patient import Patient
 from backend.app.repositories import audit_repo
 from backend.app.services import audit_service
+from backend.app.core import scale_cache
 
 
 def create_expense(db: Session, payload, actor_id: uuid.UUID) -> dict:
@@ -27,6 +28,7 @@ def create_expense(db: Session, payload, actor_id: uuid.UUID) -> dict:
                       entity_type="expense", entity_id=expense.id,
                       after={"amount": payload.amount, "category": payload.category})
     db.commit()
+    scale_cache.invalidate_namespace("finance")
     return _expense_to_dict(expense)
 
 
@@ -51,12 +53,18 @@ def list_expenses(db: Session, date_from: Optional[date] = None,
     return [_expense_to_dict(e) for e in items], total
 
 
-def get_profit_loss(db: Session, date_from: date, date_to: date) -> dict:
-    """FR-9.1 — Net profit/loss over a date range using single-pass Index-Only Scan."""
+def _run_with_db(db: Optional[Session], db_factory, fn):
+    if db is not None:
+        return fn(db)
+    with db_factory() as lazy_db:
+        return fn(lazy_db)
+
+
+def _compute_profit_loss_raw(session: Session, date_from: date, date_to: date) -> dict:
     start_dt = datetime.combine(date_from, datetime.min.time())
     end_dt = datetime.combine(date_to, datetime.max.time())
 
-    pat_row = db.query(
+    pat_row = session.query(
         func.coalesce(func.sum(Patient.amount_paid), 0),
         func.coalesce(func.sum(Patient.referred_doctor_commission_amount), 0),
     ).filter(
@@ -67,7 +75,7 @@ def get_profit_loss(db: Session, date_from: date, date_to: date) -> dict:
     revenue = pat_row[0] or 0
     commissions = pat_row[1] or 0
 
-    expenses = db.query(func.sum(Expense.amount)).filter(
+    expenses = session.query(func.sum(Expense.amount)).filter(
         Expense.expense_date >= date_from,
         Expense.expense_date <= date_to,
     ).scalar() or 0
@@ -88,12 +96,22 @@ def get_profit_loss(db: Session, date_from: date, date_to: date) -> dict:
     }
 
 
-def get_daily_revenue(db: Session, date_from: date, date_to: date) -> dict:
-    """FR-8.1 — Daily revenue series for charts (Index SARGable)."""
+def get_profit_loss(db: Optional[Session], date_from: date, date_to: date, *, db_factory=None) -> dict:
+    """FR-9.1 — Net profit/loss over a date range using single-pass Index-Only Scan + scale_cache."""
+    return scale_cache.get_or_compute(
+        "finance",
+        f"pl:{date_from}:{date_to}",
+        lambda: _run_with_db(db, db_factory, lambda s: _compute_profit_loss_raw(s, date_from, date_to)),
+        redis_ttl=15,
+        distributed_singleflight=True,
+    )
+
+
+def _compute_daily_revenue_raw(session: Session, date_from: date, date_to: date) -> dict:
     start_dt = datetime.combine(date_from, datetime.min.time())
     end_dt = datetime.combine(date_to, datetime.max.time())
 
-    rows = db.query(
+    rows = session.query(
         func.date(func.timezone('Asia/Kolkata', Patient.created_at)).label("day"),
         func.sum(Patient.amount_paid).label("revenue"),
         func.count(Patient.id).label("count"),
@@ -107,12 +125,22 @@ def get_daily_revenue(db: Session, date_from: date, date_to: date) -> dict:
     return {"data": data, "total": sum(d["revenue"] for d in data)}
 
 
-def get_monthly_revenue(db: Session, year: int) -> dict:
-    """FR-8.1 — Monthly revenue series (Index SARGable)."""
+def get_daily_revenue(db: Optional[Session], date_from: date, date_to: date, *, db_factory=None) -> dict:
+    """FR-8.1 — Daily revenue series for charts (Index SARGable + scale_cache)."""
+    return scale_cache.get_or_compute(
+        "finance",
+        f"daily:{date_from}:{date_to}",
+        lambda: _run_with_db(db, db_factory, lambda s: _compute_daily_revenue_raw(s, date_from, date_to)),
+        redis_ttl=15,
+        distributed_singleflight=True,
+    )
+
+
+def _compute_monthly_revenue_raw(session: Session, year: int) -> dict:
     start_dt = datetime(year, 1, 1, 0, 0, 0)
     end_dt = datetime(year, 12, 31, 23, 59, 59)
 
-    rows = db.query(
+    rows = session.query(
         func.extract("month", Patient.created_at).label("month"),
         func.sum(Patient.amount_paid).label("revenue"),
         func.count(Patient.id).label("count"),
@@ -127,12 +155,22 @@ def get_monthly_revenue(db: Session, year: int) -> dict:
     return {"data": data, "total": sum(d["revenue"] for d in data)}
 
 
-def get_payment_split(db: Session, date_from: date, date_to: date) -> dict:
+def get_monthly_revenue(db: Optional[Session], year: int, *, db_factory=None) -> dict:
+    """FR-8.1 — Monthly revenue series (Index SARGable + scale_cache)."""
+    return scale_cache.get_or_compute(
+        "finance",
+        f"monthly:{year}",
+        lambda: _run_with_db(db, db_factory, lambda s: _compute_monthly_revenue_raw(s, year)),
+        redis_ttl=30,
+        distributed_singleflight=True,
+    )
+
+
+def _compute_payment_split_raw(session: Session, date_from: date, date_to: date) -> dict:
     start_dt = datetime.combine(date_from, datetime.min.time())
     end_dt = datetime.combine(date_to, datetime.max.time())
 
-    # Single aggregation pass grouping by payment_mode instead of two separate table scans
-    rows = db.query(
+    rows = session.query(
         Patient.payment_mode,
         func.sum(Patient.amount_paid),
         func.count(Patient.id)
@@ -155,66 +193,105 @@ def get_payment_split(db: Session, date_from: date, date_to: date) -> dict:
     }
 
 
-def get_dashboard_stats(db: Session) -> dict:
-    """Dashboard summary with Redis singleflight cache-aside (30s TTL) to eliminate 50M thundering herds."""
-    import json
-    import time
-    from backend.app.core.redis_client import get_redis
+def get_payment_split(db: Optional[Session], date_from: date, date_to: date, *, db_factory=None) -> dict:
+    return scale_cache.get_or_compute(
+        "finance",
+        f"split:{date_from}:{date_to}",
+        lambda: _run_with_db(db, db_factory, lambda s: _compute_payment_split_raw(s, date_from, date_to)),
+        redis_ttl=15,
+        distributed_singleflight=True,
+    )
+
+
+def _compute_dashboard_stats_raw(session: Session) -> dict:
     from backend.app.repositories.patient_repo import get_today_stats
     from backend.app.repositories.user_repo import count_active_staff
 
     today = date.today()
-    cache_key = f"akriti:finance:dashboard:{today.isoformat()}"
-    lock_key = f"akriti:lock:finance:dashboard:{today.isoformat()}"
-    r = get_redis()
-    acquired_lock = False
-    if r is not None:
-        try:
-            cached = r.get(cache_key)
-            if cached:
-                return json.loads(cached)
-            acquired_lock = bool(r.set(lock_key, "1", nx=True, ex=15))
-            if not acquired_lock:
-                # Wait briefly for peer leader computing cold aggregates instead of launching N full scans
-                for _ in range(60):
-                    time.sleep(0.15)
-                    cached = r.get(cache_key)
-                    if cached:
-                        return json.loads(cached)
-        except Exception:
-            pass
+    today_stats = get_today_stats(session)
+    month_start = today.replace(day=1)
+    pl = get_profit_loss(session, month_start, today)
+    total_staff = count_active_staff(session)
+    return {
+        "today_revenue": today_stats["revenue"],
+        "today_patients": today_stats["count"],
+        "pending_reports": today_stats["pending"],
+        "outstanding_due": today_stats["due"],
+        "staff_present": 0,
+        "staff_total": total_staff,
+        "monthly_revenue": pl["total_revenue"],
+        "monthly_expenses": pl["total_expenses"],
+        "monthly_doctor_commissions": pl["total_doctor_commissions"],
+        "monthly_profit": pl["net_profit"],
+    }
 
-    try:
-        today_stats = get_today_stats(db)
-        month_start = today.replace(day=1)
 
-        pl = get_profit_loss(db, month_start, today)
-        total_staff = count_active_staff(db)
+def get_dashboard_stats(db: Optional[Session] = None, *, db_factory=None) -> dict:
+    """Dashboard summary with two-tier L1+Redis singleflight cache-aside (30s Redis / 2s L1)."""
+    today = date.today()
+    return scale_cache.get_or_compute(
+        "finance",
+        f"dashboard:{today.isoformat()}",
+        lambda: _run_with_db(db, db_factory, _compute_dashboard_stats_raw),
+        redis_ttl=30,
+        distributed_singleflight=True,
+    )
 
-        result = {
-            "today_revenue": today_stats["revenue"],
-            "today_patients": today_stats["count"],
-            "pending_reports": today_stats["pending"],
-            "outstanding_due": today_stats["due"],
-            "staff_present": 0,
-            "staff_total": total_staff,
-            "monthly_revenue": pl["total_revenue"],
-            "monthly_expenses": pl["total_expenses"],
-            "monthly_doctor_commissions": pl["total_doctor_commissions"],
-            "monthly_profit": pl["net_profit"],
-        }
-        if r is not None:
-            try:
-                r.set(cache_key, json.dumps(result), ex=30)
-            except Exception:
-                pass
-        return result
-    finally:
-        if r is not None and acquired_lock:
-            try:
-                r.delete(lock_key)
-            except Exception:
-                pass
+
+async def aget_profit_loss_response(db_factory, date_from: date, date_to: date):
+    return await scale_cache.aget_json_response(
+        "finance",
+        f"pl:{date_from}:{date_to}",
+        lambda: _run_with_db(None, db_factory, lambda s: _compute_profit_loss_raw(s, date_from, date_to)),
+        redis_ttl=15,
+        cache_control="private, max-age=10",
+        distributed_singleflight=True,
+    )
+
+
+async def aget_daily_revenue_response(db_factory, date_from: date, date_to: date):
+    return await scale_cache.aget_json_response(
+        "finance",
+        f"daily:{date_from}:{date_to}",
+        lambda: _run_with_db(None, db_factory, lambda s: _compute_daily_revenue_raw(s, date_from, date_to)),
+        redis_ttl=15,
+        cache_control="private, max-age=10",
+        distributed_singleflight=True,
+    )
+
+
+async def aget_monthly_revenue_response(db_factory, year: int):
+    return await scale_cache.aget_json_response(
+        "finance",
+        f"monthly:{year}",
+        lambda: _run_with_db(None, db_factory, lambda s: _compute_monthly_revenue_raw(s, year)),
+        redis_ttl=30,
+        cache_control="private, max-age=15",
+        distributed_singleflight=True,
+    )
+
+
+async def aget_payment_split_response(db_factory, date_from: date, date_to: date):
+    return await scale_cache.aget_json_response(
+        "finance",
+        f"split:{date_from}:{date_to}",
+        lambda: _run_with_db(None, db_factory, lambda s: _compute_payment_split_raw(s, date_from, date_to)),
+        redis_ttl=15,
+        cache_control="private, max-age=10",
+        distributed_singleflight=True,
+    )
+
+
+async def aget_dashboard_stats_response(db_factory):
+    today = date.today()
+    return await scale_cache.aget_json_response(
+        "finance",
+        f"dashboard:{today.isoformat()}",
+        lambda: _run_with_db(None, db_factory, _compute_dashboard_stats_raw),
+        redis_ttl=30,
+        cache_control="private, max-age=10",
+        distributed_singleflight=True,
+    )
 
 
 def _expense_to_dict(e) -> dict:

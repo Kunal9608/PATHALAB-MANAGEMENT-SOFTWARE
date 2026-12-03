@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import random
 import socket
 import threading
 import time
@@ -25,7 +26,7 @@ logger = logging.getLogger("akriti.jobs")
 
 _WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
 _JOB_LEASE_SECONDS = 120
-_RECLAIM_INTERVAL_SECONDS = 15.0
+_RECLAIM_INTERVAL_SECONDS = 45.0
 _last_reclaim_monotonic = -_RECLAIM_INTERVAL_SECONDS
 _job_handlers: Dict[str, Callable[[Dict[str, Any]], None]] = {}
 _worker_stop = threading.Event()
@@ -276,12 +277,13 @@ def _worker_loop() -> None:
     while not _worker_stop.is_set():
         try:
             cnt = process_pending_jobs(batch_size=50)
-            if cnt == 0:
-                _worker_wake.wait(2.0)
+            if cnt == 0 and not _worker_stop.is_set():
+                # Staggered idle wait across worker threads to avoid thundering-herd DB polling
+                _worker_wake.wait(15.0 + random.uniform(0.0, 4.0))
                 _worker_wake.clear()
         except Exception as exc:
             logger.warning(f"Background jobs worker loop warning: {exc}")
-            _worker_stop.wait(3.0)
+            _worker_stop.wait(5.0)
 
 
 def start_jobs_worker() -> None:

@@ -72,6 +72,16 @@ class EmailProvider(NotificationProvider):
         # Prevent line breaks in dynamic subject fragments.
         return " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split())[:120]
 
+    @staticmethod
+    def _lab_brand() -> tuple[str, str]:
+        try:
+            from backend.app.core.lab_settings import get_effective_lab_settings
+            name = get_effective_lab_settings().get("lab_name") or settings.LAB_NAME or "Akriti Diagnostics Center"
+        except Exception:
+            name = getattr(settings, "LAB_NAME", None) or "Akriti Diagnostics Center"
+        mark = next((ch.upper() for ch in str(name) if ch.isalnum()), "A")
+        return str(name), mark
+
     def _layout(
         self,
         *,
@@ -81,14 +91,19 @@ class EmailProvider(NotificationProvider):
         badge: str = "LAB NOTIFICATION",
         badge_tone: str = "cobalt",
         subtitle: str = "",
-        footer_note: str = "This is an automated message from Akriti Diagnostics Center.",
+        footer_note: Optional[str] = None,
     ) -> str:
-        # Email-client-safe dark-theme layout matching Akriti Obsidian/Cobalt/Volt UI.
+        # Email-client-safe dark-theme layout.
+        lab_name, brand_mark = self._lab_brand()
+        if footer_note is None:
+            footer_note = f"This is an automated message from {lab_name}."
         safe_preheader = self._escape(preheader)
         safe_title = self._escape(title)
         safe_badge = self._escape(badge)
         safe_subtitle = self._escape(subtitle)
         safe_footer = self._escape(footer_note)
+        safe_lab_name = self._escape(lab_name)
+        safe_mark = self._escape(brand_mark)
         c = self.COLORS
 
         tone_map = {
@@ -130,11 +145,11 @@ class EmailProvider(NotificationProvider):
               <tr>
                 <td width="44" valign="middle" style="width:44px;padding:0 12px 0 0;">
                   <table role="presentation" width="38" height="38" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['cobalt']}" style="width:38px;height:38px;border-collapse:separate;border-spacing:0;background-color:{c['cobalt']};background-image:linear-gradient(135deg,#1558C9 0%,#0E3C8C 100%);border:1px solid {c['volt_border']};border-radius:10px;">
-                    <tr><td align="center" valign="middle" style="font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:36px;font-weight:800;color:#FFFFFF;">A</td></tr>
+                    <tr><td align="center" valign="middle" style="font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:36px;font-weight:800;color:#FFFFFF;">{safe_mark}</td></tr>
                   </table>
                 </td>
                 <td valign="middle">
-                  <div style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.2px;color:{c['ink']};">Akriti Diagnostics Center</div>
+                  <div style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.2px;color:{c['ink']};">{safe_lab_name}</div>
                   <div style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:10px;line-height:14px;font-weight:700;letter-spacing:0.9px;text-transform:uppercase;color:{c['faint']};">LAB MANAGEMENT</div>
                 </td>
                 <td align="right" valign="middle">
@@ -222,15 +237,17 @@ class EmailProvider(NotificationProvider):
         raw_staff_code = self._value(context, "staff_code").strip()
         staff_code = self._escape(raw_staff_code)
         can_create_admins = bool(context.get("can_create_admins", False))
+        lab_name, _ = self._lab_brand()
+        lab_name_html = self._escape(lab_name)
 
         if event_type == "otp":
-            subject = "Your verification code | Akriti Diagnostics"
+            subject = f"Your verification code | {lab_name}"
             content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
-<p style="margin:0;color:{c['body']};">Use this one-time code to complete verification in Akriti Diagnostics Center.</p>
+<p style="margin:0;color:{c['body']};">Use this one-time code to complete verification in {lab_name_html}.</p>
 {self._code_panel(raw_otp)}
 <p style="margin:0 0 8px;font-size:13px;line-height:21px;color:{c['muted']};">For your security, do not share this code with anyone.</p>
 <p style="margin:0;font-size:13px;line-height:21px;color:{c['faint']};">Didn't request a code? You can safely ignore this email.</p>'''
-            text_body = f"Hello {raw_name},\n\nYour verification code is: {raw_otp}\n\nUse it in Akriti Diagnostics Center to complete verification. It is valid for 5 minutes. Do not share it with anyone. If you did not request it, ignore this email."
+            text_body = f"Hello {raw_name},\n\nYour verification code is: {raw_otp}\n\nUse it in {lab_name} to complete verification. It is valid for 5 minutes. Do not share it with anyone. If you did not request it, ignore this email."
             html_body = self._layout(
                 preheader="Your verification code is inside. It is valid for 5 minutes.",
                 title="Your verification code",
@@ -241,7 +258,7 @@ class EmailProvider(NotificationProvider):
             )
 
         elif event_type == "password_reset":
-            subject = "Password reset code | Akriti Diagnostics"
+            subject = f"Password reset code | {lab_name}"
             content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
 <p style="margin:0;color:{c['body']};">We received a request to reset your password. Enter the code below on the password-reset screen to continue.</p>
 {self._code_panel(raw_otp, "Password reset code", tone="warning")}
@@ -258,7 +275,7 @@ class EmailProvider(NotificationProvider):
             )
 
         elif event_type == "password_change":
-            subject = "Confirm your password change | Akriti Diagnostics"
+            subject = f"Confirm your password change | {lab_name}"
             content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
 <p style="margin:0;color:{c['body']};">Enter this verification code in the app to confirm your password-change request.</p>
 {self._code_panel(raw_otp, "Password change code", tone="volt")}
@@ -275,7 +292,7 @@ class EmailProvider(NotificationProvider):
             )
 
         elif event_type == "delete_verify":
-            subject = "Confirm your deletion request | Akriti Diagnostics"
+            subject = f"Confirm your deletion request | {lab_name}"
             content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
 <p style="margin:0;color:{c['body']};">A verification code was requested for a patient-data deletion action. Only continue if you started this request in the application.</p>
 {self._code_panel(raw_otp, "Deletion confirmation code", tone="danger")}
@@ -293,13 +310,13 @@ class EmailProvider(NotificationProvider):
             )
 
         elif event_type == "admin_create":
-            subject = "Authorize new admin account | Akriti Diagnostics"
+            subject = f"Authorize new admin account | {lab_name}"
             content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
-<p style="margin:0;color:{c['body']};">A one-time security code was requested to authorize registering a new Administrator account in Akriti Diagnostics Center.</p>
+<p style="margin:0;color:{c['body']};">A one-time security code was requested to authorize registering a new Administrator account in {lab_name_html}.</p>
 {self._code_panel(raw_otp, "Admin authorization code", tone="warning")}
 <p style="margin:0;font-size:13px;line-height:21px;color:{c['muted']};">Enter this code inside Manage Staff to authorize creating the new admin account. It expires in 5 minutes.</p>
 {self._callout("If you did not initiate a new administrator registration, do not share this code and review your active admin sessions immediately.", tone="danger")}'''
-            text_body = f"Hello {raw_name},\n\nUse this one-time security code to authorize creating a new Administrator account in Akriti Diagnostics Center: {raw_otp}\n\nIt expires in 5 minutes. If you did not initiate this request, do not share this code."
+            text_body = f"Hello {raw_name},\n\nUse this one-time security code to authorize creating a new Administrator account in {lab_name}: {raw_otp}\n\nIt expires in 5 minutes. If you did not initiate this request, do not share this code."
             html_body = self._layout(
                 preheader="Security OTP to authorize creating a new Administrator account.",
                 title="Authorize admin creation",
@@ -311,12 +328,12 @@ class EmailProvider(NotificationProvider):
             )
 
         elif event_type == "welcome_admin":
-            subject = "Your administrator account is ready | Akriti Diagnostics"
+            subject = f"Your administrator account is ready | {lab_name}"
             admin_id_block = f'''<div style="font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{c['muted']};">Administrator ID</div>
 <div style="padding-top:6px;padding-bottom:14px;font-family:'Courier New',Courier,monospace;font-size:16px;line-height:22px;font-weight:700;color:{c['ink']};overflow-wrap:anywhere;">{staff_code or 'Assigned'}</div>'''
             perm_text = "Authorized to create additional administrators" if can_create_admins else "Standard administrator (cannot create new administrators)"
             content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Welcome, {name}.</p>
-<p style="margin:0 0 18px;color:{c['body']};">Your Akriti Diagnostics Center Administrator account has been provisioned. Use the credentials below to sign in and set your own password on first login.</p>
+<p style="margin:0 0 18px;color:{c['body']};">Your {lab_name_html} Administrator account has been provisioned. Use the credentials below to sign in and set your own password on first login.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;">
   <tr>
     <td bgcolor="{c['surface_input']}" style="padding:18px 20px;background-color:{c['surface_input']};border:1px solid {c['border_cobalt']};border-left:3px solid {c['volt']};border-radius:10px;">
@@ -330,11 +347,11 @@ class EmailProvider(NotificationProvider):
 </table>
 <p style="margin:0 0 8px;font-size:13px;line-height:21px;color:{c['muted']};">You will be required to change this temporary password immediately on first login. Never share these credentials.</p>
 <p style="margin:0;font-size:13px;line-height:21px;color:{c['faint']};">If you were not expecting this administrator account, report it immediately before signing in.</p>'''
-            text_body = f"Welcome, {raw_name}.\n\nYour Akriti Diagnostics administrator account has been created.\nAdministrator ID: {raw_staff_code or 'Assigned'}\nTemporary Password: {raw_temp_password}\nPermission Level: {perm_text}\n\nChange this password on your first login. Never share it."
+            text_body = f"Welcome, {raw_name}.\n\nYour {lab_name} administrator account has been created.\nAdministrator ID: {raw_staff_code or 'Assigned'}\nTemporary Password: {raw_temp_password}\nPermission Level: {perm_text}\n\nChange this password on your first login. Never share it."
             html_body = self._layout(
-                preheader="Your Akriti Diagnostics Administrator account is ready.",
+                preheader=f"Your {lab_name} Administrator account is ready.",
                 title="Administrator account ready",
-                subtitle="Akriti Diagnostics Center Management",
+                subtitle=f"{lab_name} Management",
                 badge="ADMIN ACCOUNT",
                 badge_tone="cobalt",
                 content=content,
@@ -342,11 +359,11 @@ class EmailProvider(NotificationProvider):
             )
 
         elif event_type == "welcome_staff":
-            subject = "Your staff account is ready | Akriti Diagnostics"
+            subject = f"Your staff account is ready | {lab_name}"
             staff_id_row = f'''<div style="font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{c['muted']};">Staff ID</div>
 <div style="padding-top:6px;padding-bottom:14px;font-family:'Courier New',Courier,monospace;font-size:16px;line-height:22px;font-weight:700;color:{c['ink']};overflow-wrap:anywhere;">{staff_code}</div>''' if raw_staff_code else ""
             content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Welcome, {name}.</p>
-<p style="margin:0 0 18px;color:{c['body']};">Your Akriti Diagnostics staff account has been provisioned. Use the temporary credential below to sign in to the system.</p>
+<p style="margin:0 0 18px;color:{c['body']};">Your {lab_name_html} staff account has been provisioned. Use the temporary credential below to sign in to the system.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;">
   <tr>
     <td bgcolor="{c['surface_input']}" style="padding:18px 20px;background-color:{c['surface_input']};border:1px solid {c['border_cobalt']};border-left:3px solid {c['volt']};border-radius:10px;">
@@ -361,9 +378,9 @@ class EmailProvider(NotificationProvider):
             id_line = f"Staff ID: {raw_staff_code}\n" if raw_staff_code else ""
             text_body = f"Welcome, {raw_name}.\n\nYour staff account has been created.\n{id_line}Temporary password: {raw_temp_password}\n\nChange this password after signing in if prompted. Never share it or reuse it on another service. If you were not expecting this account, contact your administrator before signing in."
             html_body = self._layout(
-                preheader="Your Akriti Diagnostics staff account has been created.",
+                preheader=f"Your {lab_name} staff account has been created.",
                 title="Your staff account is ready",
-                subtitle="Welcome to Akriti Diagnostics Center",
+                subtitle=f"Welcome to {lab_name}",
                 badge="NEW ACCOUNT",
                 badge_tone="cobalt",
                 content=content,
@@ -387,7 +404,7 @@ class EmailProvider(NotificationProvider):
             reason_esc = self._escape(raw_reason)
 
             if raw_r_status in ("SUCCESS", "REFUNDED"):
-                subject = f"Refund Successful (₹{amt_fmt}) | Akriti Diagnostics"
+                subject = f"Refund Successful (₹{amt_fmt}) | {lab_name}"
                 badge_txt, badge_tone = "REFUND SUCCESS", "success"
                 hero_title = "Your UPI refund is complete"
                 status_label = "Completed & Credited"
@@ -395,7 +412,7 @@ class EmailProvider(NotificationProvider):
                 msg_body = f"Your refund of <strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> has been processed and completed by our payment gateway."
                 footer_callout = "The refunded amount is credited to your original UPI / bank payment source."
             elif raw_r_status in ("FAILED", "CANCELLED"):
-                subject = f"Refund Update (₹{amt_fmt}) | Akriti Diagnostics"
+                subject = f"Refund Update (₹{amt_fmt}) | {lab_name}"
                 badge_txt, badge_tone = f"REFUND {raw_r_status}", "danger"
                 hero_title = f"Refund {raw_r_status.title()}"
                 status_label = raw_r_status
@@ -403,7 +420,7 @@ class EmailProvider(NotificationProvider):
                 msg_body = f"Your refund attempt of <strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> could not be completed ({self._escape(raw_r_status)})."
                 footer_callout = "Your original payment balance has been restored on your laboratory record. Contact reception for assistance."
             else:
-                subject = f"Refund Initiated (₹{amt_fmt}) | Akriti Diagnostics"
+                subject = f"Refund Initiated (₹{amt_fmt}) | {lab_name}"
                 badge_txt, badge_tone = "REFUND INITIATED", "warning"
                 hero_title = "Your UPI refund has been initiated"
                 status_label = "Initiated (Processing)"
@@ -439,7 +456,7 @@ class EmailProvider(NotificationProvider):
                 badge=badge_txt,
                 badge_tone=badge_tone,
                 content=content,
-                footer_note="Automated refund update from Akriti Diagnostics Center.",
+                footer_note=f"Automated refund update from {lab_name}.",
             )
             text_body = (
                 f"Hello {raw_patient_name},\n\n"
@@ -466,9 +483,13 @@ class EmailProvider(NotificationProvider):
             raw_error = self._value(context, "error_detail")
             raw_mobile = self._value(context, "mobile", "N/A")
             raw_ts = self._value(context, "timestamp_ist")
+            auto_kind = self._value(context, "auto_refund_kind", "orphan").lower()
+            is_overpay_kind = auto_kind == "overpayment"
 
             is_success = raw_r_status in ("SUCCESS", "REFUNDED")
+            is_initiated = raw_r_status in ("INITIATED", "INITIATING", "PENDING", "ONHOLD")
             p_name = self._escape(raw_patient_name)
+            p_code = self._escape(raw_patient_code)
             p_mobile = self._escape(raw_mobile)
             order_esc = self._escape(raw_order_id)
             txn_esc = self._escape(raw_txn_id)
@@ -478,43 +499,75 @@ class EmailProvider(NotificationProvider):
             reason_esc = self._escape(raw_reason)
             err_esc = self._escape(raw_error)
             ts_esc = self._escape(raw_ts)
+            kind_phrase = "verified overpaid/duplicate UPI payment" if is_overpay_kind else "unlinked UPI payment"
 
             if is_success:
                 subject = self._subject_value(
-                    f"Auto-Refund Successful (₹{amt_fmt}) — {raw_order_id} | Akriti Diagnostics"
+                    f"{'Overpayment ' if is_overpay_kind else ''}Auto-Refund Successful (₹{amt_fmt}) — {raw_order_id} | {lab_name}"
                 )
                 badge_txt, badge_tone = "AUTO-REFUND SUCCESS", "success"
-                hero_title = "36h Auto-Refund Completed"
+                hero_title = "36h Overpayment Auto-Refund Completed" if is_overpay_kind else "36h Auto-Refund Completed"
                 status_label = "REFUNDED (Settled)"
                 accent_color = c["success"]
                 intro_html = (
-                    f"An automatic 36-hour unlinked UPI payment refund of "
+                    f"An automatic 36-hour {kind_phrase} refund of "
                     f"<strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> has been "
                     f"<strong style=\"color:{c['success']};\">COMPLETED</strong> on Cashfree."
                 )
                 callout_html = self._callout(
-                    "No patient was registered against this Cashfree order within 36 hours, so the amount was automatically refunded to the patient's UPI source and recorded in Track Payments & Audit Log.",
+                    (
+                        "A verified duplicate or excess Cashfree overpayment remained unadjusted for 36 hours, so the verified overpaid amount was automatically refunded to the customer's UPI source without modifying the active patient's settled balance."
+                        if is_overpay_kind
+                        else "No patient was registered against this Cashfree order within 36 hours, so the amount was automatically refunded to the patient's UPI source and recorded in Track Payments & Audit Log."
+                    ),
                     tone="success",
+                )
+            elif is_initiated:
+                subject = self._subject_value(
+                    f"{'Overpayment ' if is_overpay_kind else ''}Auto-Refund Initiated (₹{amt_fmt}) — {raw_order_id} | {lab_name}"
+                )
+                badge_txt, badge_tone = "AUTO-REFUND INITIATED", "cobalt"
+                hero_title = "36h Overpayment Auto-Refund Initiated" if is_overpay_kind else "36h Auto-Refund Initiated"
+                status_label = f"INITIATED ({raw_r_status})"
+                accent_color = c["blue_light"]
+                intro_html = (
+                    f"An automatic 36-hour {kind_phrase} refund of "
+                    f"<strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> has been "
+                    f"<strong style=\"color:{c['blue_light']};\">INITIATED</strong> on Cashfree and is awaiting bank settlement."
+                )
+                callout_html = self._callout(
+                    (
+                        "A verified duplicate or excess Cashfree overpayment remained unadjusted for 36 hours, so the automatic refund has been initiated on Cashfree without modifying the active patient's settled balance. Final settlement confirmation will follow once bank processing completes."
+                        if is_overpay_kind
+                        else "No patient was registered against this Cashfree order within 36 hours, so an automatic Cashfree refund has been initiated and logged in Track Payments. Final settlement confirmation will follow once bank processing completes."
+                    ),
+                    tone="cobalt",
                 )
             else:
                 subject = self._subject_value(
-                    f"Auto-Refund Failed (₹{amt_fmt}) — {raw_order_id} | Akriti Diagnostics"
+                    f"{'Overpayment ' if is_overpay_kind else ''}Auto-Refund Failed (₹{amt_fmt}) — {raw_order_id} | {lab_name}"
                 )
                 badge_txt, badge_tone = f"AUTO-REFUND {raw_r_status}", "danger"
-                hero_title = "36h Auto-Refund Failed — Action Required"
+                hero_title = "36h Overpayment Auto-Refund Failed — Action Required" if is_overpay_kind else "36h Auto-Refund Failed — Action Required"
                 status_label = raw_r_status
                 accent_color = c["danger"]
                 intro_html = (
-                    f"An automatic 36-hour unlinked UPI payment refund of "
+                    f"An automatic 36-hour {kind_phrase} refund of "
                     f"<strong style=\"color:{c['ink']};\">₹{amt_fmt}</strong> "
                     f"<strong style=\"color:{c['danger']};\">FAILED ({self._escape(raw_r_status)})</strong>."
                 )
                 callout_html = self._callout(
-                    "Please review this transaction in Admin → Track Payments immediately and trigger a manual refund or link it if a patient registration exists.",
+                    (
+                        "Please review this flagged overpayment in Admin → Track Payments immediately and initiate a manual refund if verified."
+                        if is_overpay_kind
+                        else "Please review this transaction in Admin → Track Payments immediately and trigger a manual refund or link it if a patient registration exists."
+                    ),
                     tone="danger",
                 )
 
             extra_rows = ""
+            if p_code:
+                extra_rows += f'<tr><td style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Patient Code</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-family:\'Courier New\',Courier,monospace;font-size:13px;font-weight:700;color:{c["ink"]};">{p_code}</td></tr>'
             if cf_ref_esc:
                 extra_rows += f'<tr><td style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Cashfree Refund ID</td><td align="right" style="padding:10px 16px;border-bottom:1px solid {c["border"]};font-family:\'Courier New\',Courier,monospace;font-size:13px;color:{c["ink"]};">{cf_ref_esc}</td></tr>'
             if utr_esc:
@@ -539,16 +592,17 @@ class EmailProvider(NotificationProvider):
             html_body = self._layout(
                 preheader=f"36h Auto-Refund {status_label}: ₹{amt_fmt} ({raw_order_id})",
                 title=hero_title,
-                subtitle="Automated Orphan-Payment Refund Alert",
+                subtitle="Automated Overpayment Refund Alert" if is_overpay_kind else "Automated Orphan-Payment Refund Alert",
                 badge=badge_txt,
                 badge_tone=badge_tone,
                 content=content,
-                footer_note="Internal Admin Alert — Akriti Diagnostics Center.",
+                footer_note=f"Internal Admin Alert — {lab_name}.",
             )
             text_body = (
                 f"{hero_title}\n\n"
                 f"Patient/Customer: {raw_patient_name} ({raw_mobile})\n"
-                f"Amount: ₹{amt_fmt}\nOrder ID: {raw_order_id}\nCashfree Txn ID: {raw_txn_id}\n"
+                + (f"Patient Code: {raw_patient_code}\n" if raw_patient_code else "")
+                + f"Amount: ₹{amt_fmt}\nOrder ID: {raw_order_id}\nCashfree Txn ID: {raw_txn_id}\n"
                 f"Refund Ref: {raw_ref_id}\nStatus: {status_label}\n"
                 + (f"Bank/UTR Ref: {raw_utr}\n" if raw_utr else "")
                 + (f"Error: {raw_error}\n" if raw_error else "")
@@ -556,7 +610,7 @@ class EmailProvider(NotificationProvider):
             )
 
         elif event_type in ("report_ready", "report_released"):
-            subject = "Your diagnostic report is ready | Akriti Diagnostics"
+            subject = f"Your diagnostic report is ready | {lab_name}"
             has_attachment = bool(context.get("attachment_bytes") and context.get("attachment_name"))
             if raw_patient_code:
                 report_reference = f'''<tr>
@@ -597,7 +651,7 @@ class EmailProvider(NotificationProvider):
         elif event_type == "corporate_invoice":
             raw_inv = self._value(context, "invoice_number")
             raw_comp = self._value(context, "company_name", "Valued Organization")
-            subject = self._subject_value(context.get("subject")) or f"Invoice {raw_inv} – Akriti Diagnostics Center | PathLab"
+            subject = self._subject_value(context.get("subject")) or f"Invoice {raw_inv} – {lab_name} | PathLab"
             if context.get("html_content"):
                 html_body = str(context["html_content"])
             else:
@@ -627,7 +681,7 @@ class EmailProvider(NotificationProvider):
 </table>'''
 
                 content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
-<p style="margin:0 0 10px;color:{c['body']};">Greetings from Akriti Diagnostics Center.</p>
+<p style="margin:0 0 10px;color:{c['body']};">Greetings from {lab_name_html}.</p>
 <p style="margin:0 0 18px;color:{c['body']};">Please find attached the commercial invoice for the diagnostic services provided during <strong style="color:{c['ink']};">{camp_name}</strong>.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['border']};border-radius:10px;overflow:hidden;">
   <tr><td style="padding:12px 16px;border-bottom:1px solid {c['border']};font-size:13px;color:{c['muted']};">Invoice Number</td><td align="right" style="padding:12px 16px;border-bottom:1px solid {c['border']};font-family:'Courier New',Courier,monospace;font-size:14px;font-weight:700;color:{c['blue_light']};">{inv_no}</td></tr>
@@ -642,16 +696,16 @@ class EmailProvider(NotificationProvider):
 <p style="margin:0 0 12px;font-size:13px;line-height:21px;color:{c['muted']};">For any clarification or assistance, please contact our accounts department.</p>
 <div style="padding:10px 14px;background-color:{c['surface_input']};border:1px solid {c['border']};border-radius:8px;font-size:12px;line-height:18px;color:{c['muted']};">This is a <strong style="color:{c['ink']};">computer-generated bill</strong>. No physical signature or stamp is required.</div>'''
                 html_body = self._layout(
-                    preheader=f"Invoice {inv_no} from Akriti Diagnostics Center.",
+                    preheader=f"Invoice {inv_no} from {lab_name}.",
                     title=f"Tax Invoice {inv_no}",
                     subtitle="Corporate & Institutional Billing",
                     badge="INVOICE",
                     badge_tone="cobalt",
                     content=content,
-                    footer_note="Computer-generated official invoice from Akriti Diagnostics Center. No physical signature required.",
+                    footer_note=f"Computer-generated official invoice from {lab_name}. No physical signature required.",
                 )
 
-            text_body = context.get("text_content") or f"Dear {raw_comp},\n\nPlease find attached the invoice for diagnostic services.\nInvoice Number: {raw_inv}\nTotal: ₹{self._value(context, 'grand_total')}\nAmount Paid: ₹{self._value(context, 'paid_amount')}\nOutstanding Amount: ₹{self._value(context, 'outstanding_amount')}\nDue Date: {self._value(context, 'due_date')}\n\nKindly review and arrange payment.\n\nNote: This is a computer-generated bill. No physical signature or stamp is required.\n\nAccounts Department — Akriti Diagnostics Center"
+            text_body = context.get("text_content") or f"Dear {raw_comp},\n\nPlease find attached the invoice for diagnostic services.\nInvoice Number: {raw_inv}\nTotal: ₹{self._value(context, 'grand_total')}\nAmount Paid: ₹{self._value(context, 'paid_amount')}\nOutstanding Amount: ₹{self._value(context, 'outstanding_amount')}\nDue Date: {self._value(context, 'due_date')}\n\nKindly review and arrange payment.\n\nNote: This is a computer-generated bill. No physical signature or stamp is required.\n\nAccounts Department — {lab_name}"
 
         elif event_type == "corporate_payment_success":
             raw_inv = self._value(context, "invoice_number")
@@ -659,9 +713,9 @@ class EmailProvider(NotificationProvider):
             raw_amt_now = self._value(context, "payment_amount")
             is_fully_paid = bool(context.get("is_fully_paid"))
             default_subj = (
-                f"Payment Confirmed · Paid Tax Invoice & Receipt {raw_inv} – Akriti Diagnostics Center"
+                f"Payment Confirmed · Paid Tax Invoice & Receipt {raw_inv} – {lab_name}"
                 if is_fully_paid
-                else f"Payment Received (₹{raw_amt_now}) · Updated Invoice {raw_inv} – Akriti Diagnostics Center"
+                else f"Payment Received (₹{raw_amt_now}) · Updated Invoice {raw_inv} – {lab_name}"
             )
             subject = self._subject_value(context.get("subject")) or default_subj
 
@@ -722,7 +776,7 @@ class EmailProvider(NotificationProvider):
                     badge="PAID IN FULL" if is_fully_paid else "PAYMENT RECEIVED",
                     badge_tone="success",
                     content=content,
-                    footer_note="Official automated payment confirmation from Akriti Diagnostics Center.",
+                    footer_note=f"Official automated payment confirmation from {lab_name}.",
                 )
 
             text_body = context.get("text_content") or (
@@ -731,7 +785,7 @@ class EmailProvider(NotificationProvider):
                 f"Total Paid to Date: ₹{self._value(context, 'paid_amount')}\n"
                 f"Remaining Balance: ₹{self._value(context, 'outstanding_amount')}\n"
                 f"Please find the updated invoice PDF attached.\n\n"
-                f"Accounts Department — Akriti Diagnostics Center"
+                f"Accounts Department — {lab_name}"
             )
 
         else:
@@ -773,7 +827,7 @@ class EmailProvider(NotificationProvider):
                     )
 
                 if event_type == "corporate_refund_initiated":
-                    default_subj = f"Corporate Refund Initiated — Invoice {raw_inv} | AKRITI DIAGNOSTICS CENTER"
+                    default_subj = f"Corporate Refund Initiated — Invoice {raw_inv} | {lab_name.upper()}"
                     banner_bg, banner_bd, banner_fg = c["warning_bg"], c["warning_border"], c["warning"]
                     banner_label = "Refund Initiated"
                     badge_txt, badge_tone = "REFUND INITIATED", "warning"
@@ -801,7 +855,7 @@ class EmailProvider(NotificationProvider):
                     )
                     preheader = f"Corporate refund of ₹{raw_ref_amt} initiated for Invoice {raw_inv}."
                 elif event_type == "corporate_refund_success":
-                    default_subj = f"Corporate Refund Successful — Invoice {raw_inv} | AKRITI DIAGNOSTICS CENTER"
+                    default_subj = f"Corporate Refund Successful — Invoice {raw_inv} | {lab_name.upper()}"
                     banner_bg, banner_bd, banner_fg = c["success_bg"], c["success_border"], c["success"]
                     banner_label = "Refund Completed"
                     badge_txt, badge_tone = "REFUND SUCCESSFUL", "success"
@@ -831,7 +885,7 @@ class EmailProvider(NotificationProvider):
                     )
                     preheader = f"Corporate refund of ₹{raw_ref_amt} completed for Invoice {raw_inv}."
                 else:
-                    default_subj = f"Corporate Refund Update — Invoice {raw_inv} | AKRITI DIAGNOSTICS CENTER"
+                    default_subj = f"Corporate Refund Update — Invoice {raw_inv} | {lab_name.upper()}"
                     banner_bg, banner_bd, banner_fg = c["danger_bg"], c["danger_border"], c["danger"]
                     banner_label = f"Refund {ref_status_esc or 'FAILED'}"
                     badge_txt, badge_tone = "REFUND FAILED", "danger"
@@ -880,7 +934,7 @@ class EmailProvider(NotificationProvider):
                         badge=badge_txt,
                         badge_tone=badge_tone,
                         content=content,
-                        footer_note="Official automated refund notification from Akriti Diagnostics Center.",
+                        footer_note=f"Official automated refund notification from {lab_name}.",
                     )
                 text_body = context.get("text_content") or (
                     f"Dear {raw_comp},\n\n{hero_title} for Invoice {raw_inv} — ₹{raw_ref_amt}.\n"
@@ -889,12 +943,12 @@ class EmailProvider(NotificationProvider):
                 )
             else:
                 # Do not expose arbitrary context values in generic notification emails.
-                subject = "A notification from Akriti Diagnostics"
+                subject = f"A notification from {lab_name}"
                 content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Hello {name},</p>
-<p style="margin:0;color:{c['body']};">You have received a notification from Akriti Diagnostics Center. If action is needed, sign in through your usual trusted application entry point.</p>'''
-                text_body = f"Hello {raw_name},\n\nYou have received a notification from Akriti Diagnostics Center. If action is needed, sign in through your usual trusted application entry point."
+<p style="margin:0;color:{c['body']};">You have received a notification from {lab_name_html}. If action is needed, sign in through your usual trusted application entry point.</p>'''
+                text_body = f"Hello {raw_name},\n\nYou have received a notification from {lab_name}. If action is needed, sign in through your usual trusted application entry point."
                 html_body = self._layout(
-                    preheader="A notification from Akriti Diagnostics Center.",
+                    preheader=f"A notification from {lab_name}.",
                     title="You have a notification",
                     subtitle="System alert",
                     badge="NOTICE",
@@ -902,7 +956,7 @@ class EmailProvider(NotificationProvider):
                     content=content,
                 )
 
-        text_body = text_body.rstrip() + "\n\nThis is an automated message from Akriti Diagnostics Center.\nDO NOT REPLY TO THIS EMAIL."
+        text_body = text_body.rstrip() + f"\n\nThis is an automated message from {lab_name}.\nDO NOT REPLY TO THIS EMAIL."
         return subject, html_body, text_body
 
     def send(self, event_type: str, recipient_email: str, context: Dict[str, Any]) -> bool:
@@ -974,7 +1028,7 @@ class EmailProvider(NotificationProvider):
 
             payload = {
                 "sender": {
-                    "name": settings.MAIL_FROM_NAME,
+                    "name": self._lab_brand()[0] or settings.MAIL_FROM_NAME,
                     "email": settings.MAIL_FROM
                 },
                 "to": [
@@ -1072,8 +1126,8 @@ class WhatsAppProvider(NotificationProvider):
         return mapping.get(raw, raw.replace("_", " ").title() if raw else "Updated")
 
     def _build_whatsapp_message(self, event_type: str, context: Dict[str, Any]) -> str:
-        from backend.app.config import settings
-        lab_name = settings.LAB_NAME or "Akriti Diagnostics Center"
+        from backend.app.core.lab_settings import get_effective_lab_settings
+        lab_name = get_effective_lab_settings().get("lab_name") or settings.LAB_NAME or "Akriti Diagnostics Center"
         patient_name = context.get("patient_name", "Patient")
         patient_code = context.get("patient_code", "")
         clean_mobile = "".join(filter(str.isdigit, str(context.get("mobile", ""))))

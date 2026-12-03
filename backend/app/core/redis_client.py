@@ -47,12 +47,14 @@ def get_redis():
 
             import redis
 
+            from backend.app.config import settings as _settings
+            pool_max_conn = max(64, int(getattr(_settings, "REDIS_MAX_CONNECTIONS", 512)))
             kwargs = {
                 "decode_responses": True,
                 "socket_connect_timeout": 3.0,
                 "socket_timeout": 5.0,
                 "health_check_interval": 30,
-                "max_connections": 128,
+                "max_connections": pool_max_conn,
                 "timeout": 5.0,
             }
 

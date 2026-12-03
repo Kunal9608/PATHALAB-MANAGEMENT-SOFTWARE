@@ -1,11 +1,17 @@
 """Finance router — expenses, revenue, profit/loss, dashboard."""
-from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi import APIRouter, Depends, Query, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 from datetime import date, datetime
 from typing import Optional
 
 from backend.app.core.db import get_db
-from backend.app.dependencies import get_current_user, require_admin
+from backend.app.core.scale_cache import lazy_db_session
+from backend.app.dependencies import (
+    get_current_user,
+    require_admin,
+    require_admin_stateless,
+    arequire_admin_stateless,
+)
 from backend.app.schemas.finance import ExpenseCreate
 from backend.app.services import finance_service
 
@@ -18,21 +24,28 @@ dashboard_router = APIRouter(prefix="/dashboard")
 
 # Dashboard
 @dashboard_router.get("/stats")
-def dashboard_stats(admin=Depends(require_admin), db: Session = Depends(get_db)):
-    return finance_service.get_dashboard_stats(db)
+async def dashboard_stats(
+    request: Request,
+    admin=Depends(arequire_admin_stateless),
+):
+    return await finance_service.aget_dashboard_stats_response(lambda: lazy_db_session(request))
 
 
 @finance_router.get("/dashboard")
-def finance_dashboard(admin=Depends(require_admin), db: Session = Depends(get_db)):
-    return finance_service.get_dashboard_stats(db)
+async def finance_dashboard(
+    request: Request,
+    admin=Depends(arequire_admin_stateless),
+):
+    return await finance_service.aget_dashboard_stats_response(lambda: lazy_db_session(request))
 
 
 # Revenue
 @revenue_router.get("/daily")
-def daily_revenue(
+async def daily_revenue(
+    request: Request,
     date_from: Optional[date] = Query(None), date_to: Optional[date] = Query(None),
     from_date: Optional[date] = Query(None, alias="from"), to_date: Optional[date] = Query(None, alias="to"),
-    admin=Depends(require_admin), db: Session = Depends(get_db)
+    admin=Depends(arequire_admin_stateless),
 ):
     f = date_from or from_date
     t = date_to or to_date
@@ -42,22 +55,24 @@ def daily_revenue(
         f = t.replace(day=1)
     if f > t:
         raise HTTPException(status_code=400, detail="'from' date must be before or equal to 'to' date")
-    return finance_service.get_daily_revenue(db, f, t)
+    return await finance_service.aget_daily_revenue_response(lambda: lazy_db_session(request), f, t)
 
 
 @revenue_router.get("/monthly")
-def monthly_revenue(
+async def monthly_revenue(
+    request: Request,
     year: int = Query(default=datetime.now().year),
-    admin=Depends(require_admin), db: Session = Depends(get_db)
+    admin=Depends(arequire_admin_stateless),
 ):
-    return finance_service.get_monthly_revenue(db, year)
+    return await finance_service.aget_monthly_revenue_response(lambda: lazy_db_session(request), year)
 
 
 @revenue_router.get("/payment-split")
-def payment_split(
+async def payment_split(
+    request: Request,
     date_from: Optional[date] = Query(None), date_to: Optional[date] = Query(None),
     from_date: Optional[date] = Query(None, alias="from"), to_date: Optional[date] = Query(None, alias="to"),
-    admin=Depends(require_admin), db: Session = Depends(get_db)
+    admin=Depends(arequire_admin_stateless),
 ):
     f = date_from or from_date
     t = date_to or to_date
@@ -67,7 +82,7 @@ def payment_split(
         f = t.replace(day=1)
     if f > t:
         raise HTTPException(status_code=400, detail="'from' date must be before or equal to 'to' date")
-    return finance_service.get_payment_split(db, f, t)
+    return await finance_service.aget_payment_split_response(lambda: lazy_db_session(request), f, t)
 
 
 # Expenses
@@ -90,10 +105,11 @@ def list_expenses(
 
 
 @finance_router.get("/profit-loss")
-def profit_loss(
+async def profit_loss(
+    request: Request,
     date_from: Optional[date] = Query(None), date_to: Optional[date] = Query(None),
     from_date: Optional[date] = Query(None, alias="from"), to_date: Optional[date] = Query(None, alias="to"),
-    admin=Depends(require_admin), db: Session = Depends(get_db)
+    admin=Depends(arequire_admin_stateless),
 ):
     f = date_from or from_date
     t = date_to or to_date
@@ -103,7 +119,7 @@ def profit_loss(
         f = t.replace(day=1)
     if f > t:
         raise HTTPException(status_code=400, detail="'from' date must be before or equal to 'to' date")
-    return finance_service.get_profit_loss(db, f, t)
+    return await finance_service.aget_profit_loss_response(lambda: lazy_db_session(request), f, t)
 
 
 router.include_router(finance_router)

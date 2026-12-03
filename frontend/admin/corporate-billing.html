@@ -1789,7 +1789,9 @@
     document.getElementById('wiz-tax-type').value = sourceInvoice?.tax_type || 'gst_split';
     document.getElementById('wiz-addl-charges').value = sourceInvoice?.additional_charges != null ? Number(sourceInvoice.additional_charges).toFixed(2) : '0.00';
     document.getElementById('wiz-addl-desc').value = sourceInvoice?.additional_charges_description || '';
-    document.getElementById('wiz-notes').value = sourceInvoice?.notes || 'Payment due within 30 days via NEFT/RTGS to Akriti Diagnostics Center.';
+    const cachedLab = await (window.Shell?.getLabSettings ? window.Shell.getLabSettings() : Promise.resolve({}));
+    const wizLabName = (cachedLab && cachedLab.lab_name) || 'Akriti Diagnostics Center';
+    document.getElementById('wiz-notes').value = sourceInvoice?.notes || `Payment due within 30 days via NEFT/RTGS to ${wizLabName}.`;
 
     // Clear line items and add existing or default 2 rows
     document.getElementById('wiz-items-container').innerHTML = '';
@@ -2124,8 +2126,21 @@
     document.getElementById('view-download-pdf-btn').onclick = () => downloadInvoicePDF(invoiceId);
 
     try {
-      const inv = await API.get(`/api/v1/corporate-billing/invoices/${invoiceId}`);
+      const [inv, labCfg] = await Promise.all([
+        API.get(`/api/v1/corporate-billing/invoices/${invoiceId}`),
+        window.Shell?.getLabSettings ? window.Shell.getLabSettings() : API.get('/api/v1/settings/lab', { silent: true }).catch(() => ({})),
+      ]);
       if (!inv) throw new Error('Invoice not found');
+
+      const labInfo = labCfg || {};
+      const invLabName = labInfo.lab_name || 'AKRITI DIAGNOSTICS CENTER';
+      const invLabAddr = labInfo.lab_address || '';
+      const invLabPhone = labInfo.lab_phone || '';
+      const invLabGstin = labInfo.lab_gstin || '';
+      const invLabUpi = labInfo.lab_upi_vpa || '';
+      const invMetaParts = [];
+      if (invLabPhone) invMetaParts.push(`Ph: ${invLabPhone}`);
+      if (invLabGstin) invMetaParts.push(`GSTIN: ${invLabGstin}`);
 
       const invNum = inv.invoice_number || 'DRAFT INVOICE';
       document.getElementById('view-modal-title').textContent = `Invoice ${invNum}`;
@@ -2225,10 +2240,10 @@
           ${refundNoticeBanner}
           <div class="inv-hero">
             <div>
-              <h2 class="inv-brand-name">AKRITI DIAGNOSTICS CENTER</h2>
+              <h2 class="inv-brand-name">${escapeHtml(invLabName.toUpperCase())}</h2>
               <div class="inv-brand-sub">
-                Near Pushpanjali Motors, Pirpaindi Road, Godda, Jharkhand - 814133<br>
-                Ph: +91-9934527801 · accounts@akritidc.in · GSTIN: 07AAAAA0000A1Z5
+                ${invLabAddr ? `${escapeHtml(invLabAddr)}<br>` : ''}
+                ${invMetaParts.length ? escapeHtml(invMetaParts.join(' · ')) : ''}
               </div>
             </div>
             <div class="inv-hero-right">
@@ -2307,12 +2322,11 @@
               </div>
               <div class="inv-info-box">
                 <strong>Bank &amp; Payment Settlement Details:</strong><br>
-                HDFC Bank Ltd. · A/C: <span class="font-mono">50200012345678</span> · IFSC: <span class="font-mono">HDFC0001234</span><br>
-                UPI VPA: <span class="font-mono">akritidc@upi</span>
+                HDFC Bank Ltd. · A/C: <span class="font-mono">50200012345678</span> · IFSC: <span class="font-mono">HDFC0001234</span>${invLabUpi ? `<br>UPI VPA: <span class="font-mono">${escapeHtml(invLabUpi)}</span>` : ''}
               </div>
               <div class="inv-info-box">
                 <strong>Notes &amp; Terms:</strong><br>
-                <span>${escapeHtml(inv.notes || inv.terms_and_conditions || 'Payment due within 30 days via NEFT/RTGS to Akriti Diagnostics Center.')}</span>
+                <span>${escapeHtml(inv.notes || inv.terms_and_conditions || `Payment due within 30 days via NEFT/RTGS to ${invLabName}.`)}</span>
               </div>
               ${paymentsHtml}
             </div>
@@ -2340,7 +2354,7 @@
 
           <div class="inv-computer-note">
             <div class="inv-computer-note-title">This is a Computer-Generated Bill</div>
-            <div>Electronically generated official commercial tax invoice by Akriti Diagnostics Center. No physical signature or stamp is required.</div>
+            <div>Electronically generated official commercial tax invoice by ${escapeHtml(invLabName)}. No physical signature or stamp is required.</div>
           </div>
         </div>
       `;

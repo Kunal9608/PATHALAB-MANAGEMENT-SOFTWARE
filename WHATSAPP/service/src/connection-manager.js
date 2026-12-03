@@ -48,6 +48,9 @@ console.error = (...args) => {
   _origConsoleError.apply(console, args);
 };
 
+const FALLBACK_WA_VERSION = [2, 3000, 1057137051];
+const WA_VERSION_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+
 class ConnectionManager {
   constructor() {
     this.sock = null;
@@ -61,8 +64,15 @@ class ConnectionManager {
     this.lastDisconnectedAt = null;
     this.lastError = null;
     this.isConnecting = false;
+    this.connectingSince = 0;
     this.reconnectAttempts = 0;
     this.maxReconnectAttempts = 5;
+    this.reconnectTimer = null;
+    this._connSeq = 0;
+    this._cachedWaVersion = null;
+    this._cachedWaVersionAt = 0;
+    this._preferBaileysVersion = false;
+    this._firstQrWaiters = [];
 
     // Ensure session directory exists
     if (!fs.existsSync(config.sessionPath)) {
@@ -79,18 +89,19 @@ class ConnectionManager {
       lastConnectedAt: this.lastConnectedAt,
       lastDisconnectedAt: this.lastDisconnectedAt,
       lastError: this.lastError ? this.lastError.message || String(this.lastError) : null,
-      hasSavedSession: this._hasSavedSession()
+      hasSavedSession: this._hasRegisteredSession()
     };
   }
 
   getQr() {
-    const isExpired = this.qrExpiresAt && Date.now() > this.qrExpiresAt;
+    const isExpired = Boolean(this.qrExpiresAt && Date.now() > this.qrExpiresAt);
     return {
       status: this.status,
       qr: isExpired ? null : this.qrDataUrl,
       generatedAt: this.qrGeneratedAt,
       expiresAt: this.qrExpiresAt,
-      isExpired: Boolean(isExpired)
+      isExpired,
+      error: this.lastError ? this.lastError.message || String(this.lastError) : null
     };
   }
 
@@ -104,50 +115,182 @@ class ConnectionManager {
     }
   }
 
+  _hasRegisteredSession() {
+    try {
+      const credsFile = path.join(config.sessionPath, 'creds.json');
+      if (!fs.existsSync(credsFile)) return false;
+      const raw = fs.readFileSync(credsFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && (parsed.registered === true || (parsed.me && parsed.me.id)));
+    } catch {
+      return false;
+    }
+  }
+
+  _clearReconnectTimer() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  _resolveFirstQrWaiters(result) {
+    if (!this._firstQrWaiters.length) return;
+    const waiters = this._firstQrWaiters.splice(0, this._firstQrWaiters.length);
+    for (const resolve of waiters) {
+      try { resolve(result); } catch {}
+    }
+  }
+
+  _waitForInitialQr(timeoutMs = 3800) {
+    if (this.status === 'connected') {
+      return Promise.resolve({ success: true, status: 'connected', message: 'Already connected' });
+    }
+    if (this.status === 'qr_ready' && this.qrDataUrl && this.qrExpiresAt && this.qrExpiresAt > Date.now() + 5000) {
+      return Promise.resolve({
+        success: true,
+        status: 'qr_ready',
+        qr: this.qrDataUrl,
+        message: 'QR code ready'
+      });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (payload) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(payload);
+      };
+      this._firstQrWaiters.push(done);
+      const timer = setTimeout(() => {
+        const idx = this._firstQrWaiters.indexOf(done);
+        if (idx !== -1) this._firstQrWaiters.splice(idx, 1);
+        done({
+          success: true,
+          status: this.status,
+          qr: (this.status === 'qr_ready' && this.qrDataUrl && (!this.qrExpiresAt || this.qrExpiresAt > Date.now())) ? this.qrDataUrl : null,
+          message: this.status === 'qr_ready' ? 'QR code ready' : 'Connection initialization triggered'
+        });
+      }, timeoutMs);
+    });
+  }
+
   async initialize(autoRestore = true) {
-    if (this._hasSavedSession() && autoRestore) {
-      console.log('[WhatsApp] Found existing session, restoring connection...');
+    // Pre-warm live WhatsApp Web version in background so Admin QR /connect resolves in 0ms
+    this._resolveWaVersion().catch(() => {});
+    if (this._hasRegisteredSession() && autoRestore) {
+      console.log('[WhatsApp] Found existing registered session, restoring connection...');
       await this.connect({ isReconnect: false });
     } else {
+      if (this._hasSavedSession() && !this._hasRegisteredSession()) {
+        console.log('[WhatsApp] Cleaning incomplete unlinked session artifacts from previous run...');
+        this._cleanSession();
+      }
       console.log('[WhatsApp] Ready. No active session. Awaiting Admin connect request.');
     }
   }
 
   async _resolveWaVersion() {
-    if (typeof fetchLatestWaWebVersion === 'function') {
+    if (this._cachedWaVersion && (Date.now() - this._cachedWaVersionAt) < WA_VERSION_CACHE_TTL_MS) {
+      return this._cachedWaVersion;
+    }
+
+    const withDeadline = (promise, ms) => Promise.race([
+      promise,
+      new Promise((resolve) => setTimeout(() => resolve(null), ms))
+    ]);
+
+    const tryWaWeb = async () => {
+      if (typeof fetchLatestWaWebVersion !== 'function') return null;
       try {
-        const waInfo = await fetchLatestWaWebVersion({});
-        if (waInfo && Array.isArray(waInfo.version) && waInfo.version.length === 3) {
+        const opts = { timeout: 3500 };
+        if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+          opts.signal = AbortSignal.timeout(3500);
+        }
+        const waInfo = await withDeadline(fetchLatestWaWebVersion(opts), 3800);
+        if (waInfo && waInfo.isLatest === true && !waInfo.error && Array.isArray(waInfo.version) && waInfo.version.length === 3) {
           return waInfo.version;
+        }
+        if (waInfo && waInfo.error) {
+          console.warn('[WhatsApp] fetchLatestWaWebVersion non-latest fallback:', waInfo.error.message || waInfo.error);
         }
       } catch (err) {
         console.warn('[WhatsApp] fetchLatestWaWebVersion failed:', err.message);
       }
-    }
-    try {
-      const vInfo = await fetchLatestBaileysVersion();
-      if (vInfo && Array.isArray(vInfo.version) && vInfo.version.length === 3) {
-        return vInfo.version;
+      return null;
+    };
+
+    const tryBaileys = async () => {
+      if (typeof fetchLatestBaileysVersion !== 'function') return null;
+      try {
+        const opts = { timeout: 3500 };
+        if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+          opts.signal = AbortSignal.timeout(3500);
+        }
+        const vInfo = await withDeadline(fetchLatestBaileysVersion(opts), 3800);
+        if (vInfo && vInfo.isLatest === true && !vInfo.error && Array.isArray(vInfo.version) && vInfo.version.length === 3) {
+          return vInfo.version;
+        }
+      } catch (verErr) {
+        console.warn('[WhatsApp] fetchLatestBaileysVersion failed:', verErr.message);
       }
-    } catch (verErr) {
-      console.warn('[WhatsApp] fetchLatestBaileysVersion failed:', verErr.message);
+      return null;
+    };
+
+    // Resolve WaWeb and Baileys version sources in parallel so cloud blocks/slowness never stall /connect
+    const [waWebVer, baileysVer] = await Promise.all([tryWaWeb(), tryBaileys()]);
+    const resolved = this._preferBaileysVersion ? (baileysVer || waWebVer) : (waWebVer || baileysVer);
+    if (resolved) {
+      this._cachedWaVersion = resolved;
+      this._cachedWaVersionAt = Date.now();
+      return resolved;
     }
-    return undefined;
+
+    console.warn(`[WhatsApp] Using verified fallback WA Web version ${FALLBACK_WA_VERSION.join('.')}`);
+    return FALLBACK_WA_VERSION;
   }
 
-  async connect({ isReconnect = false } = {}) {
+  async connect({ isReconnect = false, force = false } = {}) {
     if (this.status === 'connected') {
       return { success: true, status: 'connected', message: 'Already connected' };
     }
-    if (this.isConnecting) {
-      return { success: true, status: this.status, message: 'Connection already in progress' };
+
+    // Return unexpired QR immediately when one is already active and valid
+    if (
+      !isReconnect &&
+      this.status === 'qr_ready' &&
+      this.qrDataUrl &&
+      this.qrExpiresAt &&
+      this.qrExpiresAt > Date.now() + 10000
+    ) {
+      return { success: true, status: 'qr_ready', qr: this.qrDataUrl, message: 'QR code ready' };
     }
+
+    const staleInFlight = this.isConnecting && this.connectingSince && (Date.now() - this.connectingSince > 15000);
+    if (this.isConnecting && !force && !staleInFlight) {
+      return isReconnect
+        ? { success: true, status: this.status, message: 'Connection already in progress' }
+        : await this._waitForInitialQr(3500);
+    }
+
+    this._clearReconnectTimer();
 
     if (!isReconnect) {
       this.reconnectAttempts = 0;
+      this.qrDataUrl = null;
+      this.qrRaw = null;
+      this.qrGeneratedAt = null;
+      this.qrExpiresAt = null;
+      // Do not keep broken/unlinked creds.json when Admin explicitly triggers a fresh QR pairing
+      if (this._hasSavedSession() && !this._hasRegisteredSession()) {
+        this._cleanSession();
+      }
     }
 
+    const seq = ++this._connSeq;
     this.isConnecting = true;
+    this.connectingSince = Date.now();
     this.status = 'connecting';
     this.lastError = null;
 
@@ -160,8 +303,11 @@ class ConnectionManager {
 
       const { state, saveCreds } = await useMultiFileAuthState(config.sessionPath);
       const version = await this._resolveWaVersion();
+      if (seq !== this._connSeq) {
+        return { success: true, status: this.status, message: 'Superseded by newer connection request' };
+      }
 
-      this.sock = makeWASocket({
+      const sock = makeWASocket({
         version,
         logger,
         printQRInTerminal: false,
@@ -171,16 +317,18 @@ class ConnectionManager {
         markOnlineOnConnect: false,
         shouldSyncHistoryMessage: () => false,
         getMessage: async () => undefined,
-        connectTimeoutMs: config.messageTimeoutMs,
+        connectTimeoutMs: Math.max(config.messageTimeoutMs, 20000),
         keepAliveIntervalMs: 25000,
-        defaultQueryTimeoutMs: config.messageTimeoutMs
+        defaultQueryTimeoutMs: Math.max(config.messageTimeoutMs, 20000)
       });
+      this.sock = sock;
 
       // Bind credentials update
-      this.sock.ev.on('creds.update', saveCreds);
+      sock.ev.on('creds.update', saveCreds);
 
       // Bind connection update
-      this.sock.ev.on('connection.update', async (update) => {
+      sock.ev.on('connection.update', async (update) => {
+        if (seq !== this._connSeq) return;
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
@@ -194,9 +342,17 @@ class ConnectionManager {
             this.qrGeneratedAt = new Date().toISOString();
             this.qrExpiresAt = Date.now() + 60000; // QR valid for 60 seconds
             this.status = 'qr_ready';
+            this.isConnecting = false;
             this.reconnectAttempts = 0;
+            this.lastError = null;
             console.log('[WhatsApp] New QR code generated. Available securely in Admin Settings UI.');
-            if (process.env.NODE_ENV !== 'production') {
+            this._resolveFirstQrWaiters({
+              success: true,
+              status: 'qr_ready',
+              qr: this.qrDataUrl,
+              message: 'QR code ready'
+            });
+            if (process.env.NODE_ENV !== 'production' && process.stdout && process.stdout.isTTY) {
               try {
                 const terminalQR = await QRCode.toString(qr, { type: 'terminal', small: true });
                 console.log(terminalQR);
@@ -209,41 +365,82 @@ class ConnectionManager {
 
         if (connection === 'close') {
           this.isConnecting = false;
-          this.status = 'disconnected';
-          this.lastDisconnectedAt = new Date().toISOString();
           const statusCode = lastDisconnect?.error?.output?.statusCode;
           const isReplaced = statusCode === DisconnectReason.connectionReplaced || statusCode === 440;
           const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
-          const shouldReconnect = !isLoggedOut && !isReplaced;
+          const isRestartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515;
+          const isRegistered = this._hasRegisteredSession();
 
-          this.lastError = lastDisconnect?.error || 'Connection closed';
+          if (statusCode === 405) {
+            this._cachedWaVersion = null;
+            this._cachedWaVersionAt = 0;
+            this._preferBaileysVersion = !this._preferBaileysVersion;
+          }
+
+          if (!isRegistered && (statusCode === 405 || isLoggedOut || statusCode === 408 || statusCode === 428 || statusCode === 500)) {
+            this._cleanSession();
+          }
+
+          const shouldReconnect = !isLoggedOut && !isReplaced;
+          this.lastDisconnectedAt = new Date().toISOString();
+          this.lastError = lastDisconnect?.error || (statusCode ? `Connection closed (${statusCode})` : 'Connection closed');
+
+          if (isRestartRequired && isRegistered) {
+            // Post-QR pairing handshake requires immediate socket restart while keeping UI in connecting state
+            this.status = 'connecting';
+            console.log('[WhatsApp] Pairing complete — restarting socket (Reason 515) immediately...');
+            this._clearReconnectTimer();
+            this.reconnectTimer = setTimeout(() => this.connect({ isReconnect: true }), 150);
+            return;
+          }
+
+          this.status = 'disconnected';
+          this.qrDataUrl = null;
+          this.qrRaw = null;
+          this.qrExpiresAt = null;
           console.log(`[WhatsApp] Connection closed. Reason: ${statusCode}, Reconnect: ${shouldReconnect}`);
 
           if (isLoggedOut) {
             console.log('[WhatsApp] Session logged out by device. Cleaning session credentials...');
             this._cleanSession();
+            this._resolveFirstQrWaiters({
+              success: false,
+              status: 'disconnected',
+              error: 'WhatsApp session logged out. Please try connecting again.'
+            });
           } else if (isReplaced) {
             console.log('[WhatsApp] Connection replaced by another session/process (Reason 440). Halting auto-reconnect to prevent duplicate session collision.');
+            this._resolveFirstQrWaiters({
+              success: false,
+              status: 'disconnected',
+              error: 'Connection replaced by another active WhatsApp session.'
+            });
           } else if (shouldReconnect && this.reconnectAttempts < this.maxReconnectAttempts) {
-            if (statusCode === 405 && !this.connectedUser && this._hasSavedSession()) {
-              console.log('[WhatsApp] Clearing stale unlinked session credentials after 405...');
-              this._cleanSession();
-            }
             this.reconnectAttempts++;
-            const backoffMs = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 15000);
+            const backoffMs = statusCode === 405 && this.reconnectAttempts <= 2
+              ? 400
+              : Math.min(1000 * Math.pow(2, this.reconnectAttempts - 1), 12000);
             console.log(`[WhatsApp] Reconnecting in ${backoffMs / 1000}s (Attempt ${this.reconnectAttempts})...`);
-            setTimeout(() => this.connect({ isReconnect: true }), backoffMs);
+            this._clearReconnectTimer();
+            this.reconnectTimer = setTimeout(() => this.connect({ isReconnect: true }), backoffMs);
+          } else {
+            this._resolveFirstQrWaiters({
+              success: false,
+              status: 'disconnected',
+              error: `Unable to establish WhatsApp QR handshake (${statusCode || 'network error'}).`
+            });
           }
         } else if (connection === 'open') {
           this.isConnecting = false;
           this.status = 'connected';
           this.reconnectAttempts = 0;
           this.lastConnectedAt = new Date().toISOString();
+          this.lastError = null;
           this.qrDataUrl = null;
           this.qrRaw = null;
           this.qrExpiresAt = null;
 
-          const me = this.sock.user;
+          const me = sock.user;
           const phone = me?.id ? me.id.split(':')[0].split('@')[0] : 'Unknown';
           this.connectedUser = {
             id: me?.id || null,
@@ -251,32 +448,46 @@ class ConnectionManager {
             name: me?.name || 'Akriti Diagnostics WhatsApp'
           };
           console.log(`[WhatsApp] Connection opened successfully! Connected as: +${phone}`);
+          this._resolveFirstQrWaiters({
+            success: true,
+            status: 'connected',
+            message: 'WhatsApp connected'
+          });
         }
       });
 
-      return {
-        success: true,
-        status: this.status,
-        message: 'Connection initialization triggered'
-      };
+      if (isReconnect) {
+        return {
+          success: true,
+          status: this.status,
+          message: 'Connection initialization triggered'
+        };
+      }
+
+      // Wait briefly so Admin UI normally receives the generated QR on the very first click
+      return await this._waitForInitialQr(2500);
     } catch (err) {
       this.isConnecting = false;
       this.status = 'disconnected';
       this.lastError = err;
       console.error('[WhatsApp] Connection error:', err.message);
+      this._resolveFirstQrWaiters({ success: false, status: 'disconnected', error: err.message });
       return { success: false, error: err.message };
     }
   }
 
   async disconnect() {
+    this._connSeq++;
+    this._clearReconnectTimer();
+    this._resolveFirstQrWaiters({ success: false, status: 'disconnected', error: 'Cancelled' });
+    this.isConnecting = false;
     try {
       if (this.sock) {
-        try {
-          await this.sock.logout();
-        } catch {}
-        try {
-          this.sock.end(undefined);
-        } catch {}
+        try { this.sock.ev.removeAllListeners(); } catch {}
+        if (this.status === 'connected') {
+          try { await this.sock.logout(); } catch {}
+        }
+        try { this.sock.end(undefined); } catch {}
       }
     } finally {
       this.sock = null;
@@ -284,6 +495,8 @@ class ConnectionManager {
       this.connectedUser = null;
       this.qrDataUrl = null;
       this.qrRaw = null;
+      this.qrGeneratedAt = null;
+      this.qrExpiresAt = null;
       this.lastDisconnectedAt = new Date().toISOString();
       this._cleanSession();
       console.log('[WhatsApp] Logged out and session cleared.');

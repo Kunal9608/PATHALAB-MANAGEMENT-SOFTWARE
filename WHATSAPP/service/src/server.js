@@ -63,7 +63,7 @@ app.get('/status', (req, res) => {
 // ── Connect Endpoint (Admin-triggered) ───────────────────────────────────────
 app.post('/connect', async (req, res) => {
   try {
-    const result = await connectionManager.connect();
+    const result = await connectionManager.connect({ force: Boolean(req.body && req.body.force) });
     res.json(result);
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

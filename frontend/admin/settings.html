@@ -429,17 +429,34 @@
       text-align: center;
     }
     .wa-qr-img-wrap {
-      display: inline-block;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 244px;
+      height: 244px;
       background: #ffffff;
       padding: 12px;
       border-radius: 10px;
       box-shadow: var(--shadow-md);
       margin-bottom: 14px;
+      color: #475569;
     }
     .wa-qr-img-wrap img {
       outline: 1px solid rgba(0, 0, 0, 0.1);
       outline-offset: -1px;
       border-radius: 4px;
+    }
+    .wa-qr-loading-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 220px;
+      height: 220px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #64748B;
     }
 
     /* ── Active Sessions ─────────────────────────────────────────────────── */
@@ -853,11 +870,15 @@
               <div class="fw-600 text-sm" style="color:var(--color-primary);margin-bottom:4px">Scan QR Code with WhatsApp</div>
               <div class="text-xs text-muted" style="margin-bottom:16px">Open WhatsApp on your phone &rarr; Settings / Linked Devices &rarr; Link a Device</div>
               <div class="wa-qr-img-wrap">
-                <img id="wa-qr-image" src="" alt="WhatsApp QR Code" style="width:220px;height:220px;display:block">
+                <div id="wa-qr-loading" class="wa-qr-loading-placeholder">
+                  <span class="spinner" style="width:24px;height:24px;border-width:2.5px"></span>
+                  <span>Generating QR code…</span>
+                </div>
+                <img id="wa-qr-image" alt="WhatsApp QR Code" style="width:220px;height:220px;display:none">
               </div>
               <div class="text-xs text-muted" id="wa-qr-status">
                 <span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>
-                Waiting for scan... QR refreshes automatically.
+                Generating WhatsApp QR code...
               </div>
               <div style="margin-top:14px">
                 <button type="button" class="btn btn-sm btn-ghost" id="wa-cancel-qr-btn">Cancel</button>
@@ -1249,7 +1270,7 @@
       setBadge(cardBadge, 'Connected', 'rgba(16, 185, 129, 0.15)', 'var(--color-success, #10B981)', '1px solid rgba(16, 185, 129, 0.35)');
       if (heroWaText) heroWaText.textContent = 'WhatsApp: Connected';
       if (heroWaDot) heroWaDot.className = 'status-dot status-dot--ok';
-    } else if (status === 'connecting') {
+    } else if (status === 'connecting' || status === 'qr_ready') {
       setBadge(provBadge, 'Scan QR', 'rgba(245, 158, 11, 0.15)', 'var(--color-warning, #F59E0B)', '1px solid rgba(245, 158, 11, 0.35)');
       setBadge(cardBadge, 'Scan QR', 'rgba(245, 158, 11, 0.15)', 'var(--color-warning, #F59E0B)', '1px solid rgba(245, 158, 11, 0.35)');
       if (heroWaText) heroWaText.textContent = 'WhatsApp: Scan QR';
@@ -1262,6 +1283,24 @@
     }
   }
 
+  function setQrVisualState(qrDataUrl) {
+    const qrImg = document.getElementById('wa-qr-image');
+    const qrLoading = document.getElementById('wa-qr-loading');
+    if (qrDataUrl && typeof qrDataUrl === 'string' && qrDataUrl.startsWith('data:image/')) {
+      if (qrImg) {
+        qrImg.src = qrDataUrl;
+        qrImg.style.display = 'block';
+      }
+      if (qrLoading) qrLoading.style.display = 'none';
+    } else {
+      if (qrImg) {
+        qrImg.removeAttribute('src');
+        qrImg.style.display = 'none';
+      }
+      if (qrLoading) qrLoading.style.display = 'flex';
+    }
+  }
+
   function stopWAPolling() {
     if (waPollTimer) {
       clearInterval(waPollTimer);
@@ -1269,9 +1308,9 @@
     }
   }
 
-  async function loadWhatsAppStatus() {
+  async function loadWhatsAppStatus({ suppressQrAutoOpen = false } = {}) {
     try {
-      const res = await API.get('/api/v1/whatsapp/status');
+      const res = await API.get('/api/v1/whatsapp/status', { cache: false, silent: true });
       const isOnline = !!res.service_online;
       const status = res.status || 'disconnected';
 
@@ -1288,6 +1327,7 @@
         if (offlineAlert) offlineAlert.style.display = 'block';
         if (connectedBanner) connectedBanner.style.display = 'none';
         if (qrBox) qrBox.style.display = 'none';
+        setQrVisualState(null);
         if (connectBtn) {
           connectBtn.style.display = 'inline-flex';
           connectBtn.disabled = false;
@@ -1304,6 +1344,7 @@
       if (status === 'connected') {
         if (connectedBanner) connectedBanner.style.display = 'block';
         if (qrBox) qrBox.style.display = 'none';
+        setQrVisualState(null);
         if (connectBtn) connectBtn.style.display = 'none';
         if (testBtn) testBtn.style.display = 'inline-flex';
         if (disconnectBtn) disconnectBtn.style.display = 'inline-flex';
@@ -1318,15 +1359,21 @@
           timeEl.textContent = `Connected since ${formatDateTime(res.connected_at)}`;
         }
         stopWAPolling();
-      } else if (status === 'connecting') {
+      } else if ((status === 'connecting' || status === 'qr_ready') && !suppressQrAutoOpen) {
         if (connectedBanner) connectedBanner.style.display = 'none';
         if (connectBtn) connectBtn.style.display = 'none';
         if (testBtn) testBtn.style.display = 'none';
         if (disconnectBtn) disconnectBtn.style.display = 'none';
         if (qrBox) qrBox.style.display = 'block';
+        if (!waPollTimer) {
+          pollWhatsAppQR();
+        }
       } else {
         if (connectedBanner) connectedBanner.style.display = 'none';
-        if (!waPollTimer && qrBox) qrBox.style.display = 'none';
+        if (!waPollTimer && qrBox) {
+          qrBox.style.display = 'none';
+          setQrVisualState(null);
+        }
         if (connectBtn) {
           connectBtn.style.display = 'inline-flex';
           connectBtn.disabled = false;
@@ -1345,7 +1392,10 @@
   async function pollWhatsAppQR() {
     stopWAPolling();
     const statusEl = document.getElementById('wa-qr-status');
+    const connectBtn = document.getElementById('wa-connect-btn');
     let pollAttempts = 0;
+    let disconnectedPolls = 0;
+    let errorPolls = 0;
     const MAX_ATTEMPTS = 48;
 
     async function checkQR() {
@@ -1357,13 +1407,32 @@
       if (pollAttempts > MAX_ATTEMPTS) {
         stopWAPolling();
         if (statusEl) {
-          statusEl.innerHTML = `<span style="color:#DC2626">QR code scan timed out. Click <strong>"Connect WhatsApp"</strong> to refresh.</span>`;
+          statusEl.innerHTML = `<span style="color:#DC2626">QR code scan timed out. Click <strong>"Connect WhatsApp to Send OTP"</strong> to refresh.</span>`;
+        }
+        if (connectBtn) {
+          connectBtn.style.display = 'inline-flex';
+          connectBtn.disabled = false;
+          connectBtn.textContent = 'Connect WhatsApp to Send OTP';
         }
         return;
       }
 
       try {
-        const qrData = await API.get('/api/v1/whatsapp/qr');
+        const qrData = await API.get('/api/v1/whatsapp/qr', { cache: false, silent: true });
+        errorPolls = 0;
+        if (qrData.success === false && qrData.error) {
+          stopWAPolling();
+          if (statusEl) {
+            statusEl.innerHTML = `<span style="color:#DC2626">${escapeHtml(qrData.error)}</span>`;
+          }
+          if (connectBtn) {
+            connectBtn.style.display = 'inline-flex';
+            connectBtn.disabled = false;
+            connectBtn.textContent = 'Retry Microservice';
+          }
+          return;
+        }
+
         if (qrData.status === 'connected') {
           stopWAPolling();
           Toast.show('WhatsApp connected successfully!', 'success');
@@ -1372,17 +1441,62 @@
         }
 
         if (qrData.qr) {
-          const qrImg = document.getElementById('wa-qr-image');
-          if (qrImg) qrImg.src = qrData.qr;
+          disconnectedPolls = 0;
+          setQrVisualState(qrData.qr);
+          updateWABadges('qr_ready', true);
           if (statusEl) {
             statusEl.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span> Waiting for phone scan... QR refreshes automatically.`;
           }
+          return;
         }
-      } catch (err) {}
+
+        if (qrData.status === 'disconnected') {
+          disconnectedPolls++;
+          if (disconnectedPolls >= 2) {
+            stopWAPolling();
+            setQrVisualState(null);
+            updateWABadges('disconnected', true);
+            const reasonText = qrData.error
+              ? escapeHtml(String(qrData.error))
+              : 'WhatsApp handshake closed before QR could load. Please click Connect WhatsApp to try again.';
+            if (statusEl) {
+              statusEl.innerHTML = `<span style="color:#DC2626">${reasonText}</span>`;
+            }
+            if (connectBtn) {
+              connectBtn.style.display = 'inline-flex';
+              connectBtn.disabled = false;
+              connectBtn.textContent = 'Connect WhatsApp to Send OTP';
+            }
+          }
+          return;
+        }
+
+        disconnectedPolls = 0;
+        setQrVisualState(null);
+        updateWABadges(qrData.status || 'connecting', true);
+        if (statusEl) {
+          statusEl.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span> Generating WhatsApp QR code...`;
+        }
+      } catch (err) {
+        errorPolls++;
+        if (errorPolls >= 3) {
+          stopWAPolling();
+          if (statusEl) {
+            statusEl.innerHTML = `<span style="color:#DC2626">${escapeHtml(err.message || 'Unable to fetch WhatsApp QR status.')}</span>`;
+          }
+          if (connectBtn) {
+            connectBtn.style.display = 'inline-flex';
+            connectBtn.disabled = false;
+            connectBtn.textContent = 'Connect WhatsApp to Send OTP';
+          }
+        }
+      }
     }
 
     await checkQR();
-    waPollTimer = setInterval(checkQR, 2500);
+    if (waPollTimer === null && pollAttempts <= MAX_ATTEMPTS && document.getElementById('wa-qr-box')?.style.display !== 'none') {
+      waPollTimer = setInterval(checkQR, 2200);
+    }
   }
 
   window.addEventListener('beforeunload', stopWAPolling);
@@ -1393,30 +1507,52 @@
       if (waConnectBtn.textContent.includes('Retry')) {
         waConnectBtn.disabled = true;
         waConnectBtn.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span> Checking status...`;
-        await loadWhatsAppStatus();
+        try {
+          await loadWhatsAppStatus();
+        } finally {
+          waConnectBtn.disabled = false;
+        }
         return;
       }
 
-      waConnectBtn.disabled = true;
-      waConnectBtn.innerHTML = `<span class="btn-loading-spinner"></span> Initializing QR...`;
+      stopWAPolling();
+      const qrBox = document.getElementById('wa-qr-box');
+      const statusEl = document.getElementById('wa-qr-status');
+      setQrVisualState(null);
+      if (statusEl) {
+        statusEl.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span> Generating WhatsApp QR code...`;
+      }
+      if (qrBox) {
+        qrBox.style.display = 'block';
+        qrBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      waConnectBtn.style.display = 'none';
+      updateWABadges('connecting', true);
+
       try {
         const res = await API.post('/api/v1/whatsapp/connect', {});
+        if (!res || res.success === false) {
+          throw new Error(res?.error || 'Failed to start WhatsApp connection');
+        }
         if (res.status === 'connected') {
           Toast.show('WhatsApp is already connected!', 'info');
           await loadWhatsAppStatus();
           return;
         }
-
-        const qrBox = document.getElementById('wa-qr-box');
-        if (qrBox) {
-          qrBox.style.display = 'block';
-          qrBox.scrollIntoView({ behavior: 'smooth' });
+        if (res.qr) {
+          setQrVisualState(res.qr);
+          updateWABadges('qr_ready', true);
+          if (statusEl) {
+            statusEl.innerHTML = `<span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:6px"></span> Waiting for phone scan... QR refreshes automatically.`;
+          }
         }
-        updateWABadges('connecting', true);
         pollWhatsAppQR();
       } catch (err) {
+        stopWAPolling();
+        if (qrBox) qrBox.style.display = 'none';
+        setQrVisualState(null);
         Toast.show(err.message || 'Failed to start WhatsApp connection', 'error');
-        await loadWhatsAppStatus();
+        await loadWhatsAppStatus({ suppressQrAutoOpen: true });
       } finally {
         waConnectBtn.disabled = false;
         waConnectBtn.textContent = 'Connect WhatsApp to Send OTP';
@@ -1428,9 +1564,10 @@
   if (waCancelQrBtn) {
     waCancelQrBtn.addEventListener('click', () => {
       stopWAPolling();
+      setQrVisualState(null);
       const qrBox = document.getElementById('wa-qr-box');
       if (qrBox) qrBox.style.display = 'none';
-      loadWhatsAppStatus();
+      loadWhatsAppStatus({ suppressQrAutoOpen: true });
     });
   }
 

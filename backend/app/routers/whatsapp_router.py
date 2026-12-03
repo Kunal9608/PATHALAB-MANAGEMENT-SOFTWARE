@@ -9,7 +9,7 @@ import hashlib
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 from pydantic import BaseModel, field_validator
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from backend.app.core.db import get_db
@@ -88,8 +88,9 @@ def _hash_otp(otp: str, mobile: str) -> str:
 # ── Admin WhatsApp Connection Endpoints ─────────────────────────────────────
 
 @router.get("/status")
-def get_whatsapp_status(admin: User = Depends(require_admin)):
+def get_whatsapp_status(response: Response, admin: User = Depends(require_admin)):
     """Admin only: Check WhatsApp service and connection status."""
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return whatsapp_service.get_status()
 
 
@@ -109,8 +110,9 @@ def connect_whatsapp(admin: User = Depends(require_admin), db: Session = Depends
 
 
 @router.get("/qr")
-def get_whatsapp_qr(admin: User = Depends(require_admin)):
+def get_whatsapp_qr(response: Response, admin: User = Depends(require_admin)):
     """Admin only: Retrieve active QR code data URL for scanning."""
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return whatsapp_service.get_qr()
 
 

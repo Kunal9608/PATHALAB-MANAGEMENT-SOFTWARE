@@ -34,12 +34,10 @@ class WhatsAppServiceClient:
         if self.service_url and self.service_url not in urls:
             urls.append(self.service_url)
         port = settings.WHATSAPP_SERVICE_PORT
-        for candidate in [
-            f"http://whatsapp:{port}",
-            f"http://host.docker.internal:{port}",
-            f"http://127.0.0.1:{port}",
-            f"http://localhost:{port}",
-        ]:
+        local_first = [f"http://127.0.0.1:{port}", f"http://localhost:{port}"]
+        docker_aliases = [f"http://whatsapp:{port}", f"http://host.docker.internal:{port}"]
+        ordered = (local_first + docker_aliases) if ("127.0.0.1" in self.service_url or "localhost" in self.service_url) else (docker_aliases + local_first)
+        for candidate in ordered:
             if candidate not in urls:
                 urls.append(candidate)
         return urls
@@ -93,22 +91,32 @@ class WhatsAppServiceClient:
             "message": "WhatsApp microservice is offline or unreachable"
         }
 
-    def connect(self) -> Dict[str, Any]:
+    def connect(self, force: bool = True) -> Dict[str, Any]:
         """Trigger connection initialization to generate a QR code."""
         if not settings.WHATSAPP_ENABLED:
             return {"success": False, "error": "WhatsApp integration is disabled in configuration"}
 
+        last_err = None
         for candidate in self._candidate_urls():
             try:
-                with httpx.Client(timeout=10.0) as client:
-                    resp = client.post(f"{candidate}/connect", headers=self._get_headers())
+                with httpx.Client(timeout=httpx.Timeout(10.0, connect=2.0)) as client:
+                    resp = client.post(
+                        f"{candidate}/connect",
+                        json={"force": force},
+                        headers=self._get_headers(),
+                    )
                     if resp.status_code == 200:
                         self._effective_url = candidate
                         return resp.json()
+                    last_err = f"Service responded with status {resp.status_code}"
+            except httpx.ReadTimeout:
+                self._effective_url = candidate
+                return {"success": True, "status": "connecting", "message": "Connection initialization in progress"}
             except Exception as e:
+                last_err = str(e)
                 continue
 
-        return {"success": False, "error": "Failed to connect: WhatsApp service unreachable"}
+        return {"success": False, "error": f"Failed to connect: {last_err or 'WhatsApp service unreachable'}"}
 
     def get_qr(self) -> Dict[str, Any]:
         """Retrieve the current QR code data URL."""
@@ -117,7 +125,7 @@ class WhatsAppServiceClient:
 
         for candidate in self._candidate_urls():
             try:
-                with httpx.Client(timeout=5.0) as client:
+                with httpx.Client(timeout=httpx.Timeout(5.0, connect=2.0)) as client:
                     resp = client.get(f"{candidate}/qr", headers=self._get_headers())
                     if resp.status_code == 200:
                         self._effective_url = candidate

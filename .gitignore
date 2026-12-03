@@ -241,3 +241,6 @@ test_*.py
 verify_*.py
 coverage/
 *.lcov
+
+# Local marketing / ad assets (never track in app repo)
+ads/

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 from datetime import date, datetime
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from backend.app.core.db import get_db
 from backend.app.core.scale_cache import lazy_db_session
@@ -61,10 +62,11 @@ async def daily_revenue(
 @revenue_router.get("/monthly")
 async def monthly_revenue(
     request: Request,
-    year: int = Query(default=datetime.now().year),
+    year: Optional[int] = Query(default=None, ge=2000, le=2100),
     admin=Depends(arequire_admin_stateless),
 ):
-    return await finance_service.aget_monthly_revenue_response(lambda: lazy_db_session(request), year)
+    eff_year = year if year is not None else datetime.now(ZoneInfo("Asia/Kolkata")).year
+    return await finance_service.aget_monthly_revenue_response(lambda: lazy_db_session(request), eff_year)
 
 
 @revenue_router.get("/payment-split")
@@ -95,7 +97,7 @@ def create_expense(payload: ExpenseCreate, admin=Depends(require_admin),
 @finance_router.get("/expenses")
 def list_expenses(
     date_from: Optional[date] = None, date_to: Optional[date] = None,
-    category: Optional[str] = None, q: Optional[str] = None,
+    category: Optional[str] = None, q: Optional[str] = Query(None, max_length=120),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
     admin=Depends(require_admin), db: Session = Depends(get_db)

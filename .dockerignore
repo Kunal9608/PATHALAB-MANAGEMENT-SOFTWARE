@@ -23,10 +23,26 @@ Thumbs.db
 *.swo
 *~
 
-# Local environment variables
+# Local environment variables & bootstrap secrets
 .env
 .env.*
 !.env.example
+.admin_bootstrap_token
+.admin_bootstrap_*
+*.secret
+*.pem
+*.key
+*.p12
+*.pfx
+*.db
+*.sqlite*
+secrets/
+*credentials*.json
+*service-account*.json
+storage/
+*.enc
+WHATSAPP/service/session/
+**/WHATSAPP/service/session/
 
 # Git
 .git/

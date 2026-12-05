@@ -4,38 +4,66 @@ Dedicated to Joy.services S3 object storage (with local disk fallback).
 """
 import os
 import logging
+import threading
 from pathlib import Path
 from typing import Optional, Tuple
 from backend.app.config import settings
 
 logger = logging.getLogger(__name__)
 
+BASE_UPLOADS_DIR = Path("uploads").resolve()
 REPORTS_DIR = Path("uploads/reports")
 ATTACHMENTS_DIR = Path("uploads/attachments")
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 ATTACHMENTS_DIR.mkdir(parents=True, exist_ok=True)
 
+_s3_client_lock = threading.Lock()
+_cached_s3_client = None
+_cached_s3_sig: Optional[Tuple] = None
+
+
+def _resolve_safe_local_path(candidate: Path) -> Path:
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(BASE_UPLOADS_DIR):
+        raise ValueError("Invalid local storage path outside uploads root")
+    return resolved
+
 
 def get_s3_client():
-    """Create and return a configured boto3 S3 client for Joy.services."""
+    """Return a cached thread-safe configured boto3 S3 client for Joy.services."""
+    global _cached_s3_client, _cached_s3_sig
     import boto3
     from botocore.config import Config
 
-    return boto3.client(
-        "s3",
-        endpoint_url=settings.S3_ENDPOINT_URL,
-        aws_access_key_id=settings.S3_ACCESS_KEY_ID,
-        aws_secret_access_key=settings.S3_SECRET_ACCESS_KEY,
-        region_name=settings.S3_REGION_NAME or "default",
-        config=Config(
-            signature_version=settings.S3_SIGNATURE_VERSION or "s3v4",
-            s3={"addressing_style": settings.S3_ADDRESSING_STYLE or "path"},
-            request_checksum_calculation="when_required",
-            response_checksum_validation="when_required",
-            connect_timeout=10,
-            read_timeout=30,
-        ),
+    sig = (
+        settings.S3_ENDPOINT_URL,
+        settings.S3_ACCESS_KEY_ID,
+        settings.S3_SECRET_ACCESS_KEY,
+        settings.S3_REGION_NAME or "default",
+        settings.S3_SIGNATURE_VERSION or "s3v4",
+        settings.S3_ADDRESSING_STYLE or "path",
     )
+    with _s3_client_lock:
+        if _cached_s3_client is not None and _cached_s3_sig == sig:
+            return _cached_s3_client
+        _cached_s3_client = boto3.client(
+            "s3",
+            endpoint_url=sig[0],
+            aws_access_key_id=sig[1],
+            aws_secret_access_key=sig[2],
+            region_name=sig[3],
+            config=Config(
+                signature_version=sig[4],
+                s3={"addressing_style": sig[5]},
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+                connect_timeout=10,
+                read_timeout=30,
+                max_pool_connections=32,
+            ),
+        )
+        _cached_s3_sig = sig
+        return _cached_s3_client
 
 
 def parse_storage_path(storage_path: str) -> Tuple[str, str, str]:
@@ -95,17 +123,18 @@ def upload_file_bytes(
             logger.error(f"Joy S3 upload error: {e}")
             raise ValueError(f"Storage Error: Failed to upload file to Joy S3: {e}")
 
-    # Local Filesystem Fallback
-    base_uploads = Path("uploads")
-    target_dir = base_uploads / folder if folder else REPORTS_DIR
+    # Local Filesystem Fallback (strictly contained within BASE_UPLOADS_DIR)
+    safe_name = os.path.basename(filename)
+    target_dir = _resolve_safe_local_path((BASE_UPLOADS_DIR / folder) if folder else REPORTS_DIR)
     target_dir.mkdir(parents=True, exist_ok=True)
-    file_path = target_dir / filename
+    file_path = _resolve_safe_local_path(target_dir / safe_name)
     file_path.write_bytes(file_bytes)
     try:
         os.chmod(file_path, 0o600)
     except Exception:
         pass
-    return str(file_path)
+    rel_folder = f"uploads/{folder}".replace("\\", "/") if folder else "uploads/reports"
+    return f"{rel_folder}/{safe_name}"
 
 
 def download_file_bytes(storage_path: str) -> bytes:
@@ -125,7 +154,7 @@ def download_file_bytes(storage_path: str) -> bytes:
         raise FileNotFoundError("Supabase storage bucket has been decommissioned. Files are stored on Joy S3.")
 
     else:
-        p = Path(storage_path)
+        p = _resolve_safe_local_path(Path(storage_path))
         if not p.is_file():
             raise FileNotFoundError("File not found on local disk")
         return p.read_bytes()
@@ -143,7 +172,7 @@ def delete_file_object(storage_path: str) -> bool:
         elif provider == "supabase":
             return True  # Already decommissioned
         else:
-            p = Path(storage_path)
+            p = _resolve_safe_local_path(Path(storage_path))
             if p.is_file():
                 p.unlink()
             return True

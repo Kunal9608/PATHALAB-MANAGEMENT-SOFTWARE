@@ -72,21 +72,22 @@ class DataTable {
   }
 
   _buildShell() {
+    const safeCid = escapeHtml(String(this.container.id || ''));
     this.container.innerHTML = `
       <div class="table-wrapper dt-responsive-wrap">
-        <table class="data-table dt-responsive" id="${this.container.id}-table">
+        <table class="data-table dt-responsive" id="${safeCid}-table">
           <thead>
             <tr>${this.columns.map(c =>
-              `<th${c.width ? ` style="width:${c.width}"` : ''}>${c.label}</th>`
+              `<th${c.width ? ` style="width:${escapeHtml(String(c.width))}"` : ''}>${escapeHtml(String(c.label || ''))}</th>`
             ).join('')}</tr>
           </thead>
-          <tbody id="${this.container.id}-tbody">
+          <tbody id="${safeCid}-tbody">
             ${this._skeletonRows(6)}
           </tbody>
         </table>
-        <div class="pagination" id="${this.container.id}-pagination" style="display:none">
-          <span id="${this.container.id}-count" class="text-sm text-muted"></span>
-          <div class="pagination-pages" id="${this.container.id}-pages"></div>
+        <div class="pagination" id="${safeCid}-pagination" style="display:none">
+          <span id="${safeCid}-count" class="text-sm text-muted"></span>
+          <div class="pagination-pages" id="${safeCid}-pages"></div>
         </div>
       </div>
     `;
@@ -192,7 +193,7 @@ class DataTable {
       this.tbody.innerHTML = `
         <tr class="dt-empty-row"><td colspan="${this.columns.length}" class="table-empty">
           <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          ${this.emptyMessage}
+          ${escapeHtml(String(this.emptyMessage || ''))}
         </td></tr>
       `;
       return;
@@ -274,7 +275,13 @@ class DataTable {
 
 // Helper
 function escapeHtml(str) {
-  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 // Badge renderer helpers (used across many pages)
@@ -297,7 +304,8 @@ function statusBadge(status) {
     'locked_out':       ['badge-error',   'Locked'],
     'unknown_email':    ['badge-error',   'Unknown'],
   };
-  const [cls, label] = map[status] || ['badge-neutral', status];
+  const key = String(status || '').toLowerCase();
+  const [cls, label] = map[key] || ['badge-neutral', escapeHtml(status || '—')];
   return `<span class="badge ${cls}">${label}</span>`;
 }
 

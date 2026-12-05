@@ -6,12 +6,14 @@ from pathlib import Path
 from typing import Optional, Any, List, Dict
 import uuid
 import os
+import logging
 
 from backend.app.core.db import get_db
 from backend.app.dependencies import get_current_user, check_patient_access, get_client_ip
 from backend.app.services import report_service, audit_service
 from starlette.concurrency import run_in_threadpool
 
+logger = logging.getLogger("akriti.reports")
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 
@@ -54,7 +56,7 @@ def upload_report(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    filename_lower = file.filename.lower()
+    filename_lower = (file.filename or "").lower()
     image_exts = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif")
     allowed_extensions = (".pdf",) + image_exts
     max_report_size = 3 * 1024 * 1024  # 3MB limit for report uploads
@@ -191,8 +193,7 @@ def download_report(report_id: uuid.UUID,
         },
         ip_address=client_ip
     )
-
-    from backend.app.config import settings
+    db.commit()
     from fastapi.responses import Response, FileResponse
     
     disposition = "attachment" if action == "download" else "inline"
@@ -246,7 +247,9 @@ def log_report_action(
     except ValueError as e:
         raise HTTPException(status_code=403, detail=str(e))
 
-    action_type = payload.get("action", "print")
+    action_type = str(payload.get("action", "print") or "print").lower().strip()
+    if action_type not in ("view", "print", "download"):
+        raise HTTPException(status_code=400, detail="Invalid report action")
     log_action = f"report.{action_type}"
     client_ip = get_client_ip(request) if request else "127.0.0.1"
     audit_service.log(
@@ -268,6 +271,7 @@ def log_report_action(
         },
         ip_address=client_ip
     )
+    db.commit()
     return {"status": "ok", "action": log_action}
 
 
@@ -377,10 +381,12 @@ async def upload_test_attachment(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    # Verify test_id belongs to patient's booked tests
+    # Verify test_id belongs to patient's booked tests then release DB connection BEFORE async file/S3 I/O
     booked_test_ids = {pt.test_id for pt in (patient.patient_tests or [])}
     if test_id not in booked_test_ids:
         raise HTTPException(status_code=400, detail="Test ID is not booked for this patient.")
+    patient_code = patient.patient_code
+    db.close()
 
     from backend.app.core.upload_security import (
         read_upload_file_bounded,
@@ -394,34 +400,38 @@ async def upload_test_attachment(
 
     try:
         file_bytes = await read_upload_file_bounded(file, max_size=max_att_size)
-        pipeline_result = execute_secure_upload_pipeline(
+        pipeline_result = await run_in_threadpool(
+            execute_secure_upload_pipeline,
             file_bytes=file_bytes,
-            original_filename=file.filename,
+            original_filename=file.filename or "attachment",
             allowed_extensions=allowed_att_extensions,
             max_size=max_att_size,
-            context="test_attachment"
+            context="test_attachment",
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
     upload_id = uuid.uuid4().hex
-    quarantine_path = stage_file_in_quarantine(file_bytes, upload_id=upload_id, context="attachments")
+    quarantine_path = await run_in_threadpool(
+        stage_file_in_quarantine, file_bytes, upload_id=upload_id, context="attachments"
+    )
 
     safe_name = report_service.generate_safe_filename(
         pipeline_result.sanitized_filename,
-        f"{patient.patient_code}_{test_id.hex[:8]}"
+        f"{patient_code}_{test_id.hex[:8]}"
     )
 
     try:
-        db_file_path = promote_quarantined_file(
+        db_file_path = await run_in_threadpool(
+            promote_quarantined_file,
             quarantine_path=quarantine_path,
             target_folder="attachments",
             target_filename=safe_name,
             expected_sha256=pipeline_result.sha256_hash,
-            content_type=pipeline_result.detected_mime
+            content_type=pipeline_result.detected_mime,
         )
     except Exception as e:
-        cleanup_quarantined_file(quarantine_path)
+        await run_in_threadpool(cleanup_quarantined_file, quarantine_path)
         logger.error(f"Failed to process and promote test attachment: {e}")
         raise HTTPException(status_code=500, detail="Failed to safely store attachment")
 
@@ -503,20 +513,28 @@ def send_report_whatsapp(
         raise HTTPException(status_code=400, detail="Patient has no registered mobile number")
 
     file_bytes = None
-    # For WhatsApp digital delivery, render official PDF with complete pathology lab header/letterhead
-    try:
-        from backend.app.services.report_service import generate_patient_report_pdf_bytes
-        file_bytes = generate_patient_report_pdf_bytes(db, patient.id, letterhead_mode=True)
-    except Exception as e:
-        import logging
-        logging.getLogger("akriti.reports").warning(f"On-the-fly letterhead PDF generation skipped/failed ({e}), falling back to stored report.")
+    is_auto_report = getattr(report, "source", "manual") == "auto"
+    if is_auto_report:
+        # For auto-generated digital reports, render official PDF with complete pathology lab header/letterhead
+        try:
+            from backend.app.services.report_service import generate_patient_report_pdf_bytes
+            file_bytes = generate_patient_report_pdf_bytes(db, patient.id, letterhead_mode=True)
+        except Exception as e:
+            logger.warning(f"On-the-fly letterhead PDF generation skipped/failed ({e}), falling back to stored report.")
 
     if not file_bytes:
         from backend.app.core.storage import download_file_bytes
         try:
             file_bytes = download_file_bytes(report.file_path)
         except Exception as e:
-            raise HTTPException(status_code=404, detail=f"Report file could not be retrieved: {e}")
+            if not is_auto_report:
+                try:
+                    from backend.app.services.report_service import generate_patient_report_pdf_bytes
+                    file_bytes = generate_patient_report_pdf_bytes(db, patient.id, letterhead_mode=True)
+                except Exception:
+                    file_bytes = None
+            if not file_bytes:
+                raise HTTPException(status_code=404, detail="Report file could not be retrieved")
 
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Unable to retrieve report document bytes")
@@ -533,6 +551,7 @@ def send_report_whatsapp(
             "attachment_bytes": file_bytes,
             "attachment_name": filename,
             "mobile": patient.mobile,
+            "idempotency_key": f"report_manual:{report.id}:{uuid.uuid4().hex[:8]}",
         }
     )
 

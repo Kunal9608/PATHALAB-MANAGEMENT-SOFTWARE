@@ -48,7 +48,7 @@ console.error = (...args) => {
   _origConsoleError.apply(console, args);
 };
 
-const FALLBACK_WA_VERSION = [2, 3000, 1057137051];
+const FALLBACK_WA_VERSION = [2, 3000, 1043857760];
 const WA_VERSION_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 class ConnectionManager {
@@ -71,13 +71,78 @@ class ConnectionManager {
     this._connSeq = 0;
     this._cachedWaVersion = null;
     this._cachedWaVersionAt = 0;
+    this._versionResolvePromise = null;
     this._preferBaileysVersion = false;
     this._firstQrWaiters = [];
+    this._opLockChain = Promise.resolve();
+    this._credsSaveChain = Promise.resolve();
+    this._versionFilePath = path.join(config.sessionPath, '.wa-version.json');
+    this._lockFilePath = path.join(config.sessionPath, '.wa-process.lock');
 
     // Ensure session directory exists
     if (!fs.existsSync(config.sessionPath)) {
       fs.mkdirSync(config.sessionPath, { recursive: true });
     }
+    this._acquireProcessLock();
+  }
+
+  _withOpLock(fn) {
+    const run = this._opLockChain.then(() => fn(), () => fn());
+    this._opLockChain = run.catch(() => {});
+    return run;
+  }
+
+  _acquireProcessLock() {
+    try {
+      if (fs.existsSync(this._lockFilePath)) {
+        const prev = JSON.parse(fs.readFileSync(this._lockFilePath, 'utf8') || '{}');
+        if (prev && prev.pid && prev.pid !== process.pid) {
+          try {
+            process.kill(prev.pid, 0);
+            console.warn(`[WhatsApp] Another live process (PID ${prev.pid}) holds session lock at ${this._lockFilePath}. Ensure only 1 replica mounts this session path.`);
+          } catch {
+            // Stale PID from crashed container/restart — safe to take over
+          }
+        }
+      }
+      fs.writeFileSync(this._lockFilePath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), 'utf8');
+    } catch {}
+  }
+
+  _releaseProcessLock() {
+    try {
+      if (fs.existsSync(this._lockFilePath)) {
+        const prev = JSON.parse(fs.readFileSync(this._lockFilePath, 'utf8') || '{}');
+        if (prev && prev.pid === process.pid) {
+          fs.unlinkSync(this._lockFilePath);
+        }
+      }
+    } catch {}
+  }
+
+  _isValidWaVersion(ver) {
+    return Array.isArray(ver) && ver.length === 3 && ver.every((n) => Number.isInteger(n) && n > 0);
+  }
+
+  _readPersistedWaVersion() {
+    try {
+      if (!fs.existsSync(this._versionFilePath)) return null;
+      const parsed = JSON.parse(fs.readFileSync(this._versionFilePath, 'utf8'));
+      if (parsed && this._isValidWaVersion(parsed.version)) {
+        return parsed.version;
+      }
+    } catch {}
+    return null;
+  }
+
+  _persistWaVersion(ver) {
+    if (!this._isValidWaVersion(ver)) return;
+    try {
+      if (!fs.existsSync(config.sessionPath)) {
+        fs.mkdirSync(config.sessionPath, { recursive: true });
+      }
+      fs.writeFileSync(this._versionFilePath, JSON.stringify({ version: ver, savedAt: new Date().toISOString() }), 'utf8');
+    } catch {}
   }
 
   getStatus() {
@@ -195,6 +260,9 @@ class ConnectionManager {
     if (this._cachedWaVersion && (Date.now() - this._cachedWaVersionAt) < WA_VERSION_CACHE_TTL_MS) {
       return this._cachedWaVersion;
     }
+    if (this._versionResolvePromise) {
+      return await this._versionResolvePromise;
+    }
 
     const withDeadline = (promise, ms) => Promise.race([
       promise,
@@ -204,16 +272,16 @@ class ConnectionManager {
     const tryWaWeb = async () => {
       if (typeof fetchLatestWaWebVersion !== 'function') return null;
       try {
-        const opts = { timeout: 3500 };
+        const opts = { timeout: 5500 };
         if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-          opts.signal = AbortSignal.timeout(3500);
+          opts.signal = AbortSignal.timeout(5500);
         }
-        const waInfo = await withDeadline(fetchLatestWaWebVersion(opts), 3800);
-        if (waInfo && waInfo.isLatest === true && !waInfo.error && Array.isArray(waInfo.version) && waInfo.version.length === 3) {
-          return waInfo.version;
+        const waInfo = await withDeadline(fetchLatestWaWebVersion(opts), 6000);
+        if (waInfo && !waInfo.error && this._isValidWaVersion(waInfo.version)) {
+          return { version: waInfo.version, isLatest: waInfo.isLatest === true };
         }
         if (waInfo && waInfo.error) {
-          console.warn('[WhatsApp] fetchLatestWaWebVersion non-latest fallback:', waInfo.error.message || waInfo.error);
+          console.warn('[WhatsApp] fetchLatestWaWebVersion fallback:', waInfo.error.message || waInfo.error);
         }
       } catch (err) {
         console.warn('[WhatsApp] fetchLatestWaWebVersion failed:', err.message);
@@ -224,13 +292,13 @@ class ConnectionManager {
     const tryBaileys = async () => {
       if (typeof fetchLatestBaileysVersion !== 'function') return null;
       try {
-        const opts = { timeout: 3500 };
+        const opts = { timeout: 5500 };
         if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-          opts.signal = AbortSignal.timeout(3500);
+          opts.signal = AbortSignal.timeout(5500);
         }
-        const vInfo = await withDeadline(fetchLatestBaileysVersion(opts), 3800);
-        if (vInfo && vInfo.isLatest === true && !vInfo.error && Array.isArray(vInfo.version) && vInfo.version.length === 3) {
-          return vInfo.version;
+        const vInfo = await withDeadline(fetchLatestBaileysVersion(opts), 6000);
+        if (vInfo && !vInfo.error && this._isValidWaVersion(vInfo.version)) {
+          return { version: vInfo.version, isLatest: vInfo.isLatest === true };
         }
       } catch (verErr) {
         console.warn('[WhatsApp] fetchLatestBaileysVersion failed:', verErr.message);
@@ -238,20 +306,44 @@ class ConnectionManager {
       return null;
     };
 
-    // Resolve WaWeb and Baileys version sources in parallel so cloud blocks/slowness never stall /connect
-    const [waWebVer, baileysVer] = await Promise.all([tryWaWeb(), tryBaileys()]);
-    const resolved = this._preferBaileysVersion ? (baileysVer || waWebVer) : (waWebVer || baileysVer);
-    if (resolved) {
-      this._cachedWaVersion = resolved;
-      this._cachedWaVersionAt = Date.now();
-      return resolved;
-    }
+    this._versionResolvePromise = (async () => {
+      try {
+        // Resolve WaWeb and Baileys version sources in parallel without discarding valid non-error versions
+        const [waWebRes, baileysRes] = await Promise.all([tryWaWeb(), tryBaileys()]);
+        const candidates = this._preferBaileysVersion
+          ? [baileysRes, waWebRes]
+          : [waWebRes, baileysRes];
+        const exactLatest = candidates.find((c) => c && c.isLatest);
+        const anyValid = candidates.find((c) => c && this._isValidWaVersion(c.version));
+        const resolved = (exactLatest && exactLatest.version) || (anyValid && anyValid.version) || null;
+        if (resolved) {
+          this._cachedWaVersion = resolved;
+          this._cachedWaVersionAt = Date.now();
+          this._persistWaVersion(resolved);
+          return resolved;
+        }
 
-    console.warn(`[WhatsApp] Using verified fallback WA Web version ${FALLBACK_WA_VERSION.join('.')}`);
-    return FALLBACK_WA_VERSION;
+        const persisted = this._readPersistedWaVersion();
+        if (persisted) {
+          console.warn(`[WhatsApp] Using last known working WA Web version ${persisted.join('.')}`);
+          return persisted;
+        }
+
+        console.warn(`[WhatsApp] Using verified fallback WA Web version ${FALLBACK_WA_VERSION.join('.')}`);
+        return FALLBACK_WA_VERSION;
+      } finally {
+        this._versionResolvePromise = null;
+      }
+    })();
+
+    return await this._versionResolvePromise;
   }
 
-  async connect({ isReconnect = false, force = false } = {}) {
+  async connect(opts = {}) {
+    return await this._withOpLock(() => this._connectUnlocked(opts));
+  }
+
+  async _connectUnlocked({ isReconnect = false, force = false } = {}) {
     if (this.status === 'connected') {
       return { success: true, status: 'connected', message: 'Already connected' };
     }
@@ -323,8 +415,12 @@ class ConnectionManager {
       });
       this.sock = sock;
 
-      // Bind credentials update
-      sock.ev.on('creds.update', saveCreds);
+      // Bind credentials update cleanly on serialized chain to avoid concurrent creds.json writes
+      sock.ev.on('creds.update', () => {
+        this._credsSaveChain = this._credsSaveChain
+          .then(() => saveCreds())
+          .catch((err) => console.error('[WhatsApp] saveCreds error:', err.message));
+      });
 
       // Bind connection update
       sock.ev.on('connection.update', async (update) => {
@@ -445,7 +541,7 @@ class ConnectionManager {
           this.connectedUser = {
             id: me?.id || null,
             phone: phone,
-            name: me?.name || 'Akriti Diagnostics WhatsApp'
+            name: me?.name || 'PATHLAB WhatsApp'
           };
           console.log(`[WhatsApp] Connection opened successfully! Connected as: +${phone}`);
           this._resolveFirstQrWaiters({
@@ -465,7 +561,7 @@ class ConnectionManager {
       }
 
       // Wait briefly so Admin UI normally receives the generated QR on the very first click
-      return await this._waitForInitialQr(2500);
+      return await this._waitForInitialQr(6000);
     } catch (err) {
       this.isConnecting = false;
       this.status = 'disconnected';
@@ -477,6 +573,10 @@ class ConnectionManager {
   }
 
   async disconnect() {
+    return await this._withOpLock(() => this._disconnectUnlocked());
+  }
+
+  async _disconnectUnlocked() {
     this._connSeq++;
     this._clearReconnectTimer();
     this._resolveFirstQrWaiters({ success: false, status: 'disconnected', error: 'Cancelled' });
@@ -509,12 +609,28 @@ class ConnectionManager {
       if (fs.existsSync(config.sessionPath)) {
         const files = fs.readdirSync(config.sessionPath);
         for (const file of files) {
+          if (file === '.wa-version.json' || file === '.wa-process.lock') continue;
           const p = path.join(config.sessionPath, file);
           try { fs.unlinkSync(p); } catch {}
         }
       }
     } catch (err) {
       console.error('[WhatsApp] Failed to clean session folder:', err.message);
+    }
+  }
+
+  shutdownCleanup() {
+    this._connSeq++;
+    this._clearReconnectTimer();
+    this._resolveFirstQrWaiters({ success: false, status: 'disconnected', error: 'Service shutting down' });
+    try {
+      if (this.sock) {
+        try { this.sock.ev.removeAllListeners(); } catch {}
+        try { this.sock.end(undefined); } catch {}
+        this.sock = null;
+      }
+    } finally {
+      this._releaseProcessLock();
     }
   }
 

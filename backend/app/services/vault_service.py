@@ -51,9 +51,6 @@ def create_note(db: Session, admin_id: uuid.UUID, payload: VaultNoteCreate) -> A
         encryption_metadata=payload.encryption_metadata or {},
     )
     db.add(item)
-    db.commit()
-    db.refresh(item)
-
     audit_service.log(
         db,
         action="VAULT_NOTE_CREATED",
@@ -62,6 +59,7 @@ def create_note(db: Session, admin_id: uuid.UUID, payload: VaultNoteCreate) -> A
         entity_id=item_id,
         after={"item_type": "note", "category": item.category}
     )
+    db.commit()
     return item
 
 
@@ -115,18 +113,24 @@ def create_document(
         storage_path=storage_path,
         encryption_metadata=meta
     )
-    db.add(item)
-    db.commit()
-    db.refresh(item)
-
-    audit_service.log(
-        db,
-        action="VAULT_DOCUMENT_UPLOADED",
-        actor_user_id=admin_id,
-        entity_type="AdminVaultItem",
-        entity_id=item_id,
-        after={"item_type": "document", "file_size_bytes": file_size_bytes, "category": item.category}
-    )
+    try:
+        db.add(item)
+        audit_service.log(
+            db,
+            action="VAULT_DOCUMENT_UPLOADED",
+            actor_user_id=admin_id,
+            entity_type="AdminVaultItem",
+            entity_id=item_id,
+            after={"item_type": "document", "file_size_bytes": file_size_bytes, "category": item.category}
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            delete_file_object(storage_path)
+        except Exception:
+            pass
+        raise
     return item
 
 
@@ -162,9 +166,6 @@ def update_item(db: Session, admin_id: uuid.UUID, item_id: uuid.UUID, payload: V
     if payload.encryption_metadata is not None:
         item.encryption_metadata = payload.encryption_metadata
 
-    db.commit()
-    db.refresh(item)
-
     audit_service.log(
         db,
         action="VAULT_ITEM_UPDATED",
@@ -173,6 +174,7 @@ def update_item(db: Session, admin_id: uuid.UUID, item_id: uuid.UUID, payload: V
         entity_id=item_id,
         after={"item_type": item.item_type, "category": item.category}
     )
+    db.commit()
     return item
 
 
@@ -204,9 +206,6 @@ def delete_item(db: Session, admin_id: uuid.UUID, item_id: uuid.UUID) -> bool:
                 detail="Failed to remove encrypted document from object storage; vault record preserved.",
             )
 
-    db.delete(item)
-    db.commit()
-
     audit_service.log(
         db,
         action="VAULT_ITEM_DELETED",
@@ -215,4 +214,6 @@ def delete_item(db: Session, admin_id: uuid.UUID, item_id: uuid.UUID) -> bool:
         entity_id=item_id,
         after={"deleted": True}
     )
+    db.delete(item)
+    db.commit()
     return True

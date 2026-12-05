@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
 
-  <title>Track Payments — Akriti Diagnostics Center</title>
+  <title>Track Payments — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
@@ -1183,15 +1183,22 @@
         key: 'cf_payment_id',
         label: 'Gateway Txn / UTR / Link',
         render: (_, row) => {
+          const safeUrl = (() => {
+            if (!row.link_url || typeof row.link_url !== 'string') return '';
+            try {
+              const u = new URL(row.link_url.trim(), window.location.origin);
+              return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : '';
+            } catch (_) { return ''; }
+          })();
           const txn = row.cf_payment_id
             ? `<div><span class="text-muted text-sm">Txn:</span> <span class="mono-ref">${escHtml(row.cf_payment_id)}</span><button type="button" class="copy-mini" data-action="copy" data-copy="${escHtml(row.cf_payment_id)}" data-label="Transaction ID">Copy</button></div>`
-            : `<div><span class="text-muted text-sm">Link:</span> <span class="mono-ref">${escHtml(row.link_id)}</span><button type="button" class="copy-mini" data-action="copy" data-copy="${escHtml(row.link_url)}" data-label="Payment Link URL">Copy URL</button></div>`;
+            : `<div><span class="text-muted text-sm">Link:</span> <span class="mono-ref">${escHtml(row.link_id)}</span>${safeUrl ? `<button type="button" class="copy-mini" data-action="copy" data-copy="${escHtml(safeUrl)}" data-label="Payment Link URL">Copy URL</button>` : ''}</div>`;
           const utr = row.bank_reference
             ? `<div style="margin-top:2px"><span class="text-muted text-sm">UTR:</span> <span class="mono-ref">${escHtml(row.bank_reference)}</span><button type="button" class="copy-mini" data-action="copy" data-copy="${escHtml(row.bank_reference)}" data-label="Bank UTR">Copy</button></div>`
             : '';
           const ord = row.cashfree_order_id
             ? `<div style="margin-top:2px"><span class="text-muted text-sm">Order:</span> <span class="mono-ref" style="color:var(--color-ink-muted)">${escHtml(row.cashfree_order_id)}</span></div>`
-            : (row.status === 'ACTIVE' ? `<div style="margin-top:2px"><a href="${escHtml(row.link_url)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px;color:var(--color-primary);font-weight:600;text-decoration:none">Open Payment Page ↗</a></div>` : '');
+            : (row.status === 'ACTIVE' && safeUrl ? `<div style="margin-top:2px"><a href="${escHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11.5px;color:var(--color-primary);font-weight:600;text-decoration:none">Open Payment Page ↗</a></div>` : '');
           return txn + utr + ord;
         },
       },
@@ -1315,8 +1322,15 @@
       <div class="detail-box" style="margin-top:12px">
         <div class="detail-label">Hosted Cashfree Payment Link</div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px">
-          <a href="${escHtml(item.link_url)}" target="_blank" rel="noopener noreferrer" class="mono-ref" style="color:var(--color-primary)">${escHtml(item.link_url)}</a>
-          <button type="button" class="btn btn-ghost btn-sm" id="corp-detail-copy-url">Copy URL</button>
+          ${(() => {
+            try {
+              const u = new URL(String(item.link_url || '').trim(), window.location.origin);
+              if (u.protocol === 'https:' || u.protocol === 'http:') {
+                return `<a href="${escHtml(u.href)}" target="_blank" rel="noopener noreferrer" class="mono-ref" style="color:var(--color-primary)">${escHtml(u.href)}</a><button type="button" class="btn btn-ghost btn-sm" id="corp-detail-copy-url">Copy URL</button>`;
+              }
+            } catch (_) {}
+            return `<span class="text-muted text-sm">Invalid or unavailable URL</span>`;
+          })()}
         </div>
       </div>
 
@@ -1600,7 +1614,10 @@
       if (filters.to_date) qs.set('to_date', filters.to_date);
 
       const endpoint = isCorp ? '/api/payments/admin/corporate/export-csv' : '/api/payments/admin/export-csv';
-      const resp = await fetch(`${endpoint}?${qs.toString()}`, {
+      const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+        ? window.API.fetchWithAuthRetry
+        : fetch;
+      const resp = await fetchFn(`${endpoint}?${qs.toString()}`, {
         credentials: 'include',
       });
       if (!resp.ok) throw new Error('CSV export failed');

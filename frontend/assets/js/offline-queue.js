@@ -287,6 +287,9 @@ const OfflineQueue = (() => {
       broadcastState('syncing', items.length - i, progressMsg);
 
       try {
+        const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+          ? window.API.fetchWithAuthRetry
+          : fetch;
         const csrfToken = (window.API && window.API.getCsrfToken) ? window.API.getCsrfToken() : '';
         const headers = {
           'Content-Type': 'application/json',
@@ -297,7 +300,7 @@ const OfflineQueue = (() => {
           headers['X-Temp-Ref-ID'] = item.tempRefId;
         }
 
-        const res = await fetch(targetEndpoint, {
+        const res = await fetchFn(targetEndpoint, {
           method: item.method,
           credentials: 'include',
           headers,
@@ -384,6 +387,9 @@ const OfflineQueue = (() => {
       if ((targetEndpoint === '/api/v1/patients' || !targetEndpoint) && item.method === 'POST') {
         targetEndpoint = '/api/v1/offline-patients';
       }
+      const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+        ? window.API.fetchWithAuthRetry
+        : fetch;
       const csrfToken = (window.API && window.API.getCsrfToken) ? window.API.getCsrfToken() : '';
       const headers = {
         'Content-Type': 'application/json',
@@ -394,7 +400,7 @@ const OfflineQueue = (() => {
         headers['X-Temp-Ref-ID'] = item.tempRefId;
       }
 
-      const res = await fetch(targetEndpoint, {
+      const res = await fetchFn(targetEndpoint, {
         method: item.method,
         credentials: 'include',
         headers,
@@ -496,6 +502,29 @@ const OfflineQueue = (() => {
     flush();
   }
 
+  async function updateAndResetItem(itemId, updatedPayload) {
+    const items = await getAll(true);
+    const item = items.find(i => i.id === itemId);
+    if (!item) {
+      return { success: false, reason: 'Record not found in local offline storage.' };
+    }
+    const nextPayload = { ...(item.payload || {}), ...(updatedPayload || {}) };
+    delete nextPayload.force_duplicate;
+    delete nextPayload.duplicate_override_reason;
+    item.payload = nextPayload;
+    item.status = 'PENDING';
+    item.failureReason = null;
+    item.existingPatient = null;
+    item.idempotencyKey = (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : ('idem-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+    await updateItem(item);
+    return await syncSingleItem(item);
+  }
+
+  let checkIntervalId = null;
+  let listenersBound = false;
+
   // ── Init: connectivity listeners ──────────────────────────────────────────
   async function init() {
     onlineBanner = document.querySelector('.offline-banner');
@@ -515,18 +544,26 @@ const OfflineQueue = (() => {
       }
     };
 
-    window.addEventListener('online',  () => flush());
-    window.addEventListener('offline', () => check());
+    if (!listenersBound) {
+      listenersBound = true;
+      window.addEventListener('online',  () => flush());
+      window.addEventListener('offline', () => check());
+    }
 
     // Initial check
     check();
 
     // Periodic ping every 30s
-    setInterval(check, 30_000);
+    if (checkIntervalId) clearInterval(checkIntervalId);
+    checkIntervalId = setInterval(check, 30_000);
   }
 
   function stop() {
     syncInProgress = false;
+    if (checkIntervalId) {
+      clearInterval(checkIntervalId);
+      checkIntervalId = null;
+    }
     if (onlineBanner) {
       onlineBanner.classList.remove('show');
     }
@@ -576,7 +613,7 @@ const OfflineQueue = (() => {
     });
   }
 
-  return { enqueue, flush, getAll, isOnline, markOnline, resolveConflict, remove, retryItem, retryAll, stop, clear, purgeUserQueue };
+  return { enqueue, flush, getAll, isOnline, markOnline, resolveConflict, updateAndResetItem, remove, retryItem, retryAll, stop, clear, purgeUserQueue };
 })();
 
 window.OfflineQueue = OfflineQueue;

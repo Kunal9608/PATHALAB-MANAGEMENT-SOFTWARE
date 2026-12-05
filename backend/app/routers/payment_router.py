@@ -192,8 +192,20 @@ def settle_patient_due(
     request: Request,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
+    idempotency_key: str | None = Depends(get_idempotency_key),
 ):
     """Settle patient's remaining dues via Cashfree-verified UPI QR or guarded Cash collection."""
+    if idempotency_key:
+        op = f"POST:/api/payments/patient-due/{patient_id}/settle"
+        req_hash = idempotency_service.compute_request_hash(payload.model_dump(mode="json"), endpoint=op)
+        return idempotency_service.with_idempotency(
+            idempotency_key,
+            str(current_user.id),
+            lambda: payment_service.settle_patient_due(db, patient_id, payload, current_user),
+            db=db,
+            operation=op,
+            request_hash=req_hash,
+        )
     return payment_service.settle_patient_due(db, patient_id, payload, current_user)
 
 

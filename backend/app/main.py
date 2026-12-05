@@ -147,7 +147,7 @@ _redoc_url = None if settings.is_production else "/redoc"
 _openapi_url = None if settings.is_production else "/openapi.json"
 
 app = FastAPI(
-    title="Akriti Diagnostics Center — Lab Management System",
+    title="PATHLAB — Lab Management System",
     description="Pathology lab management API",
     version="1.0.0",
     docs_url=_docs_url,
@@ -164,6 +164,21 @@ async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
         status_code=429,
         content={"detail": "Too many requests. Please try again later.", "message": "Rate limit exceeded"}
     )
+
+
+try:
+    from redis.exceptions import RedisError as _RedisError
+
+    @app.exception_handler(_RedisError)
+    async def redis_unavailable_handler(request: Request, exc: _RedisError):
+        logger.warning("Redis unavailable during rate-limited request on %s: %s", request.url.path, exc)
+        return JSONResponse(
+            status_code=503,
+            headers={"Retry-After": "15"},
+            content={"detail": "Rate limiting backend temporarily unavailable", "message": "Service temporarily unavailable"},
+        )
+except Exception:
+    pass
 
 # ── CORS ─────────────────────────────────────────────────────────────────────
 ALLOWED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
@@ -293,6 +308,30 @@ class _SecurityAndCleanURLMiddleware:
                 )
             await send(message)
 
+        qs = scope.get("query_string", b"").decode("latin-1")
+
+        def _with_qs(target_url: str) -> str:
+            return f"{target_url}?{qs}" if qs else target_url
+
+        # Role & entry point redirects (preserving query string)
+        if path in ("/login", "/login/", "/index", "/index/", "/index.html"):
+            from fastapi.responses import RedirectResponse
+            resp = RedirectResponse(url=_with_qs("/"), status_code=302 if path in ("/login", "/login/", "/index", "/index/") else 301)
+            await resp(scope, receive, html_send)
+            return
+
+        if path in ("/admin", "/admin/", "/admin/index", "/admin/index.html"):
+            from fastapi.responses import RedirectResponse
+            resp = RedirectResponse(url=_with_qs("/admin/dashboard"), status_code=302)
+            await resp(scope, receive, html_send)
+            return
+
+        if path in ("/staff", "/staff/", "/staff/index", "/staff/index.html"):
+            from fastapi.responses import RedirectResponse
+            resp = RedirectResponse(url=_with_qs("/staff/patients"), status_code=302)
+            await resp(scope, receive, html_send)
+            return
+
         if path == "/":
             file_path = FRONTEND_DIR / "index.html"
             if file_path.is_file():
@@ -316,23 +355,36 @@ class _SecurityAndCleanURLMiddleware:
                 await resp(scope, receive, html_send)
                 return
 
-        last_segment = path.split("/")[-1]
+        frontend_root = FRONTEND_DIR.resolve()
+        last_segment = path.rstrip("/").split("/")[-1]
+        if path != "/" and path.endswith("/") and "." not in last_segment:
+            clean_rel = path.strip("/")
+            cand = (FRONTEND_DIR / f"{clean_rel}.html").resolve()
+            if cand.is_relative_to(frontend_root) and cand.is_file():
+                from fastapi.responses import RedirectResponse
+                resp = RedirectResponse(url=_with_qs(f"/{clean_rel}"), status_code=301)
+                await resp(scope, receive, html_send)
+                return
+
         if not path.endswith("/") and "." not in last_segment:
             rel_path = path.lstrip("/")
-            file_path = FRONTEND_DIR / f"{rel_path}.html"
-            if file_path.is_file():
+            file_path = (FRONTEND_DIR / f"{rel_path}.html").resolve()
+            if file_path.is_relative_to(frontend_root) and file_path.is_file():
                 resp = _render_html_with_nonce(file_path, nonce, status_code=200)
                 await resp(scope, receive, html_send)
                 return
 
         if path.endswith(".html"):
-            clean_path = path[:-5]
-            if clean_path.endswith("/index"):
-                clean_path = clean_path[:-5] or "/"
-            from fastapi.responses import RedirectResponse
-            resp = RedirectResponse(url=clean_path, status_code=301)
-            await resp(scope, receive, html_send)
-            return
+            rel_html = path.lstrip("/")
+            html_file = (FRONTEND_DIR / rel_html).resolve()
+            if html_file.is_relative_to(frontend_root) and html_file.is_file():
+                clean_path = "/" + path[:-5].lstrip("/")
+                if clean_path.endswith("/index"):
+                    clean_path = clean_path[:-5] or "/"
+                from fastapi.responses import RedirectResponse
+                resp = RedirectResponse(url=_with_qs(clean_path), status_code=301)
+                await resp(scope, receive, html_send)
+                return
 
         await self.app(scope, receive, html_send)
 
@@ -392,10 +444,10 @@ async def health(check_db: bool = False):
         if err is not None:
             return JSONResponse(
                 status_code=503,
-                content={"status": "error", "service": "Akriti Lab Management System", "database": "disconnected", "detail": err}
+                content={"status": "error", "service": "PATHLAB Management System", "database": "disconnected", "detail": err}
             )
-        return {"status": "ok", "service": "Akriti Lab Management System", "database": "connected"}
-    return {"status": "ok", "service": "Akriti Lab Management System"}
+        return {"status": "ok", "service": "PATHLAB Management System", "database": "connected"}
+    return {"status": "ok", "service": "PATHLAB Management System"}
 
 
 # ── Exception Handlers ────────────────────────────────────────────────────────
@@ -492,12 +544,13 @@ class DeleteOtpRequestSchema(PydanticBaseModel):
 
 
 @app.post("/api/v1/settings/delete-request-otp")
+@limiter.limit("5/minute")
 def delete_request_otp(
     payload: DeleteOtpRequestSchema,
     request: Request,
     current_user=Depends(require_admin),
 ):
-    from backend.app.core.db import SessionLocal
+    from backend.app.core.db import SessionLocal, set_db_rls_context
     from backend.app.core.security import verify_password
     from backend.app.dependencies import get_client_ip
     from backend.app.repositories import user_repo
@@ -506,6 +559,7 @@ def delete_request_otp(
 
     db = SessionLocal()
     try:
+        set_db_rls_context(db, current_user)
         db_user = user_repo.get_by_id(db, current_user.id)
         is_valid, _ = verify_password(payload.password, db_user.password_hash if db_user else "")
         if not is_valid:
@@ -525,12 +579,13 @@ class DeleteEverythingSchema(PydanticBaseModel):
 
 
 @app.post("/api/v1/settings/delete-everything")
+@limiter.limit("5/minute")
 def delete_everything(
     payload: DeleteEverythingSchema,
     request: Request,
     current_user=Depends(require_admin),
 ):
-    from backend.app.core.db import SessionLocal
+    from backend.app.core.db import SessionLocal, set_db_rls_context
     from backend.app.core.security import verify_password
     from backend.app.dependencies import get_client_ip
     from backend.app.repositories import user_repo
@@ -545,6 +600,7 @@ def delete_everything(
 
     db = SessionLocal()
     try:
+        set_db_rls_context(db, current_user)
         # 1. Verify Password against fresh DB user (current_user may come from Redis session cache without password_hash)
         db_user = user_repo.get_by_id(db, current_user.id)
         is_valid, _ = verify_password(payload.password, db_user.password_hash if db_user else "")
@@ -556,6 +612,10 @@ def delete_everything(
         ua = request.headers.get("user-agent")
         try:
             auth_service.verify_otp_code(db, current_user.email, payload.otp, "delete_verify", ip, ua)
+        except HTTPException:
+            raise
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
 
@@ -602,7 +662,8 @@ def delete_everything(
         try:
             pdf_bytes = pdf_generator.generate_patients_pdf(patients)
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Failed to generate verified backup PDF: {str(e)}")
+            clean_logger.error(f"Failed to generate backup PDF for delete_everything: {e}")
+            raise HTTPException(status_code=500, detail="Failed to generate verified backup PDF")
 
         # 5. Database operations executed atomically
         if patient_ids:
@@ -639,7 +700,8 @@ def delete_everything(
         db.rollback()
         if isinstance(e, HTTPException):
             raise e
-        raise HTTPException(status_code=500, detail=f"Database cleanup failed: {e}")
+        clean_logger.error(f"Database cleanup failed in delete_everything: {e}")
+        raise HTTPException(status_code=500, detail="Database cleanup failed")
     finally:
         db.close()
 
@@ -692,5 +754,5 @@ if __name__ == "__main__":
     import uvicorn
     host = os.getenv("HOST", "localhost")
     port = int(os.getenv("PORT", 8000))
-    print(f"Starting Akriti Diagnostics Lab Server on http://{host}:{port}")
+    print(f"Starting PATHLAB Server on http://{host}:{port}")
     uvicorn.run("backend.app.main:app", host=host, port=port, reload=True, server_header=False)

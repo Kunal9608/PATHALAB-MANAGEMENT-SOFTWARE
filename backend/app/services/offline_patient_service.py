@@ -2,6 +2,7 @@
 import uuid
 import json
 import logging
+import re
 from datetime import datetime, timezone, timedelta, date
 from typing import Optional, Dict, Any, List
 
@@ -19,6 +20,15 @@ from backend.app.core.redis_client import get_redis
 logger = logging.getLogger("akriti.offline_sync")
 
 MAX_RETRIES = 5
+_SAFE_TEMP_REF_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+_MAX_OFFLINE_PAYLOAD_BYTES = 32 * 1024
+_ALLOWED_OFFLINE_PATIENT_FIELDS = frozenset({
+    "name", "mobile", "age", "age_unit", "gender", "address", "email",
+    "doctor_id", "test_ids", "sample_date", "sample_time", "total_amount",
+    "discount_amount", "amount_paid", "payment_mode", "payment_attempt_id",
+    "registration_draft_id", "force_duplicate", "duplicate_override_reason",
+    "notes", "franchise_name", "franchise_other",
+})
 
 
 def generate_temp_ref_id() -> str:
@@ -76,6 +86,15 @@ def enqueue_offline_patient(
         idempotency_key = f"idem-{uuid.uuid4()}"
     if not temp_ref_id:
         temp_ref_id = generate_temp_ref_id()
+    elif not _SAFE_TEMP_REF_RE.fullmatch(str(temp_ref_id)):
+        raise HTTPException(status_code=400, detail="Invalid temp_ref_id format")
+
+    if not isinstance(patient_data, dict):
+        raise HTTPException(status_code=400, detail="Invalid patient_data payload")
+    sanitized_data = {k: v for k, v in patient_data.items() if k in _ALLOWED_OFFLINE_PATIENT_FIELDS}
+    if len(json.dumps(sanitized_data, default=str)) > _MAX_OFFLINE_PAYLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Offline patient payload too large")
+    patient_data = sanitized_data
 
     # Check for existing registration with same idempotency key
     existing = db.query(CachedPatientRegistration).filter(
@@ -177,7 +196,6 @@ def mark_as_failed(
     record.status = "FAILED"
     record.failure_reason = reason_text
     record.last_attempt_at = datetime.now(timezone.utc)
-    db.commit()
 
     audit_service.log(
         db, "offline_patient.paid_unsaved_captured",
@@ -186,6 +204,7 @@ def mark_as_failed(
         entity_id=record.id,
         after={"temp_ref_id": record.temp_ref_id, "reason": reason_text},
     )
+    db.commit()
 
     return {
         "status": "FAILED",
@@ -289,7 +308,6 @@ def process_single_registration(
                 record.synced_at = datetime.now(timezone.utc)
                 record.failure_reason = None
                 record.error_details = None
-                db.commit()
 
                 audit_service.log(
                     db, "offline_patient.idempotent_recovery",
@@ -298,6 +316,7 @@ def process_single_registration(
                     entity_id=committed_existing.id,
                     after={"temp_ref_id": record.temp_ref_id, "patient_code": committed_existing.patient_code},
                 )
+                db.commit()
 
                 return {
                     "status": "SUCCESS",
@@ -344,8 +363,6 @@ def process_single_registration(
             record.error_details = None
             record.claim_token = None
             record.lease_expires_at = None
-            db.commit()
-
         audit_service.log(
             db, "offline_patient.sync_success",
             actor_user_id=current_user.id,
@@ -353,6 +370,7 @@ def process_single_registration(
             entity_id=patient_id,
             after={"temp_ref_id": record.temp_ref_id, "patient_code": patient_code},
         )
+        db.commit()
 
         return {
             "status": "SUCCESS",
@@ -385,15 +403,15 @@ def process_single_registration(
             rec_locked.last_attempt_at = now_fail
             rec_locked.claim_token = None
             rec_locked.lease_expires_at = None
-            db.commit()
 
         audit_service.log(
             db, "offline_patient.sync_failed",
             actor_user_id=current_user.id,
             entity_type="offline_registration",
             entity_id=record.id,
-            after={"temp_ref_id": record.temp_ref_id, "reason": sanitized_msg, "retries": record.retry_count},
+            after={"temp_ref_id": record.temp_ref_id, "reason": sanitized_msg, "retries": rec_locked.retry_count if rec_locked else record.retry_count},
         )
+        db.commit()
 
         is_dup_conflict = (
             isinstance(exc, HTTPException)
@@ -432,12 +450,29 @@ def retry_failed_registration(
         CachedPatientRegistration.owner_id == current_user.id
     )
 
-    # Try UUID match or temp_ref_id match
+    # Try UUID match or active non-completed temp_ref_id match (avoids temp_ref_id collision)
     try:
         rec_uuid = uuid.UUID(record_id_or_ref)
-        record = query.filter(or_(CachedPatientRegistration.id == rec_uuid, CachedPatientRegistration.temp_ref_id == record_id_or_ref)).with_for_update().first()
+        record = query.filter(
+            or_(
+                CachedPatientRegistration.id == rec_uuid,
+                and_(
+                    CachedPatientRegistration.temp_ref_id == record_id_or_ref,
+                    CachedPatientRegistration.status.in_(("FAILED", "PENDING", "SYNCING")),
+                ),
+            )
+        ).order_by(CachedPatientRegistration.created_at.desc()).with_for_update().first()
     except ValueError:
-        record = query.filter(CachedPatientRegistration.temp_ref_id == record_id_or_ref).with_for_update().first()
+        record = query.filter(
+            CachedPatientRegistration.temp_ref_id == record_id_or_ref,
+            CachedPatientRegistration.status.in_(("FAILED", "PENDING", "SYNCING")),
+        ).order_by(CachedPatientRegistration.created_at.desc()).with_for_update().first()
+    if not record:
+        try:
+            rec_uuid = uuid.UUID(record_id_or_ref)
+            record = query.filter(or_(CachedPatientRegistration.id == rec_uuid, CachedPatientRegistration.temp_ref_id == record_id_or_ref)).order_by(CachedPatientRegistration.created_at.desc()).with_for_update().first()
+        except ValueError:
+            record = query.filter(CachedPatientRegistration.temp_ref_id == record_id_or_ref).order_by(CachedPatientRegistration.created_at.desc()).with_for_update().first()
 
     if not record:
         raise HTTPException(status_code=404, detail="Failed cached record not found")
@@ -517,13 +552,27 @@ def update_failed_registration(
 
     if record.status == "SUCCESS":
         raise HTTPException(status_code=400, detail="Cannot edit a patient that has already synchronized.")
+    if record.status == "SYNCING":
+        now_chk = datetime.now(timezone.utc)
+        lease_active = (
+            (record.lease_expires_at is not None and record.lease_expires_at > now_chk)
+            or (record.lease_expires_at is None and record.last_attempt_at and record.last_attempt_at >= now_chk - timedelta(seconds=60))
+        )
+        if lease_active:
+            raise HTTPException(status_code=409, detail="Record is actively synchronizing. Please wait a moment before editing.")
+
+    if not isinstance(patient_data, dict):
+        raise HTTPException(status_code=400, detail="Invalid patient_data payload")
+    filtered_updates = {k: v for k, v in patient_data.items() if k in _ALLOWED_OFFLINE_PATIENT_FIELDS}
 
     p_data = dict(record.patient_data or {})
-    p_data.update(patient_data)
+    p_data.update(filtered_updates)
+    if len(json.dumps(p_data, default=str)) > _MAX_OFFLINE_PAYLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Offline patient payload too large")
     if not p_data.get("force_duplicate"):
         p_data.pop("force_duplicate", None)
         p_data.pop("duplicate_override_reason", None)
-    elif not patient_data.get("force_duplicate"):
+    elif not filtered_updates.get("force_duplicate"):
         # Editing patient details clears prior force-save flags so normal validation runs cleanly
         p_data.pop("force_duplicate", None)
         p_data.pop("duplicate_override_reason", None)
@@ -531,8 +580,8 @@ def update_failed_registration(
     record.failure_reason = None
     record.error_details = None
     record.status = "FAILED"
-    db.commit()
-    db.refresh(record)
+    record.claim_token = None
+    record.lease_expires_at = None
 
     audit_service.log(
         db, "offline_patient.edit_and_fix",
@@ -541,6 +590,8 @@ def update_failed_registration(
         entity_id=record.id,
         after={"temp_ref_id": record.temp_ref_id},
     )
+    db.commit()
+    db.refresh(record)
 
     return {
         "status": "UPDATED",
@@ -560,16 +611,20 @@ def delete_failed_registration(
     )
     try:
         rec_uuid = uuid.UUID(record_id_or_ref)
-        record = query.filter(or_(CachedPatientRegistration.id == rec_uuid, CachedPatientRegistration.temp_ref_id == record_id_or_ref)).first()
+        record = query.filter(or_(CachedPatientRegistration.id == rec_uuid, CachedPatientRegistration.temp_ref_id == record_id_or_ref)).with_for_update().first()
     except ValueError:
-        record = query.filter(CachedPatientRegistration.temp_ref_id == record_id_or_ref).first()
+        record = query.filter(CachedPatientRegistration.temp_ref_id == record_id_or_ref).with_for_update().first()
 
     if not record:
         raise HTTPException(status_code=404, detail="Failed cached record not found")
 
     if record.status == "SYNCING":
-        stale_threshold = datetime.now(timezone.utc) - timedelta(seconds=60)
-        if not (record.last_attempt_at and record.last_attempt_at < stale_threshold):
+        now_chk = datetime.now(timezone.utc)
+        lease_active = (
+            (record.lease_expires_at is not None and record.lease_expires_at > now_chk)
+            or (record.lease_expires_at is None and record.last_attempt_at and record.last_attempt_at >= now_chk - timedelta(seconds=60))
+        )
+        if lease_active:
             raise HTTPException(status_code=409, detail="Record is actively synchronizing. Please wait a moment before deleting.")
 
     if record.status == "SUCCESS" and record.permanent_patient_id:
@@ -577,9 +632,6 @@ def delete_failed_registration(
 
     temp_ref_id = record.temp_ref_id
     rec_id = record.id
-    db.delete(record)
-    db.commit()
-
     audit_service.log(
         db, "offline_patient.delete",
         actor_user_id=current_user.id,
@@ -587,6 +639,8 @@ def delete_failed_registration(
         entity_id=rec_id,
         after={"temp_ref_id": temp_ref_id},
     )
+    db.delete(record)
+    db.commit()
     return {"status": "DELETED", "temp_ref_id": temp_ref_id}
 
 
@@ -609,12 +663,13 @@ def list_failed_registrations(
     )
 
     if q and q.strip():
-        search_term = f"%{q.strip().lower()}%"
+        esc_q = q.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        search_term = f"%{esc_q}%"
         query = query.filter(
             or_(
-                CachedPatientRegistration.temp_ref_id.ilike(search_term),
-                CachedPatientRegistration.patient_data["name"].astext.ilike(search_term),
-                CachedPatientRegistration.patient_data["mobile"].astext.ilike(search_term),
+                CachedPatientRegistration.temp_ref_id.ilike(search_term, escape="\\"),
+                CachedPatientRegistration.patient_data["name"].astext.ilike(search_term, escape="\\"),
+                CachedPatientRegistration.patient_data["mobile"].astext.ilike(search_term, escape="\\"),
             )
         )
 

@@ -78,7 +78,17 @@ const Modal = (() => {
     _syncBodyLock();
   }
 
-  function confirm(title, message, { confirmText = 'Confirm', cancelText = 'Cancel', danger = false, onConfirm = null, onCancel = null } = {}) {
+  function escHtml(str) {
+    if (str == null) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function confirm(title, message, { confirmText = 'Confirm', cancelText = 'Cancel', danger = false, allowHtml = false, onConfirm = null, onCancel = null } = {}) {
     if (title && typeof title === 'object') {
       const cfg = title;
       title = cfg.title || 'Confirm';
@@ -86,9 +96,14 @@ const Modal = (() => {
       confirmText = cfg.confirmText || 'Confirm';
       cancelText = cfg.cancelText || 'Cancel';
       danger = Boolean(cfg.danger);
+      allowHtml = Boolean(cfg.allowHtml);
       onConfirm = cfg.onConfirm || null;
       onCancel = cfg.onCancel || null;
     }
+    const safeTitle = escHtml(title);
+    const safeMessage = allowHtml ? String(message || '') : escHtml(message);
+    const safeConfirmText = escHtml(confirmText);
+    const safeCancelText = escHtml(cancelText);
     return new Promise((resolve) => {
       // Remove any existing confirm modal
       const existing = document.getElementById('_confirm-modal');
@@ -100,17 +115,17 @@ const Modal = (() => {
       backdrop.innerHTML = `
         <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="_confirm-title">
           <div class="modal-header">
-            <h2 class="modal-title" id="_confirm-title">${title}</h2>
+            <h2 class="modal-title" id="_confirm-title">${safeTitle}</h2>
             <button class="modal-close" id="_confirm-cancel-x" aria-label="Close">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
           </div>
           <div class="modal-body">
-            <p style="color: var(--color-ink-muted); font-size: var(--text-base); line-height: 1.6;">${message}</p>
+            <p style="color: var(--color-ink-muted); font-size: var(--text-base); line-height: 1.6;">${safeMessage}</p>
           </div>
           <div class="modal-footer">
-            <button class="btn btn-ghost" id="_confirm-cancel">${cancelText}</button>
-            <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="_confirm-ok">${confirmText}</button>
+            <button class="btn btn-ghost" id="_confirm-cancel">${safeCancelText}</button>
+            <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="_confirm-ok">${safeConfirmText}</button>
           </div>
         </div>
       `;
@@ -139,7 +154,7 @@ const Modal = (() => {
             await onConfirm();
           } catch (_) {
             okBtn.removeAttribute('aria-busy');
-            okBtn.innerHTML = confirmText;
+            okBtn.innerHTML = safeConfirmText;
             okBtn.disabled = false;
             if (cancelBtn) cancelBtn.disabled = false;
             if (cancelX) cancelX.disabled = false;

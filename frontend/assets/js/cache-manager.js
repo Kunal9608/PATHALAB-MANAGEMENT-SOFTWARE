@@ -96,7 +96,10 @@ const CacheManager = (() => {
   function prefetch(endpoints) {
     endpoints.forEach(async (path) => {
       try {
-        const res = await fetch(path, { credentials: 'include' });
+        const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+          ? window.API.fetchWithAuthRetry
+          : fetch;
+        const res = await fetchFn(path, { method: 'GET', credentials: 'include' });
         if (res.ok) {
           const data = await res.json();
           const canonicalKey = buildKey('GET', path);

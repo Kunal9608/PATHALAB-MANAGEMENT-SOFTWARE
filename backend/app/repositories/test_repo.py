@@ -26,6 +26,10 @@ def get_all_tests(db: Session, active_only: bool = True) -> List[Test]:
     return q.order_by(*_test_order_by()).all()
 
 
+def _escape_like(val: str) -> str:
+    return val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _build_tests_filtered_query(
     db: Session,
     *,
@@ -52,11 +56,11 @@ def _build_tests_filtered_query(
     if active_only:
         query = query.filter(Test.is_active == True)
     if q:
-        pattern = f"%{q.strip()}%"
+        pattern = f"%{_escape_like(q.strip())}%"
         search_filter = or_(
-            Test.name.ilike(pattern),
-            Test.test_code.ilike(pattern),
-            Test.category.ilike(pattern),
+            Test.name.ilike(pattern, escape="\\"),
+            Test.test_code.ilike(pattern, escape="\\"),
+            Test.category.ilike(pattern, escape="\\"),
         )
         query = query.filter(search_filter)
     return query
@@ -75,12 +79,12 @@ def get_tests_paginated_with_counts(
     if active_only:
         count_q = count_q.filter(Test.is_active == True)
     if q:
-        pattern = f"%{q.strip()}%"
+        pattern = f"%{_escape_like(q.strip())}%"
         count_q = count_q.filter(
             or_(
-                Test.name.ilike(pattern),
-                Test.test_code.ilike(pattern),
-                Test.category.ilike(pattern),
+                Test.name.ilike(pattern, escape="\\"),
+                Test.test_code.ilike(pattern, escape="\\"),
+                Test.category.ilike(pattern, escape="\\"),
             )
         )
     total = count_q.count()
@@ -110,7 +114,8 @@ def get_test_by_id(db: Session, test_id: uuid.UUID) -> Optional[Test]:
 
 
 def get_test_by_name(db: Session, name: str) -> Optional[Test]:
-    return db.query(Test).filter(Test.name.ilike(name.strip())).first()
+    esc_name = (name or "").strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return db.query(Test).filter(Test.name.ilike(esc_name, escape="\\")).first()
 
 
 def generate_test_code(db: Session, year: int) -> str:
@@ -166,9 +171,12 @@ def record_price_change(db: Session, test_id: uuid.UUID, old_price: float,
     db.flush()
 
 
-def get_current_prices(db: Session, test_ids: List[uuid.UUID]) -> dict:
+def get_current_prices(db: Session, test_ids: List[uuid.UUID], active_only: bool = True) -> dict:
     """Returns {test_id: price} for quick total computation."""
-    tests = db.query(Test).filter(Test.id.in_(test_ids)).all()
+    q = db.query(Test).filter(Test.id.in_(test_ids))
+    if active_only:
+        q = q.filter(Test.is_active == True)
+    tests = q.all()
     return {str(t.id): float(t.price) for t in tests}
 
 
@@ -191,9 +199,9 @@ def get_doctors_paginated(
     if not include_inactive:
         query = query.filter(Doctor.is_active == True)
     if q:
-        search = f"%{q.strip()}%"
+        search = f"%{_escape_like(q.strip())}%"
         query = query.filter(
-            Doctor.name.ilike(search) | Doctor.clinic_name.ilike(search)
+            Doctor.name.ilike(search, escape="\\") | Doctor.clinic_name.ilike(search, escape="\\")
         )
     total = query.count()
     items = query.order_by(Doctor.name).offset((page - 1) * page_size).limit(page_size).all()

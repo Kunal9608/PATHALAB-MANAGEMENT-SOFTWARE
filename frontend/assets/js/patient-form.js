@@ -586,7 +586,7 @@ const PatientForm = (() => {
   }
 
   async function mountCashfreeUpiQrElement(qrEl, attempt) {
-    const labName = (labSettingsCache && labSettingsCache.lab_name) || 'Akriti Diagnostics Center';
+    const labName = (labSettingsCache && labSettingsCache.lab_name) || 'PATHLAB';
     qrEl.innerHTML = `
       <div style="margin-bottom:10px;">
         <div style="font-size:12px;color:var(--color-ink-faint);margin-bottom:2px;">Pay to: <strong>${escapeHtml(labName)}</strong></div>
@@ -609,6 +609,9 @@ const PatientForm = (() => {
     document.getElementById('btn-cf-cancel-qr')?.addEventListener('click', cancelPendingAttemptFromUI);
     startCountdown(attempt.expires_at);
 
+    if (typeof window.Cashfree !== 'function' && window.Shell && typeof window.Shell.ensureCashfreeSdk === 'function') {
+      await window.Shell.ensureCashfreeSdk().catch(() => {});
+    }
     if (typeof window.Cashfree !== 'function') {
       document.getElementById('cf-upi-qr-mount').innerHTML =
         '<p style="font-size:12px;color:#b91c1c;padding:12px;">Cashfree SDK failed to load. Check internet connection & CSP settings.</p>';
@@ -1324,7 +1327,12 @@ const PatientForm = (() => {
         const item = items[idx];
         if (!item) return;
         const p = item.patient_data || {};
+        let ownerId = null;
+        try {
+          ownerId = JSON.parse(localStorage.getItem('akriti_current_user') || 'null')?.id || null;
+        } catch (_) {}
         const draftObj = {
+          owner_id: ownerId || undefined,
           recover_id: item.recover_id || undefined,
           temp_ref_id: item.temp_ref_id || undefined,
           is_local: Boolean(item.is_local),
@@ -1384,6 +1392,7 @@ const PatientForm = (() => {
               confirmText: 'Keep Both (Force Save)',
               cancelText: 'Cancel Save',
               danger: true,
+              allowHtml: true,
             });
             setTimeout(() => {
               const reasonInput = document.getElementById('banner-dup-override-reason');

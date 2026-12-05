@@ -45,9 +45,9 @@ def get_default_email_template(invoice: CorporateInvoice, active_link: Optional[
     """Generates default subject, body, and Cashfree payment link state for the composer."""
     try:
         from backend.app.core.lab_settings import get_effective_lab_settings
-        lab_name = get_effective_lab_settings().get("lab_name") or "Akriti Diagnostics Center"
+        lab_name = get_effective_lab_settings().get("lab_name") or "PATHLAB"
     except Exception:
-        lab_name = "Akriti Diagnostics Center"
+        lab_name = "PATHLAB"
 
     inv_num = invoice.invoice_number or "DRAFT"
     comp_name = invoice.company.company_name if invoice.company else "Valued Organization"
@@ -507,7 +507,7 @@ def send_corporate_payment_receipt_email(
         lab_settings = get_effective_lab_settings()
     except Exception:
         lab_settings = None
-    lab_name = (lab_settings or {}).get("lab_name") or "Akriti Diagnostics Center"
+    lab_name = (lab_settings or {}).get("lab_name") or "PATHLAB"
 
     inv_num = invoice.invoice_number or "INVOICE"
     inv_num_clean = inv_num.replace("/", "_").replace(" ", "_")
@@ -820,9 +820,9 @@ def send_corporate_refund_email(
 
     try:
         from backend.app.core.lab_settings import get_effective_lab_settings
-        lab_name = get_effective_lab_settings().get("lab_name") or "Akriti Diagnostics Center"
+        lab_name = get_effective_lab_settings().get("lab_name") or "PATHLAB"
     except Exception:
-        lab_name = "Akriti Diagnostics Center"
+        lab_name = "PATHLAB"
 
     if stage == "initiated":
         subject = f"Corporate Refund Initiated — Invoice {inv_num} | {lab_name.upper()}"

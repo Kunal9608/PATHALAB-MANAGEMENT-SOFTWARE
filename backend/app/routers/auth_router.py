@@ -116,6 +116,7 @@ def logout(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
 ):
     from backend.app.core.security import decode_token, hash_token
+    from backend.app.dependencies import invalidate_cached_auth_session, invalidate_cached_user_sessions
     from backend.app.repositories import session_repo as srepo
 
     # Verify CSRF if request is authenticated via cookies without explicit Bearer header
@@ -130,6 +131,8 @@ def logout(
     elif request.cookies.get("access_token"):
         access_token = request.cookies.get("access_token")
 
+    revoked_sids: list[str] = []
+    revoked_uids: list[uuid.UUID] = []
     if access_token:
         try:
             payload = decode_token(access_token)
@@ -138,6 +141,7 @@ def logout(
                 sid_str = payload.get("sid")
                 if user_id_str and sid_str:
                     srepo.revoke_user_session(db, uuid.UUID(sid_str), uuid.UUID(user_id_str))
+                    revoked_sids.append(str(sid_str))
         except Exception:
             pass
 
@@ -148,11 +152,20 @@ def logout(
             if ref_payload.get("type") == "refresh":
                 ref_user_id_str = ref_payload.get("sub")
                 if ref_user_id_str:
-                    srepo.revoke_session_by_token_hash(db, hash_token(refresh), user_id=uuid.UUID(ref_user_id_str))
+                    uid_obj = uuid.UUID(ref_user_id_str)
+                    srepo.revoke_session_by_token_hash(db, hash_token(refresh), user_id=uid_obj)
+                    if ref_payload.get("sid"):
+                        revoked_sids.append(str(ref_payload["sid"]))
+                    else:
+                        revoked_uids.append(uid_obj)
         except Exception:
             pass
 
     db.commit()
+    for rsid in revoked_sids:
+        invalidate_cached_auth_session(rsid)
+    for ruid in revoked_uids:
+        invalidate_cached_user_sessions(db, ruid)
     _clear_auth_cookies(response)
     return {"message": "Logged out successfully"}
 
@@ -164,10 +177,10 @@ def request_otp(payload: OtpRequestSchema, request: Request, db: Session = Depen
     from backend.app.services.recaptcha_service import verify_recaptcha_token
 
     purpose_val = getattr(payload.purpose, "value", payload.purpose)
-    if purpose_val == "admin_create":
+    if purpose_val not in ("login", "password_reset"):
         raise HTTPException(
             status_code=403,
-            detail="Admin creation OTP must be requested from the authenticated admin endpoint.",
+            detail="Privileged OTP purposes must be requested from their authenticated endpoints.",
         )
 
     if not verify_recaptcha_token(payload.recaptcha_token):
@@ -198,10 +211,10 @@ def verify_otp(
         raise HTTPException(status_code=400, detail="OTP code is required")
 
     purpose_val = getattr(payload.purpose, "value", payload.purpose)
-    if purpose_val == "admin_create":
+    if purpose_val not in ("login", "password_reset"):
         raise HTTPException(
             status_code=403,
-            detail="Admin creation OTP must be verified from the authenticated admin endpoint.",
+            detail="Privileged OTP purposes must be verified from their authenticated endpoints.",
         )
 
     ip = get_client_ip(request)
@@ -308,7 +321,9 @@ def reset_password(
 
 
 @router.post("/refresh")
+@limiter.limit("30/minute")
 def refresh_token(request: Request, response: Response, db: Session = Depends(get_db)):
+    require_prod_limiter_ready()
     refresh = request.cookies.get("refresh_token")
     if not refresh:
         raise HTTPException(status_code=401, detail="No refresh token")
@@ -344,6 +359,30 @@ class ProfileUpdate(PydanticModel):
     name: Optional[str] = None
     mobile: Optional[str] = None
 
+    @classmethod
+    def _validate_non_empty(cls, v: Optional[str], max_len: int, field_name: str) -> Optional[str]:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s or len(s) > max_len:
+            raise ValueError(f"{field_name} must be 1 to {max_len} characters")
+        return s
+
+    from pydantic import field_validator as _fv
+
+    @_fv("name")
+    @classmethod
+    def validate_name(cls, v: Optional[str]) -> Optional[str]:
+        return cls._validate_non_empty(v, 120, "Name")
+
+    @_fv("mobile")
+    @classmethod
+    def validate_mobile(cls, v: Optional[str]) -> Optional[str]:
+        import re as _re
+        if v is not None and not _re.match(r"^[6-9]\d{9}$", v.strip()):
+            raise ValueError("Must be a valid 10-digit Indian mobile number")
+        return v.strip() if v is not None else None
+
 
 @router.patch("/me/profile")
 def update_my_profile(
@@ -351,21 +390,55 @@ def update_my_profile(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    from backend.app.dependencies import invalidate_cached_user_sessions
     from backend.app.repositories import user_repo
 
     updates = payload.model_dump(exclude_none=True)
+    updated_user = current_user
     if updates:
-        user_repo.update_user(db, current_user.id, **updates)
+        updated_user = user_repo.update_user(db, current_user.id, **updates) or current_user
         db.commit()
-    updated = user_repo.get_by_id(db, current_user.id)
+        invalidate_cached_user_sessions(db, current_user.id)
     return {
-        "id": str(updated.id),
-        "name": updated.name,
-        "email": updated.email,
-        "mobile": getattr(updated, "mobile", None),
-        "role": updated.role,
-        "view_scope": updated.view_scope,
+        "id": str(updated_user.id),
+        "name": updated_user.name,
+        "email": updated_user.email,
+        "mobile": getattr(updated_user, "mobile", None),
+        "role": updated_user.role,
+        "view_scope": updated_user.view_scope,
     }
+
+
+class AuthenticatedPasswordOtpRequest(PydanticModel):
+    recaptcha_token: Optional[str] = None
+
+
+@router.post("/me/password-otp/request")
+@limiter.limit("3/5minute")
+def request_my_password_change_otp(
+    request: Request,
+    payload: Optional[AuthenticatedPasswordOtpRequest] = None,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Authenticated endpoint for requesting an OTP to change the current user's password."""
+    require_prod_limiter_ready()
+    from backend.app.models.otp_request import OtpPurposeEnum
+    from backend.app.services.recaptcha_service import verify_recaptcha_token
+
+    token = payload.recaptcha_token if payload else None
+    if not verify_recaptcha_token(token):
+        raise HTTPException(status_code=400, detail="reCAPTCHA verification failed. Please try again.")
+
+    ip = get_client_ip(request)
+    try:
+        auth_service.request_otp(db, current_user.email, OtpPurposeEnum.password_change, ip)
+    except PermissionError as e:
+        msg = str(e)
+        if "wait" in msg.lower():
+            raise HTTPException(status_code=429, detail=msg)
+        raise HTTPException(status_code=400, detail=msg)
+    return {"message": "OTP request accepted. Please check your registered email."}
 
 
 class ChangePasswordPayload(PydanticModel):
@@ -375,6 +448,7 @@ class ChangePasswordPayload(PydanticModel):
 
 
 @router.post("/me/change-password")
+@limiter.limit("5/minute")
 def change_my_password(
     payload: ChangePasswordPayload,
     request: Request,
@@ -382,7 +456,9 @@ def change_my_password(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    require_prod_limiter_ready()
     from backend.app.core.security import hash_password, validate_password_policy, verify_password
+    from backend.app.dependencies import invalidate_cached_user_sessions
     from backend.app.repositories import session_repo as srepo, user_repo
 
     if not payload.current_password and not payload.otp_code:
@@ -406,5 +482,6 @@ def change_my_password(
     user_repo.update_user(db, current_user.id, password_hash=new_hash, must_reset_password=False)
     srepo.revoke_all_user_sessions(db, current_user.id)
     db.commit()
+    invalidate_cached_user_sessions(db, current_user.id)
     _clear_auth_cookies(response)
     return {"message": "Password changed successfully. Please sign in again."}

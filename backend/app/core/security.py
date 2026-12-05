@@ -130,16 +130,25 @@ def create_refresh_token(user_id: str, session_id: Optional[str] = None) -> str:
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def create_short_lived_token(user_id: str, purpose: str = "password_reset", minutes: int = 10) -> str:
+def create_short_lived_token(
+    user_id: str,
+    purpose: str = "password_reset",
+    minutes: int = 10,
+    extra_claims: Optional[Dict[str, Any]] = None,
+) -> str:
     import uuid
     expire = datetime.now(timezone.utc) + timedelta(minutes=minutes)
-    payload = {
+    payload: Dict[str, Any] = {
         "sub": str(user_id),
         "exp": expire,
         "purpose": purpose,
         "type": "short",
         "jti": str(uuid.uuid4()),
     }
+    if extra_claims:
+        for k, v in extra_claims.items():
+            if k not in ("sub", "exp", "purpose", "type", "jti"):
+                payload[k] = v
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
@@ -204,9 +213,12 @@ def canonical_json(data: dict) -> str:
 
 
 def sanitize_csv_cell(value: Any) -> str:
-    """Neutralize spreadsheet formula injection characters (=, +, -, @, tab, CR) on CSV export."""
+    """Neutralize spreadsheet formula injection characters (=, +, -, @, tab, CR, LF) on CSV export."""
     s = "" if value is None else str(value)
-    if s and (s.lstrip().startswith(("=", "+", "-", "@")) or s.startswith(("\t", "\r"))):
+    if s and (
+        s.lstrip(" \t\r\n\x0b\x0c").startswith(("=", "+", "-", "@"))
+        or s.startswith(("\t", "\r", "\n"))
+    ):
         return "'" + s
     return s
 

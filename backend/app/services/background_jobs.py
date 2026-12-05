@@ -32,6 +32,7 @@ _job_handlers: Dict[str, Callable[[Dict[str, Any]], None]] = {}
 _worker_stop = threading.Event()
 _worker_wake = threading.Event()
 _worker_threads: list[threading.Thread] = []
+_jobs_lock = threading.Lock()
 
 
 def notify_jobs_worker() -> None:
@@ -180,9 +181,13 @@ def process_pending_jobs(batch_size: int = 20, *, lease_seconds: int = _JOB_LEAS
     Fails closed (returns 0) if SKIP LOCKED acquisition fails.
     """
     global _last_reclaim_monotonic
+    should_reclaim = False
     now_mono = time.monotonic()
-    if now_mono - _last_reclaim_monotonic >= _RECLAIM_INTERVAL_SECONDS:
-        _last_reclaim_monotonic = now_mono
+    with _jobs_lock:
+        if now_mono - _last_reclaim_monotonic >= _RECLAIM_INTERVAL_SECONDS:
+            _last_reclaim_monotonic = now_mono
+            should_reclaim = True
+    if should_reclaim:
         try:
             reclaim_stale_running_jobs(max_jobs=100, lease_seconds=lease_seconds)
         except Exception as exc:
@@ -276,7 +281,8 @@ def process_pending_jobs(batch_size: int = 20, *, lease_seconds: int = _JOB_LEAS
 def _worker_loop() -> None:
     while not _worker_stop.is_set():
         try:
-            cnt = process_pending_jobs(batch_size=50)
+            # Small batch claim (5) keeps I/O jobs well inside 120s lease without duplicate reclaims
+            cnt = process_pending_jobs(batch_size=5)
             if cnt == 0 and not _worker_stop.is_set():
                 # Staggered idle wait across worker threads to avoid thundering-herd DB polling
                 _worker_wake.wait(15.0 + random.uniform(0.0, 4.0))

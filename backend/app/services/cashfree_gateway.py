@@ -13,6 +13,7 @@ import logging
 import random
 import threading
 import time
+import weakref
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -24,8 +25,8 @@ logger = logging.getLogger("akriti.cashfree")
 
 _HTTP_CLIENT: Optional[httpx.Client] = None
 _HTTP_CLIENT_LOCK = threading.Lock()
-_ASYNC_CLIENTS: Dict[int, httpx.AsyncClient] = {}
-_ASYNC_SEMS: Dict[int, asyncio.Semaphore] = {}
+_ASYNC_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
+_ASYNC_SEMS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
 _ASYNC_LOCK = threading.Lock()
 _HTTP_TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0)
 
@@ -53,13 +54,12 @@ def _get_http_client() -> httpx.Client:
 def _get_async_http_client() -> tuple[httpx.AsyncClient, asyncio.Semaphore]:
     """Per-event-loop shared persistent AsyncClient + bulkhead semaphore for 1,000+ TPS non-blocking I/O."""
     loop = asyncio.get_running_loop()
-    lid = id(loop)
-    client = _ASYNC_CLIENTS.get(lid)
-    sem = _ASYNC_SEMS.get(lid)
+    client = _ASYNC_CLIENTS.get(loop)
+    sem = _ASYNC_SEMS.get(loop)
     if client is None or client.is_closed or sem is None:
         with _ASYNC_LOCK:
-            client = _ASYNC_CLIENTS.get(lid)
-            sem = _ASYNC_SEMS.get(lid)
+            client = _ASYNC_CLIENTS.get(loop)
+            sem = _ASYNC_SEMS.get(loop)
             if client is None or client.is_closed:
                 max_inflight = max(32, int(getattr(settings, "CASHFREE_MAX_INFLIGHT", 512) or 512))
                 client = httpx.AsyncClient(
@@ -70,24 +70,24 @@ def _get_async_http_client() -> tuple[httpx.AsyncClient, asyncio.Semaphore]:
                         keepalive_expiry=30.0,
                     ),
                 )
-                _ASYNC_CLIENTS[lid] = client
+                _ASYNC_CLIENTS[loop] = client
             if sem is None:
                 sem = asyncio.Semaphore(max(32, int(getattr(settings, "CASHFREE_MAX_INFLIGHT", 512) or 512)))
-                _ASYNC_SEMS[lid] = sem
+                _ASYNC_SEMS[loop] = sem
     return client, sem
 
 
 async def aclose_http_clients() -> None:
     """Cleanly close persistent sync/async HTTP connection pools on shutdown."""
     global _HTTP_CLIENT
-    for lid, client in list(_ASYNC_CLIENTS.items()):
+    for loop, client in list(_ASYNC_CLIENTS.items()):
         try:
             if client and not client.is_closed:
                 await client.aclose()
         except Exception:
             pass
-        _ASYNC_CLIENTS.pop(lid, None)
-        _ASYNC_SEMS.pop(lid, None)
+        _ASYNC_CLIENTS.pop(loop, None)
+        _ASYNC_SEMS.pop(loop, None)
     if _HTTP_CLIENT and not _HTTP_CLIENT.is_closed:
         try:
             _HTTP_CLIENT.close()
@@ -358,9 +358,16 @@ def cancel_payment_link(link_id: str, *, idempotency_key: str) -> Dict[str, Any]
     )
 
 
-def verify_webhook_signature(timestamp: str, raw_body: bytes, received_signature: str, secret: Optional[str] = None) -> bool:
+def verify_webhook_signature(
+    timestamp: str,
+    raw_body: bytes,
+    received_signature: str,
+    secret: Optional[str] = None,
+    *,
+    max_age_seconds: int = 300,
+) -> bool:
     """
-    Verify Cashfree webhook signature per official docs:
+    Verify Cashfree webhook signature and timestamp freshness window (<= 300s):
     signatureData = timestamp + rawBody
     expected = Base64(HMAC-SHA256(client_secret, signatureData))
     """
@@ -369,8 +376,23 @@ def verify_webhook_signature(timestamp: str, raw_body: bytes, received_signature
     sig_clean = (received_signature or "").strip()
     if not sec or not ts_clean or not sig_clean or raw_body is None:
         return False
-    if len(ts_clean) > 32 or len(sig_clean) > 256 or len(raw_body) > 1048576:
+    if len(ts_clean) > 40 or len(sig_clean) > 256 or len(raw_body) > 1048576:
         return False
+    if max_age_seconds > 0:
+        try:
+            if ts_clean.isdigit():
+                val = int(ts_clean)
+                ts_sec = val / 1000.0 if val > 10**11 else float(val)
+            else:
+                from datetime import datetime, timezone
+                dt = datetime.fromisoformat(ts_clean.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                ts_sec = dt.timestamp()
+            if abs(time.time() - ts_sec) > max_age_seconds:
+                return False
+        except Exception:
+            return False
     try:
         raw_text = raw_body.decode("utf-8")
     except UnicodeDecodeError:
@@ -379,7 +401,7 @@ def verify_webhook_signature(timestamp: str, raw_body: bytes, received_signature
     digest = hmac.new(sec.encode("utf-8"), signature_data, hashlib.sha256).digest()
     expected_b64 = base64.b64encode(digest).decode("utf-8")
     return hmac.compare_digest(expected_b64, sig_clean)
-
+  
 
 def _map_gateway_http_error(resp: httpx.Response) -> CashfreeGatewayError:
     try:

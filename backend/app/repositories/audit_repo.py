@@ -1,5 +1,5 @@
 """Audit log repository — INSERT only."""
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc
 from typing import Optional, List
 import uuid
@@ -32,7 +32,8 @@ def get_logs(db: Session, page: int = 1, page_size: int = 50,
              date_from=None, date_to=None):
     q = db.query(AuditLog)
     if action:
-        q = q.filter(AuditLog.action.ilike(f"%{action}%"))
+        esc_action = action.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        q = q.filter(AuditLog.action.ilike(f"%{esc_action}%", escape="\\"))
     if user_id:
         q = q.filter(AuditLog.actor_user_id == user_id)
     if date_from:
@@ -44,7 +45,13 @@ def get_logs(db: Session, page: int = 1, page_size: int = 50,
     count_q = q.limit(1000).subquery()
     total = db.query(count_q).count()
     
-    items = q.order_by(desc(AuditLog.id)).offset((page - 1) * page_size).limit(page_size).all()
+    items = (
+        q.options(joinedload(AuditLog.actor))
+        .order_by(desc(AuditLog.id))
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
     return items, total
 
 

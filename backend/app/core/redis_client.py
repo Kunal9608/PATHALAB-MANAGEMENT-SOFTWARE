@@ -81,9 +81,16 @@ def get_redis():
 
 
 def reset_redis(cooldown: bool = True):
-    """Invalidate cached client on runtime connection drops without tearing down sibling sockets in-flight."""
+    """Invalidate cached client on runtime connection drops and cleanly close old socket pool."""
     global _redis_pool, _redis_client, _last_fail_time
+    old_pool = None
     with _redis_lock:
+        old_pool = _redis_pool
         _redis_pool = None
         _redis_client = None
         _last_fail_time = time.time() if cooldown else 0.0
+    if old_pool is not None:
+        try:
+            old_pool.disconnect()
+        except Exception:
+            pass

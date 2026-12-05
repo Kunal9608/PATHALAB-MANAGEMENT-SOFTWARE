@@ -61,11 +61,32 @@ class StaffUpdate(BaseModel):
     can_create_admins: Optional[bool] = None
     role: Optional[str] = None
 
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v):
+        if v is not None:
+            cleaned = v.strip()
+            if not cleaned or len(cleaned) > 120:
+                raise ValueError("Name must be 1 to 120 characters")
+            return cleaned
+        return v
+
+    @field_validator("view_scope")
+    @classmethod
+    def validate_scope(cls, v):
+        if v is not None:
+            val = str(v).strip().lower()
+            if val not in ("all", "own"):
+                raise ValueError("view_scope must be 'all' or 'own'")
+            return val
+        return v
+
     @field_validator("mobile")
     @classmethod
     def validate_mobile(cls, v):
-        if v and not re.match(r"^[6-9]\d{9}$", v):
-            raise ValueError("Must be a valid 10-digit Indian mobile number")
+        if v is not None:
+            if not re.match(r"^[6-9]\d{9}$", v):
+                raise ValueError("Must be a valid 10-digit Indian mobile number")
         return v
 
     @field_validator("aadhar")

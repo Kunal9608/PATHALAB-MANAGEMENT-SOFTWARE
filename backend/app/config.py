@@ -217,7 +217,7 @@ class Settings(BaseSettings):
     MAIL_USERNAME: str = ""
     MAIL_PASSWORD: str = ""
     MAIL_FROM: str = "accounts@akritidc.in"
-    MAIL_FROM_NAME: str = "Akriti Diagnostics Center"
+    MAIL_FROM_NAME: str = "PATHLAB"
     MAIL_PORT: int = 587
     MAIL_SERVER: str = "smtp.gmail.com"
     MAIL_TLS: bool = True
@@ -227,7 +227,7 @@ class Settings(BaseSettings):
 
     # Lab
     LAB_UPI_VPA: str = "akritidc@upi"
-    LAB_NAME: str = "AKRITI DIAGNOSTICS CENTER"
+    LAB_NAME: str = "PATHLAB"
     LAB_ADDRESS: str = "NEAR, PUSHPANJALI MOTORS, PIRPAINDI ROAD, GODDA 814133 JHARKHAND"
     LAB_PHONE: str = "9876543210"
     LAB_GSTIN: str = ""
@@ -457,7 +457,13 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> List[str]:
-        return [o.strip().rstrip("/") for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+        origins = [o.strip().rstrip("/") for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+        if self.is_production:
+            origins = [
+                o for o in origins
+                if not any(h in o.lower() for h in ("localhost", "127.0.0.1", "0.0.0.0"))
+            ]
+        return origins
 
     @property
     def is_production(self) -> bool:
@@ -465,7 +471,7 @@ class Settings(BaseSettings):
 
     @property
     def cookie_secure(self) -> bool:
-        return self.is_production
+        return self.ENVIRONMENT.lower() in ("production", "prod", "prd", "staging", "stage")
 
     class Config:
         env_file = ROOT_ENV_FILE

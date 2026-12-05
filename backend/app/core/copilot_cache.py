@@ -5,7 +5,10 @@ graceful PostgreSQL fallback, versioned keys, and negative caching.
 import os
 import json
 import logging
+import threading
 import time
+import asyncio
+import weakref
 from typing import Optional, Any, Dict
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
@@ -14,9 +17,9 @@ from backend.app.config import settings
 
 logger = logging.getLogger("akriti.copilot.cache")
 
-# Shared connection pool
-_async_pool: Optional[aioredis.ConnectionPool] = None
-_async_redis_client: Optional[aioredis.Redis] = None
+# Per-event-loop async Redis connection pools (avoids cross-loop "Future attached to a different loop")
+_loop_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, aioredis.Redis]" = weakref.WeakKeyDictionary()
+_pool_lock = threading.Lock()
 _redis_available: bool = True
 _last_error_log_time: float = 0.0
 
@@ -33,80 +36,87 @@ cache_metrics = {
 }
 
 # L1 In-Memory Fast Cache (TTL-based) to safeguard against Redis latency or transient reconnects
+_l1_lock = threading.Lock()
 _l1_cache: Dict[str, Any] = {}
 _l1_max_size: int = 1000
+_MAX_SCAN_KEYS = 500
 
 def _get_l1(key: str) -> Optional[Any]:
-    entry = _l1_cache.get(key)
-    if entry is not None:
-        exp, val = entry
-        if time.time() < exp:
-            return val
-        _l1_cache.pop(key, None)
-    return None
+    with _l1_lock:
+        entry = _l1_cache.get(key)
+        if entry is not None:
+            exp, val = entry
+            if time.time() < exp:
+                return val
+            _l1_cache.pop(key, None)
+        return None
 
 def _set_l1(key: str, val: Any, ttl: int):
     now = time.time()
-    if len(_l1_cache) >= _l1_max_size:
-        expired = [k for k, (exp, _) in _l1_cache.items() if now >= exp]
-        for k in expired:
-            _l1_cache.pop(k, None)
+    with _l1_lock:
         if len(_l1_cache) >= _l1_max_size:
-            oldest = sorted(_l1_cache.keys(), key=lambda k: _l1_cache[k][0])[:200]
-            for k in oldest:
+            expired = [k for k, (exp, _) in list(_l1_cache.items()) if now >= exp]
+            for k in expired:
                 _l1_cache.pop(k, None)
-    _l1_cache[key] = (now + max(1, ttl), val)
+            if len(_l1_cache) >= _l1_max_size:
+                oldest = sorted(_l1_cache.keys(), key=lambda k: _l1_cache[k][0])[:200]
+                for k in oldest:
+                    _l1_cache.pop(k, None)
+        _l1_cache[key] = (now + min(max(1, ttl), 2), val)
 
 def _invalidate_l1(prefix_or_sub: str):
     prefix = prefix_or_sub.rstrip("*")
-    to_del = [k for k in _l1_cache.keys() if prefix in k]
-    for k in to_del:
-        _l1_cache.pop(k, None)
+    with _l1_lock:
+        to_del = [k for k in list(_l1_cache.keys()) if prefix in k]
+        for k in to_del:
+            _l1_cache.pop(k, None)
 
 
-def _get_async_pool() -> Optional[aioredis.ConnectionPool]:
-    global _async_pool
+def _create_async_pool() -> Optional[aioredis.ConnectionPool]:
     if not getattr(settings, "REDIS_ENABLED", True):
         return None
     try:
         if os.getenv("RENDER") and settings.REDIS_URL in ("redis://localhost:6379/0", "redis://localhost:6379", ""):
             return None
-        if _async_pool is None:
-            kwargs = {
-                "decode_responses": True,
-                "max_connections": 20,
-                "socket_connect_timeout": 2.0,
-                "socket_timeout": 2.0,
-            }
-            if settings.REDIS_URL.startswith("rediss://"):
-                import ssl
-                verify_ssl = os.getenv("REDIS_SSL_VERIFY", "true").lower() in ("true", "1", "yes")
-                kwargs["ssl_cert_reqs"] = ssl.CERT_REQUIRED if verify_ssl else ssl.CERT_NONE
-                ca_certs = os.getenv("REDIS_SSL_CA_CERTS")
-                if ca_certs and os.path.exists(ca_certs):
-                    kwargs["ssl_ca_certs"] = ca_certs
+        kwargs = {
+            "decode_responses": True,
+            "max_connections": 20,
+            "socket_connect_timeout": 2.0,
+            "socket_timeout": 2.0,
+        }
+        if settings.REDIS_URL.startswith("rediss://"):
+            import ssl
+            verify_ssl = os.getenv("REDIS_SSL_VERIFY", "true").lower() in ("true", "1", "yes")
+            kwargs["ssl_cert_reqs"] = ssl.CERT_REQUIRED if verify_ssl else ssl.CERT_NONE
+            ca_certs = os.getenv("REDIS_SSL_CA_CERTS")
+            if ca_certs and os.path.exists(ca_certs):
+                kwargs["ssl_ca_certs"] = ca_certs
 
-            _async_pool = aioredis.ConnectionPool.from_url(
-                settings.REDIS_URL,
-                **kwargs
-            )
+        return aioredis.ConnectionPool.from_url(settings.REDIS_URL, **kwargs)
     except Exception as e:
         logger.warning(f"Failed to create Redis connection pool: {e}")
         return None
-    return _async_pool
 
 
 def get_async_redis() -> Optional[aioredis.Redis]:
-    global _async_redis_client, _redis_available, _last_error_log_time
     if not getattr(settings, "REDIS_ENABLED", True):
         return None
     try:
-        pool = _get_async_pool()
-        if pool is None:
-            return None
-        if _async_redis_client is None:
-            _async_redis_client = aioredis.Redis(connection_pool=pool)
-        return _async_redis_client
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    try:
+        client = _loop_clients.get(loop)
+        if client is None:
+            with _pool_lock:
+                client = _loop_clients.get(loop)
+                if client is None:
+                    pool = _create_async_pool()
+                    if pool is None:
+                        return None
+                    client = aioredis.Redis(connection_pool=pool)
+                    _loop_clients[loop] = client
+        return client
     except Exception as e:
         logger.warning(f"Failed to get async Redis client: {e}")
         return None
@@ -241,9 +251,11 @@ async def async_invalidate_patient(patient_code: str):
     norm_code = patient_code.strip().upper()
     _invalidate_l1(f"copilot:{KEY_VERSION}:patient:{norm_code}")
     _invalidate_l1(f"copilot:{KEY_VERSION}:patient_not_found:{norm_code}")
+    _invalidate_l1(f"copilot:{KEY_VERSION}:phone:")
     _invalidate_l1(f"copilot:{KEY_VERSION}:pending_reports")
     _invalidate_l1(f"copilot:{KEY_VERSION}:latest_reports")
     _invalidate_l1(f"copilot:{KEY_VERSION}:finance")
+    _invalidate_l1("copilot:lab_overview:")
 
     client = get_async_redis()
     if client is None:
@@ -253,16 +265,21 @@ async def async_invalidate_patient(patient_code: str):
             patient_not_found_key(norm_code),
             patient_key(norm_code, "all"),
         ]
-        # Also delete pattern keys if staff-scoped
+        # Non-blocking SCAN for staff-scoped pattern keys (avoids O(N) KEYS stop-the-world)
         for pat in [
             f"copilot:{KEY_VERSION}:patient:{norm_code}:*",
+            f"copilot:{KEY_VERSION}:phone:*",
             f"copilot:{KEY_VERSION}:pending_reports:*",
             f"copilot:{KEY_VERSION}:latest_reports:*",
             f"copilot:{KEY_VERSION}:finance:*",
+            "copilot:lab_overview:*",
         ]:
-            keys = await client.keys(pat)
-            if keys:
-                keys_to_del.extend([k.decode("utf-8") if isinstance(k, bytes) else str(k) for k in keys])
+            scanned = 0
+            async for k in client.scan_iter(match=pat, count=200):
+                keys_to_del.append(k.decode("utf-8") if isinstance(k, bytes) else str(k))
+                scanned += 1
+                if scanned >= _MAX_SCAN_KEYS:
+                    break
 
         if keys_to_del:
             await client.delete(*set(keys_to_del))
@@ -277,9 +294,11 @@ def invalidate_patient_sync(patient_code: str):
     norm_code = patient_code.strip().upper()
     _invalidate_l1(f"copilot:{KEY_VERSION}:patient:{norm_code}")
     _invalidate_l1(f"copilot:{KEY_VERSION}:patient_not_found:{norm_code}")
+    _invalidate_l1(f"copilot:{KEY_VERSION}:phone:")
     _invalidate_l1(f"copilot:{KEY_VERSION}:pending_reports")
     _invalidate_l1(f"copilot:{KEY_VERSION}:latest_reports")
     _invalidate_l1(f"copilot:{KEY_VERSION}:finance")
+    _invalidate_l1("copilot:lab_overview:")
 
     from backend.app.core.redis_client import get_redis
     r = get_redis()
@@ -289,14 +308,19 @@ def invalidate_patient_sync(patient_code: str):
         keys_to_del: list[str] = [patient_not_found_key(norm_code), patient_key(norm_code, "all")]
         for pattern in [
             f"copilot:{KEY_VERSION}:patient:{norm_code}:*",
+            f"copilot:{KEY_VERSION}:phone:*",
             f"copilot:{KEY_VERSION}:pending_reports:*",
             f"copilot:{KEY_VERSION}:latest_reports:*",
             f"copilot:{KEY_VERSION}:finance:*",
+            "copilot:lab_overview:*",
         ]:
             try:
-                matched = r.keys(pattern)
-                if matched:
-                    keys_to_del.extend([k.decode("utf-8") if isinstance(k, bytes) else str(k) for k in matched])
+                scanned = 0
+                for k in r.scan_iter(match=pattern, count=200):
+                    keys_to_del.append(k.decode("utf-8") if isinstance(k, bytes) else str(k))
+                    scanned += 1
+                    if scanned >= _MAX_SCAN_KEYS:
+                        break
             except Exception:
                 pass
         if keys_to_del:
@@ -308,6 +332,7 @@ def invalidate_patient_sync(patient_code: str):
 
 async def async_invalidate_test(test_code: Optional[str] = None):
     """Invalidate test catalog cache asynchronously."""
+    _invalidate_l1(f"copilot:{KEY_VERSION}:test:")
     client = get_async_redis()
     if client is None:
         return
@@ -316,7 +341,11 @@ async def async_invalidate_test(test_code: Optional[str] = None):
             await client.delete(test_key(test_code))
         else:
             pattern = f"copilot:{KEY_VERSION}:test:*"
-            keys = await client.keys(pattern)
+            keys = []
+            async for k in client.scan_iter(match=pattern, count=200):
+                keys.append(k)
+                if len(keys) >= _MAX_SCAN_KEYS:
+                    break
             if keys:
                 await client.delete(*keys)
         cache_metrics["invalidations"] += 1
@@ -326,6 +355,7 @@ async def async_invalidate_test(test_code: Optional[str] = None):
 
 def invalidate_test_sync(test_code: Optional[str] = None):
     """Synchronous test catalog cache invalidation helper."""
+    _invalidate_l1(f"copilot:{KEY_VERSION}:test:")
     from backend.app.core.redis_client import get_redis
     r = get_redis()
     if not r:
@@ -334,11 +364,35 @@ def invalidate_test_sync(test_code: Optional[str] = None):
         if test_code:
             r.delete(test_key(test_code))
         else:
-            keys = r.keys(f"copilot:{KEY_VERSION}:test:*")
+            keys = []
+            for k in r.scan_iter(match=f"copilot:{KEY_VERSION}:test:*", count=200):
+                keys.append(k)
+                if len(keys) >= _MAX_SCAN_KEYS:
+                    break
             if keys:
                 r.delete(*keys)
     except Exception as e:
         logger.warning(f"Sync test cache invalidation error: {e}")
+
+
+async def close_loop_redis() -> None:
+    """Close and detach any async Redis client bound to the current ephemeral event loop."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    client = None
+    with _pool_lock:
+        client = _loop_clients.pop(loop, None)
+    if client is not None:
+        try:
+            await client.aclose()
+        except Exception:
+            pass
+        try:
+            await client.connection_pool.disconnect(inuse_connections=True)
+        except Exception:
+            pass
 
 
 # Aliases for consistent naming

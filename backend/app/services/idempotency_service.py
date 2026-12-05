@@ -184,12 +184,19 @@ def with_idempotency(
                             pass
                     return existing.response_body
                 if existing.status == "processing":
-                    # Wait briefly in case in-flight transaction finishes, else 409
-                    raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
-                # Previous attempt status == 'failed': reclaim cleanly
-                existing.status = "processing"
-                existing.expires_at = expires_at
-                sess.flush()
+                    created = existing.created_at
+                    if created and created.tzinfo is None:
+                        created = created.replace(tzinfo=timezone.utc)
+                    # Reclaim orphaned 'processing' locks older than 60s instead of sticking for 24h
+                    if created and (now - created) < timedelta(seconds=60):
+                        raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
+                    existing.expires_at = expires_at
+                    sess.flush()
+                else:
+                    # Previous attempt status == 'failed': reclaim cleanly
+                    existing.status = "processing"
+                    existing.expires_at = expires_at
+                    sess.flush()
 
         # Execute business mutation handler
         try:
@@ -307,30 +314,48 @@ async def awith_idempotency(
 
     req_hash = request_hash or compute_request_hash({"key": key}, endpoint=operation)
     redis_key = f"idem:v2:{operation}:{user_id}:{key}"
-    redis = get_redis()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(seconds=ttl)
 
-    if redis:
+    def _redis_get_fast():
+        redis = get_redis()
+        if not redis:
+            return None
         try:
-            cached = redis.get(redis_key)
-            if cached:
-                parsed = json.loads(cached)
-                if parsed.get("status") == "processing":
-                    raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
-                if parsed.get("request_hash") and parsed.get("request_hash") != req_hash:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Idempotency-Key conflict: key already used for a different request payload.",
-                    )
-                if "response_body" in parsed:
-                    return parsed["response_body"]
-        except HTTPException:
-            raise
+            return redis.get(redis_key)
         except Exception as exc:
             logger.debug(f"Redis idempotency fast check skipped: {exc}")
             reset_redis()
+            return None
 
-    now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(seconds=ttl)
+    def _redis_set_fast(body: Any):
+        redis = get_redis()
+        if not redis:
+            return
+        try:
+            redis.setex(
+                redis_key,
+                min(ttl, 3600),
+                json.dumps(
+                    {"status": "completed", "request_hash": req_hash, "response_body": body},
+                    default=str,
+                ),
+            )
+        except Exception:
+            pass
+
+    cached = await run_in_threadpool(_redis_get_fast)
+    if cached:
+        parsed = json.loads(cached)
+        if parsed.get("status") == "processing":
+            raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
+        if parsed.get("request_hash") and parsed.get("request_hash") != req_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="Idempotency-Key conflict: key already used for a different request payload.",
+            )
+        if "response_body" in parsed:
+            return parsed["response_body"]
 
     def _reserve():
         with SessionLocal() as sess:
@@ -385,7 +410,11 @@ async def awith_idempotency(
                     if existing.status == "completed":
                         return ("replay", existing.response_body)
                     if existing.status == "processing":
-                        raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
+                        created = existing.created_at
+                        if created and created.tzinfo is None:
+                            created = created.replace(tzinfo=timezone.utc)
+                        if created and (now - created) < timedelta(seconds=60):
+                            raise HTTPException(status_code=409, detail="Duplicate request is already processing.")
                     existing.status = "processing"
                     existing.expires_at = expires_at
             sess.commit()
@@ -393,14 +422,7 @@ async def awith_idempotency(
 
     state, replay_body = await run_in_threadpool(_reserve)
     if state == "replay":
-        if redis:
-            try:
-                redis.setex(
-                    redis_key, min(ttl, 3600),
-                    json.dumps({"status": "completed", "request_hash": req_hash, "response_body": replay_body}, default=str),
-                )
-            except Exception:
-                pass
+        await run_in_threadpool(_redis_set_fast, replay_body)
         return replay_body
 
     try:
@@ -436,12 +458,5 @@ async def awith_idempotency(
             sess.commit()
 
     await run_in_threadpool(_complete)
-    if redis:
-        try:
-            redis.setex(
-                redis_key, min(ttl, 3600),
-                json.dumps({"status": "completed", "request_hash": req_hash, "response_body": safe_body}, default=str),
-            )
-        except Exception:
-            pass
+    await run_in_threadpool(_redis_set_fast, safe_body)
     return result

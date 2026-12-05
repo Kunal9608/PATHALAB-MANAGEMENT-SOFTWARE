@@ -37,9 +37,25 @@ def create_patient(
     return patient_service.create_patient(db, payload, current_user.id, background_tasks)
 
 
+def _validate_status_filter(status_val: Optional[str]) -> Optional[str]:
+    if status_val is None:
+        return None
+    clean = str(status_val).strip().lower()
+    if not clean:
+        return None
+    from backend.app.models.patient import PatientStatusEnum
+    allowed = {e.value for e in PatientStatusEnum}
+    if clean not in allowed:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid patient status '{status_val}'. Allowed values: {', '.join(sorted(allowed))}",
+        )
+    return clean
+
+
 @router.get("")
 def list_patients(
-    q: Optional[str] = None,
+    q: Optional[str] = Query(None, max_length=120),
     doctor_id: Optional[uuid.UUID] = None,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
@@ -51,18 +67,19 @@ def list_patients(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    validated_status = _validate_status_filter(status)
     return patient_service.list_patients(
         db, current_user,
         q=q, doctor_id=doctor_id, date_from=date_from, date_to=date_to,
-        status=status, page=page, page_size=page_size,
+        status=validated_status, page=page, page_size=page_size,
         cursor=cursor, include_exact_total=include_exact_total,
     )
 
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 class PatientSearchRequest(BaseModel):
-    q: Optional[str] = None
+    q: Optional[str] = Field(None, max_length=120)
     doctor_id: Optional[uuid.UUID] = None
     date_from: Optional[date] = None
     date_to: Optional[date] = None
@@ -78,10 +95,11 @@ def search_patients(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    validated_status = _validate_status_filter(payload.status)
     return patient_service.list_patients(
         db, current_user,
         q=payload.q, doctor_id=payload.doctor_id, date_from=payload.date_from, date_to=payload.date_to,
-        status=payload.status, page=page, page_size=page_size,
+        status=validated_status, page=page, page_size=page_size,
         cursor=cursor, include_exact_total=include_exact_total,
     )
 

@@ -27,14 +27,38 @@ logger = logging.getLogger(__name__)
 import threading
 import time
 
-# Thread-safe in-memory fallback for lockouts and failed attempts
+# Thread-safe bounded in-memory fallback for lockouts and failed attempts
 _auth_lock = threading.Lock()
+_MAX_INMEM_SECURITY_ENTRIES = 4096
 _fail_counts: dict[str, tuple[float, int]] = {}   # email -> (expire_timestamp, count)
 _lockouts: dict[str, float] = {}                  # email -> expire_timestamp
-_otp_req_counts: dict = {}
+_otp_req_counts: dict[str, list] = {}
 _otp_fail_counts: dict = {}
+_otp_id_fail_counts: dict = {}
 _otp_cooldowns: dict[str, float] = {}             # f"{email}:{purpose}" -> expire_timestamp
 _consumed_reset_tokens: dict[str, float] = {}     # token_identifier -> expire_timestamp
+
+
+def _cap_security_dict(store: dict, max_size: int = _MAX_INMEM_SECURITY_ENTRIES, now_ts: Optional[float] = None) -> None:
+    """Prune expired entries and enforce bounded memory growth (caller must hold _auth_lock)."""
+    if len(store) < max_size:
+        return
+    ts = now_ts if now_ts is not None else time.time()
+    expired = []
+    for k, v in list(store.items()):
+        if isinstance(v, (int, float)) and ts >= v:
+            expired.append(k)
+        elif isinstance(v, tuple) and v and isinstance(v[0], (int, float)) and ts >= v[0]:
+            expired.append(k)
+        elif isinstance(v, list) and not v:
+            expired.append(k)
+    for k in expired:
+        store.pop(k, None)
+    while len(store) >= max_size:
+        try:
+            store.pop(next(iter(store)))
+        except StopIteration:
+            break
 
 
 class ServiceUnavailableError(Exception):
@@ -395,7 +419,7 @@ def _redis_clear_fail(email: str, ip: str = "0.0.0.0"):
 
 def login(db: Session, email: str, password: str, ip: str,
           user_agent: Optional[str] = None) -> dict:
-    email = email.lower().strip()
+    email = user_repo.normalize_email(email)
     if _redis_check_lockout(email, ip):
         raise HTTPException(
             status_code=429,
@@ -411,15 +435,6 @@ def login(db: Session, email: str, password: str, ip: str,
         session_repo.record_login(db, email, "unknown_email", ip, user_agent)
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid credentials")
-
-    # Respect only explicit admin-set account lock (never unauthenticated brute-force DoS)
-    if getattr(user, "is_locked", False):
-        session_repo.record_login(db, email, "locked_out", ip, user_agent, user.id)
-        db.commit()
-        raise PermissionError("Account is locked by administrator. Please contact administrator.")
-
-    if not user.is_active and not user.must_reset_password:
-        raise PermissionError("Account is inactive. Contact the administrator.")
 
     is_valid, needs_rehash = verify_password(password, user.password_hash)
     if not is_valid:
@@ -438,6 +453,15 @@ def login(db: Session, email: str, password: str, ip: str,
         db.commit()
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
+    # Check lock / inactive state ONLY AFTER password succeeds to prevent pre-auth account enumeration
+    if getattr(user, "is_locked", False):
+        session_repo.record_login(db, email, "locked_out", ip, user_agent, user.id)
+        db.commit()
+        raise PermissionError("Account is locked by administrator. Please contact administrator.")
+
+    if not user.is_active or getattr(user, "deactivated_at", None) is not None:
+        raise PermissionError("Account is inactive. Contact the administrator.")
+
     if needs_rehash:
         user.password_hash = hash_password(password)
         db.commit()
@@ -452,6 +476,11 @@ def login(db: Session, email: str, password: str, ip: str,
     if user.must_reset_password:
         reset_token = create_short_lived_token(str(user.id), "password_reset")
         db.commit()
+        try:
+            from backend.app.dependencies import invalidate_cached_user_sessions
+            invalidate_cached_user_sessions(db, user.id)
+        except Exception:
+            pass
         return {
             "requires_password_reset": True,
             "reset_token": reset_token,
@@ -468,6 +497,11 @@ def login(db: Session, email: str, password: str, ip: str,
     session = session_repo.create_session(db, user.id, token_hash, device_label, ip, session_id=sid)
     access_token = create_access_token(str(user.id), user.role, session_id=str(session.id))
     db.commit()
+    try:
+        from backend.app.dependencies import invalidate_cached_user_sessions
+        invalidate_cached_user_sessions(db, user.id)
+    except Exception:
+        pass
 
     return {
         "requires_password_reset": False,
@@ -489,65 +523,82 @@ def request_otp(db: Session, email: str, purpose: str, ip: str) -> bool:
     if purpose_val not in valid_purposes:
         raise ValueError(f"Invalid or unauthorized OTP purpose: {purpose}")
     purpose = purpose_val
-    email = email.lower().strip()
+    email = user_repo.normalize_email(email)
     r = get_redis()
     now_ts = time.time()
     cooldown_key = f"otp_cooldown:{email}:{purpose}"
 
     # 1. 60-second cooldown enforcement per (email, purpose)
+    redis_cooldown_checked = False
     if r:
         try:
             ttl = r.ttl(cooldown_key)
+            redis_cooldown_checked = True
             if ttl and ttl > 0:
                 raise PermissionError(f"Please wait {ttl} seconds before requesting another OTP.")
         except PermissionError:
             raise
         except Exception as e:
             logger.warning(f"Redis cooldown check warning: {e}")
-    else:
+    if not redis_cooldown_checked:
         with _auth_lock:
+            _cap_security_dict(_otp_cooldowns, now_ts=now_ts)
             exp_ts = _otp_cooldowns.get(f"{email}:{purpose}", 0)
             if now_ts < exp_ts:
                 remaining = int(exp_ts - now_ts) + 1
                 raise PermissionError(f"Please wait {max(1, remaining)} seconds before requesting another OTP.")
 
     # 2. Rate limiting: max 3 OTPs per 10 min per email
+    redis_rl_ok = False
     if r:
-        rl_key = f"otp_rate:{email}"
-        count = r.get(rl_key)
-        if count and int(count) >= 3:
-            raise PermissionError("Too many OTP requests. Please wait 10 minutes.")
-        r.incr(rl_key)
-        r.expire(rl_key, 600)
-    else:
-        # In-memory fallback
+        try:
+            rl_key = f"otp_rate:{email}"
+            cur = r.incr(rl_key)
+            if cur == 1:
+                r.expire(rl_key, 600)
+            redis_rl_ok = True
+            if cur > 3:
+                raise PermissionError("Too many OTP requests. Please wait 10 minutes.")
+        except PermissionError:
+            raise
+        except Exception as e:
+            logger.warning(f"Redis OTP rate check warning: {e}")
+    if not redis_rl_ok:
+        # Thread-safe bounded in-memory fallback
         now = datetime.now()
-        reqs = _otp_req_counts.get(email, [])
-        reqs = [t for t in reqs if (now - t).total_seconds() < 600]
-        if len(reqs) >= 3:
-            raise PermissionError("Too many OTP requests. Please wait 10 minutes.")
-        reqs.append(now)
-        _otp_req_counts[email] = reqs
+        with _auth_lock:
+            _cap_security_dict(_otp_req_counts, now_ts=now_ts)
+            reqs = _otp_req_counts.get(email, [])
+            reqs = [t for t in reqs if (now - t).total_seconds() < 600]
+            if len(reqs) >= 3:
+                _otp_req_counts[email] = reqs
+                raise PermissionError("Too many OTP requests. Please wait 10 minutes.")
+            reqs.append(now)
+            _otp_req_counts[email] = reqs
 
     user = user_repo.get_by_email(db, email)
     if not user:
         # Prevent account enumeration: set cooldown and return True silently without creating OTP
+        cooldown_stored = False
         if r:
             try:
                 r.setex(cooldown_key, 60, "1")
+                cooldown_stored = True
             except Exception:
                 pass
-        with _auth_lock:
-            _otp_cooldowns[f"{email}:{purpose}"] = now_ts + 60.0
-        logger.info(f"OTP request for unregistered email suppressed with cooldown: {email}")
+        if not cooldown_stored:
+            with _auth_lock:
+                _cap_security_dict(_otp_cooldowns, now_ts=now_ts)
+                _otp_cooldowns[f"{email}:{purpose}"] = now_ts + 60.0
         return True
 
+    target_email = (user.email or email).lower().strip()
     otp = generate_otp()
-    otp_hash_val = hash_otp(otp, purpose=purpose, email=email)
+    otp_hash_val = hash_otp(otp, purpose=purpose, email=target_email)
     expires = datetime.now(timezone.utc) + timedelta(minutes=5)
 
     otp_obj = OtpRequest(
-        email=email,
+        email=target_email,
         otp_hash=otp_hash_val,
         purpose=purpose,
         expires_at=expires,
@@ -568,22 +619,26 @@ def request_otp(db: Session, email: str, purpose: str, ip: str) -> bool:
 
     # Send notification synchronously so failures throw an error instead of silent failing
     try:
-        notification_service.notify(event_type, email, {"otp": otp, "name": user.name})
+        notification_service.notify(event_type, target_email, {"otp": otp, "name": user.name})
     except Exception as e:
-        logger.error(f"Failed to send OTP to {email}: {e}")
+        logger.error(f"Failed to send OTP to {target_email}: {e}")
         # Delete the unused OTP request if sending failed
         db.delete(otp_obj)
         db.commit()
         raise PermissionError("Failed to send OTP. Please check service configuration.")
 
     # Set 60-second cooldown after successful dispatch
+    cooldown_stored = False
     if r:
         try:
             r.setex(cooldown_key, 60, "1")
+            cooldown_stored = True
         except Exception as e:
             logger.warning(f"Failed to set Redis cooldown: {e}")
-    with _auth_lock:
-        _otp_cooldowns[f"{email}:{purpose}"] = now_ts + 60.0
+    if not cooldown_stored:
+        with _auth_lock:
+            _cap_security_dict(_otp_cooldowns, now_ts=now_ts)
+            _otp_cooldowns[f"{email}:{purpose}"] = now_ts + 60.0
 
     # Reset OTP failure counters
     if r:
@@ -654,6 +709,27 @@ def _record_otp_failure(email: str, ip: str) -> int:
     return pair_cnt
 
 
+def _record_otp_obj_failure(otp_id: uuid.UUID) -> int:
+    """Global per-OtpRequest.id brute-force counter across all IPs (stops distributed IP rotation)."""
+    oid = str(otp_id)
+    r = get_redis()
+    if r:
+        try:
+            key = f"otp_fail_oid:{oid}"
+            cnt = int(r.incr(key))
+            r.expire(key, 900)
+            return cnt
+        except Exception:
+            pass
+    now_ts = time.time()
+    with _auth_lock:
+        _cap_security_dict(_otp_id_fail_counts, now_ts=now_ts)
+        exp, cnt = _otp_id_fail_counts.get(oid, (now_ts + 900.0, 0))
+        new_cnt = (cnt + 1) if now_ts < exp else 1
+        _otp_id_fail_counts[oid] = (now_ts + 900.0, new_cnt)
+        return new_cnt
+
+
 def _clear_otp_failure(email: str, ip: str) -> None:
     pair = f"{email}:{ip or '0.0.0.0'}"
     r = get_redis()
@@ -679,16 +755,18 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
     if not otp_code or not str(otp_code).strip().isdigit():
         raise ValueError("OTP must contain only numeric characters")
 
-    email = email.lower().strip()
+    email = user_repo.normalize_email(email)
     client_ip = ip or "0.0.0.0"
     _check_otp_throttle(email, client_ip)
     now = datetime.now(timezone.utc)
+    stored_user = user_repo.get_by_email(db, email)
+    otp_email = (stored_user.email.lower().strip() if stored_user and stored_user.email else email)
 
     # Acquire row-level lock on latest active OTP request so concurrent verifications serialize
     otp_q = (
         db.query(OtpRequest)
         .filter(
-            OtpRequest.email == email,
+            OtpRequest.email == otp_email,
             OtpRequest.purpose == purpose_val,
             OtpRequest.used_at.is_(None),
             OtpRequest.expires_at > now,
@@ -700,16 +778,17 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
     except Exception:
         otp_obj = otp_q.first()
 
-    if not otp_obj or not verify_otp(otp_code, otp_obj.otp_hash, purpose=purpose_val, email=email):
+    if not otp_obj or not verify_otp(otp_code, otp_obj.otp_hash, purpose=purpose_val, email=otp_email):
         session_repo.record_login(db, email, "bad_otp", client_ip, user_agent)
         fail_count = _record_otp_failure(email, client_ip)
-        if fail_count >= 5:
-            if otp_obj:
-                otp_obj.used_at = now
+        obj_fail_count = _record_otp_obj_failure(otp_obj.id) if otp_obj else 0
+        if otp_obj and obj_fail_count >= 5:
+            otp_obj.used_at = now
+        if fail_count >= 5 or obj_fail_count >= 5:
             db.commit()
             raise HTTPException(
                 status_code=429,
-                detail="Too many incorrect OTP attempts from this connection. Please wait 15 minutes and request a new OTP.",
+                detail="Too many incorrect OTP attempts. Please wait 15 minutes and request a new OTP.",
                 headers={"Retry-After": "900"},
             )
         db.commit()
@@ -771,6 +850,11 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
     if user.must_reset_password:
         reset_token = create_short_lived_token(str(user.id), "password_reset")
         db.commit()
+        try:
+            from backend.app.dependencies import invalidate_cached_user_sessions
+            invalidate_cached_user_sessions(db, user.id)
+        except Exception:
+            pass
         return {
             "requires_password_reset": True,
             "reset_token": reset_token,
@@ -785,6 +869,11 @@ def verify_otp_code(db: Session, email: str, otp_code: str, purpose: str,
     session = session_repo.create_session(db, user.id, token_hash, device_label, client_ip, session_id=sid)
     access_token = create_access_token(str(user.id), user.role, session_id=str(session.id))
     db.commit()
+    try:
+        from backend.app.dependencies import invalidate_cached_user_sessions
+        invalidate_cached_user_sessions(db, user.id)
+    except Exception:
+        pass
     return {
         "requires_password_reset": False,
         "access_token": access_token,
@@ -839,7 +928,7 @@ def reset_password(db: Session, reset_token: str, new_password: str) -> bool:
         if getattr(user, "is_locked", False):
             raise PermissionError("Account is temporarily locked. Please contact the administrator.")
 
-        if not user.is_active and not user.must_reset_password:
+        if not user.is_active or getattr(user, "deactivated_at", None) is not None:
             raise PermissionError("Account is inactive. Contact the administrator.")
 
         # Check DB-level consumption marker (guarantees resiliency against Redis finalization failure)
@@ -858,8 +947,7 @@ def reset_password(db: Session, reset_token: str, new_password: str) -> bool:
         new_hash = hash_password(new_password)
         user_repo.update_user(db, user.id,
                               password_hash=new_hash,
-                              must_reset_password=False,
-                              is_active=True)
+                              must_reset_password=False)
 
         # Atomically record token consumption marker in PostgreSQL transaction
         db_marker = OtpRequest(
@@ -877,6 +965,11 @@ def reset_password(db: Session, reset_token: str, new_password: str) -> bool:
         audit_service.log(db, "auth.password_reset", actor_user_id=user.id,
                           entity_type="user", entity_id=user.id)
         db.commit()
+        try:
+            from backend.app.dependencies import invalidate_cached_user_sessions
+            invalidate_cached_user_sessions(db, user.id)
+        except Exception:
+            pass
     except Exception:
         db.rollback()
         # Atomic ownership-verified release: stale worker will never release another worker's reservation
@@ -932,6 +1025,11 @@ def refresh_access_token(db: Session, refresh_token: str) -> Optional[dict]:
             )
             session_repo.revoke_all_user_sessions(db, uid_obj)
             db.commit()
+            try:
+                from backend.app.dependencies import invalidate_cached_user_sessions
+                invalidate_cached_user_sessions(db, uid_obj)
+            except Exception:
+                pass
             return None
     else:
         session = (
@@ -951,6 +1049,11 @@ def refresh_access_token(db: Session, refresh_token: str) -> Optional[dict]:
                 )
                 session_repo.revoke_all_user_sessions(db, uid_obj)
                 db.commit()
+                try:
+                    from backend.app.dependencies import invalidate_cached_user_sessions
+                    invalidate_cached_user_sessions(db, uid_obj)
+                except Exception:
+                    pass
             return None
 
     if not session or session.user_id != uid_obj or session.revoked_at is not None:

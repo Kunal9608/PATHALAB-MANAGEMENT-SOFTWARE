@@ -1,4 +1,4 @@
-/* Copilot Drawer CSS — Unified Graphite/Cobalt (Light) & Obsidian/Cobalt/Volt (Dark) */
+/* Copilot Drawer CSS — Graphite/Cobalt (Light) & Midnight/White/Magenta/Cobalt (Dark) */
 
 .copilot-overlay {
   position: fixed;
@@ -34,9 +34,9 @@
 }
 
 [data-theme="dark"] .copilot-drawer {
-  background: #030407;
-  border-left-color: #1C2438;
-  box-shadow: -20px 0 56px rgba(0, 0, 0, 0.85);
+  background: #08090B;
+  border-left-color: #232A3B;
+  box-shadow: -20px 0 56px rgba(0, 0, 0, 0.88);
 }
 
 .copilot-drawer.open {
@@ -56,8 +56,8 @@
 }
 
 [data-theme="dark"] .copilot-header {
-  background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
-  border-bottom: 2px solid #D4FF24;
+  background: linear-gradient(135deg, #08090B 0%, #1558C9 100%);
+  border-bottom: 2px solid #A000A8;
 }
 
 .copilot-brand {
@@ -85,9 +85,9 @@
 }
 
 [data-theme="dark"] .copilot-brand-icon {
-  background: rgba(212, 255, 36, 0.14);
-  border-color: rgba(212, 255, 36, 0.45);
-  color: #D4FF24;
+  background: rgba(160, 0, 168, 0.25);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #FFFFFF;
 }
 
 .copilot-brand-sub {
@@ -155,9 +155,9 @@
 }
 
 [data-theme="dark"] .ask-ai-badge {
-  background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
-  border: 1px solid rgba(212, 255, 36, 0.35);
-  box-shadow: 0 3px 14px rgba(21, 88, 201, 0.36);
+  background: linear-gradient(135deg, #08090B 0%, #1558C9 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 3px 12px rgba(21, 88, 201, 0.32);
 }
 
 .ask-ai-badge:hover {
@@ -166,8 +166,8 @@
 }
 
 [data-theme="dark"] .ask-ai-badge:hover {
-  border-color: rgba(212, 255, 36, 0.65);
-  box-shadow: 0 6px 18px rgba(21, 88, 201, 0.5);
+  border-color: #256BE0;
+  box-shadow: 0 6px 18px rgba(21, 88, 201, 0.46);
 }
 
 /* ── Chat Body ───────────────────────────────────────────────────────────── */
@@ -182,7 +182,7 @@
 }
 
 [data-theme="dark"] .copilot-body {
-  background: #030407;
+  background: #08090B;
 }
 
 .copilot-msg {
@@ -218,9 +218,9 @@
 }
 
 [data-theme="dark"] .copilot-msg.system {
-  background: #0B0E17;
-  border-color: #1C2438;
-  color: #F5F7FA;
+  background: #10131A;
+  border-color: #232A3B;
+  color: #FFFFFF;
 }
 
 .copilot-msg.user {
@@ -252,9 +252,9 @@
 }
 
 [data-theme="dark"] .copilot-patient-card {
-  background: #0B0E17;
-  border-color: #1C2438;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  background: #10131A;
+  border-color: #232A3B;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
 }
 
 .cpc-header {
@@ -267,7 +267,7 @@
 }
 
 [data-theme="dark"] .cpc-header {
-  border-bottom-color: #1C2438;
+  border-bottom-color: #232A3B;
 }
 
 .cpc-patient-meta {
@@ -286,7 +286,7 @@
 }
 
 [data-theme="dark"] .cpc-patient-name {
-  color: #F5F7FA;
+  color: #FFFFFF;
 }
 
 .cpc-patient-code {
@@ -374,8 +374,8 @@
 }
 
 [data-theme="dark"] .cpc-grid {
-  background: #06080E;
-  border-color: #1C2438;
+  background: #090B0E;
+  border-color: #232A3B;
 }
 
 .cpc-cell {
@@ -402,7 +402,7 @@
 }
 
 [data-theme="dark"] .cpc-v {
-  color: #F5F7FA;
+  color: #FFFFFF;
 }
 
 .cpc-section {
@@ -437,9 +437,9 @@
 }
 
 [data-theme="dark"] .cpc-chip {
-  background: #111624;
-  border-color: #1C2438;
-  color: #E2E8F0;
+  background: #171B24;
+  border-color: #232A3B;
+  color: #FFFFFF;
 }
 
 .cpc-finance-bar {
@@ -454,8 +454,8 @@
 }
 
 [data-theme="dark"] .cpc-finance-bar {
-  background: #06080E;
-  border-color: #1C2438;
+  background: #090B0E;
+  border-color: #232A3B;
 }
 
 .cpc-fin-item {
@@ -480,7 +480,7 @@
 }
 
 [data-theme="dark"] .cpc-fin-val {
-  color: #F5F7FA;
+  color: #FFFFFF;
 }
 
 .cpc-fin-sep {
@@ -490,7 +490,7 @@
 }
 
 [data-theme="dark"] .cpc-fin-sep {
-  background: #1C2438;
+  background: #232A3B;
 }
 
 .cpc-abnormal-banner {
@@ -544,15 +544,18 @@
 
 [data-theme="dark"] .cpc-btn-report,
 [data-theme="dark"] .copilot-report-btn {
-  background: linear-gradient(135deg, #D4FF24 0%, #BCE810 100%);
-  color: #030407 !important;
-  box-shadow: 0 2px 10px rgba(212, 255, 36, 0.28);
+  background: linear-gradient(135deg, #A000A8 0%, #7B0082 100%);
+  color: #FFFFFF !important;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 
 [data-theme="dark"] .cpc-btn-report:hover,
 [data-theme="dark"] .copilot-report-btn:hover {
-  box-shadow: 0 5px 16px rgba(212, 255, 36, 0.4);
-  color: #030407 !important;
+  background: linear-gradient(135deg, #BD10C6 0%, #A000A8 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.55);
+  color: #FFFFFF !important;
 }
 
 .cpc-report-pending {
@@ -585,8 +588,8 @@
 }
 
 [data-theme="dark"] .copilot-section-header {
-  color: #F5F7FA;
-  border-bottom-color: #1C2438;
+  color: #FFFFFF;
+  border-bottom-color: #232A3B;
 }
 
 .copilot-section-header:first-child {
@@ -609,7 +612,7 @@
 }
 
 [data-theme="dark"] .copilot-bullet {
-  color: #D4FF24;
+  color: #DF66E6;
 }
 
 .copilot-num {
@@ -644,8 +647,8 @@
 }
 
 [data-theme="dark"] .copilot-code-block {
-  background: #06080E;
-  border-color: #1C2438;
+  background: #090B0E;
+  border-color: #232A3B;
 }
 
 .copilot-svg-icon {
@@ -681,8 +684,8 @@
 }
 
 [data-theme="dark"] .copilot-card-header {
-  color: #F5F7FA;
-  border-bottom-color: #1C2438;
+  color: #FFFFFF;
+  border-bottom-color: #232A3B;
 }
 
 .copilot-card-header .copilot-svg-icon {
@@ -725,8 +728,8 @@
 }
 
 [data-theme="dark"] .copilot-footer {
-  background: #07090F;
-  border-top-color: #1C2438;
+  background: #0C0E13;
+  border-top-color: #232A3B;
 }
 
 .copilot-footer textarea {
@@ -748,9 +751,9 @@
 }
 
 [data-theme="dark"] .copilot-footer textarea {
-  background: #06080E;
-  border-color: #1C2438;
-  color: #F5F7FA;
+  background: #090B0E;
+  border-color: #232A3B;
+  color: #FFFFFF;
 }
 
 .copilot-footer textarea::placeholder {
@@ -764,8 +767,8 @@
 }
 
 [data-theme="dark"] .copilot-footer textarea:focus {
-  border-color: #D4FF24;
-  box-shadow: 0 0 0 3px rgba(212, 255, 36, 0.16);
+  border-color: #A000A8;
+  box-shadow: 0 0 0 3px rgba(160, 0, 168, 0.24);
 }
 
 .copilot-footer button {
@@ -790,13 +793,16 @@
 }
 
 [data-theme="dark"] .copilot-footer button {
-  background: linear-gradient(135deg, #D4FF24 0%, #BCE810 100%);
-  color: #030407;
-  box-shadow: 0 2px 12px rgba(212, 255, 36, 0.28);
+  background: linear-gradient(135deg, #A000A8 0%, #7B0082 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 
 [data-theme="dark"] .copilot-footer button:hover:not(:disabled) {
-  box-shadow: 0 5px 16px rgba(212, 255, 36, 0.42);
+  background: linear-gradient(135deg, #BD10C6 0%, #A000A8 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.55);
 }
 
 .copilot-footer button:disabled {

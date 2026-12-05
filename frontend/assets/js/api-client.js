@@ -17,6 +17,17 @@ const API = (() => {
   let refreshPromise = null;
 
   function uuidv4() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint8Array(16);
+      crypto.getRandomValues(buf);
+      buf[6] = (buf[6] & 0x0f) | 0x40;
+      buf[8] = (buf[8] & 0x3f) | 0x80;
+      const hex = Array.from(buf, b => b.toString(16).padStart(2, '0')).join('');
+      return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+    }
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
       const r = Math.random() * 16 | 0;
       return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
@@ -47,6 +58,8 @@ const API = (() => {
   async function clearLocalAuthState({ skipLogoutCall = false } = {}) {
     localStorage.removeItem('akriti_current_user');
     localStorage.removeItem('akriti_tests_cache');
+    localStorage.removeItem('akriti_patient_draft');
+    localStorage.removeItem('akriti_patient_draft_id');
     if (window.OfflineQueue) {
       try {
         if (typeof window.OfflineQueue.stop === 'function') {
@@ -64,6 +77,10 @@ const API = (() => {
       } catch (e) {
         console.error("CacheManager invalidation failed:", e);
       }
+    } else if (typeof window.indexedDB !== 'undefined') {
+      try {
+        window.indexedDB.deleteDatabase('akriti-cache');
+      } catch (_) {}
     }
     if (!skipLogoutCall) {
       try {
@@ -77,14 +94,30 @@ const API = (() => {
         console.error("Logout request failed:", e);
       }
     }
-    document.cookie = "access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
-    document.cookie = "refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
-    document.cookie = "csrf_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax";
+    const secAttr = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${secAttr}`;
+    document.cookie = `refresh_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${secAttr}`;
+    document.cookie = `csrf_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax${secAttr}`;
   }
 
   const activeRequests = new Map();
   const failureCounters = new Map(); // key -> { count, resetAt }
+  const MAX_FAILURE_COUNTERS = 256;
   const fetchObservers = new Set();
+
+  function _setFailureCounter(key, state) {
+    if (failureCounters.size >= MAX_FAILURE_COUNTERS) {
+      const now = Date.now();
+      for (const [k, v] of failureCounters.entries()) {
+        if (!v || v.resetAt <= now) failureCounters.delete(k);
+      }
+      if (failureCounters.size >= MAX_FAILURE_COUNTERS) {
+        const oldest = failureCounters.keys().next().value;
+        if (oldest !== undefined) failureCounters.delete(oldest);
+      }
+    }
+    failureCounters.set(key, state);
+  }
 
   function getInvalidationPrefixes(path) {
     const cleanPath = String(path || '').split('?')[0];
@@ -220,6 +253,7 @@ const API = (() => {
         }
 
         const netErr = new Error(errorMsg);
+        netErr.isNetworkError = true;
         netErr.category = category;
         netErr.originalError = err;
         throw netErr;
@@ -235,7 +269,7 @@ const API = (() => {
         if (options._retry) {
           await clearLocalAuthState();
           if (!isLoginPage()) {
-            window.location.href = '/index.html';
+            window.location.href = '/';
           }
           throw new Error('Unauthorized');
         }
@@ -255,7 +289,7 @@ const API = (() => {
         } catch (err) {
           await clearLocalAuthState();
           if (!isLoginPage()) {
-            window.location.href = '/index.html';
+            window.location.href = '/';
           }
           throw err;
         }
@@ -269,7 +303,7 @@ const API = (() => {
         if (failState.count >= 5) {
           failState.resetAt = Date.now() + 120000;
         }
-        failureCounters.set(endpointKey, failState);
+        _setFailureCounter(endpointKey, failState);
 
         let errData = {};
         try { errData = await res.json(); } catch (_) {}
@@ -410,6 +444,43 @@ const API = (() => {
     }
   }
 
+  async function fetchWithAuthRetry(input, opts = {}) {
+    const method = String(opts.method || 'GET').toUpperCase();
+    const headers = new Headers(opts.headers || {});
+    if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) {
+      const csrf = getCsrfToken();
+      if (csrf && !headers.has('X-CSRF-Token')) {
+        headers.set('X-CSRF-Token', csrf);
+      }
+    }
+    let res = await fetch(input, { ...opts, credentials: 'include', headers });
+    if (res.status === 401 && !isLoginPage()) {
+      if (!refreshPromise) {
+        refreshPromise = (async () => {
+          try {
+            await refreshToken();
+          } finally {
+            refreshPromise = null;
+          }
+        })();
+      }
+      try {
+        await refreshPromise;
+      } catch (err) {
+        await clearLocalAuthState();
+        window.location.href = '/';
+        throw err;
+      }
+      const retryHeaders = new Headers(opts.headers || {});
+      if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) {
+        const freshCsrf = getCsrfToken();
+        if (freshCsrf) retryHeaders.set('X-CSRF-Token', freshCsrf);
+      }
+      res = await fetch(input, { ...opts, credentials: 'include', headers: retryHeaders });
+    }
+    return res;
+  }
+
     return {
       get:      (path, opts)         => request('GET',    path, null, opts),
       post:     (path, body, opts)   => request('POST',   path, body, opts),
@@ -419,6 +490,7 @@ const API = (() => {
       delete:   (path, opts)         => request('DELETE', path, null, opts),
       // Raw request with full control
       raw:    (method, path, body, opts) => request(method, path, body, opts),
+      fetchWithAuthRetry,
       invalidateCache: invalidateCacheForPath,
       notifyMutation,
       registerFetchObserver,

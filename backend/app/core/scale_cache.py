@@ -14,6 +14,7 @@ import json
 import logging
 import threading
 import time
+import uuid
 from typing import Any, Callable, Optional, TypeVar
 
 from fastapi import Response
@@ -34,17 +35,43 @@ _l1_store: OrderedDict[str, tuple[float, Any, Optional[bytes]]] = OrderedDict()
 _ns_ver_cache: dict[str, tuple[float, int]] = {}
 
 _inflight_guard = threading.Lock()
-_inflight_locks: dict[str, threading.RLock] = {}
+_inflight_locks: OrderedDict[str, threading.RLock] = OrderedDict()
+
+
+_LUA_RELEASE_LOCK = """
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+end
+return 0
+"""
+
+
+def _release_dist_lock(r, dist_lock_key: str, lock_token: str) -> None:
+    try:
+        r.eval(_LUA_RELEASE_LOCK, 1, dist_lock_key, lock_token)
+    except Exception:
+        pass
 
 
 def _get_inflight_lock(full_key: str) -> threading.RLock:
     with _inflight_guard:
         lock = _inflight_locks.get(full_key)
-        if lock is None:
-            lock = threading.RLock()
-            if len(_inflight_locks) > 4096:
-                _inflight_locks.clear()
-            _inflight_locks[full_key] = lock
+        if lock is not None:
+            _inflight_locks.move_to_end(full_key)
+            return lock
+        lock = threading.RLock()
+        if len(_inflight_locks) >= 4096:
+            # Evict oldest unlocked entries only so active in-flight mutual exclusion is never broken
+            for k in list(_inflight_locks.keys()):
+                if len(_inflight_locks) < 3500:
+                    break
+                cand = _inflight_locks.get(k)
+                if cand is not None and cand.acquire(blocking=False):
+                    try:
+                        _inflight_locks.pop(k, None)
+                    finally:
+                        cand.release()
+        _inflight_locks[full_key] = lock
         return lock
 
 
@@ -206,10 +233,11 @@ def get_or_compute_json_bytes(
                 pass
 
         acquired_dist_lock = False
+        lock_token = uuid.uuid4().hex
         dist_lock_key = f"akriti:lock:{l1_key}"
         if distributed_singleflight and r is not None:
             try:
-                acquired_dist_lock = bool(r.set(dist_lock_key, "1", nx=True, ex=15))
+                acquired_dist_lock = bool(r.set(dist_lock_key, lock_token, nx=True, ex=15))
                 if not acquired_dist_lock:
                     for _ in range(40):
                         time.sleep(0.1)
@@ -218,6 +246,15 @@ def get_or_compute_json_bytes(
                             raw_b = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
                             _l1_set(l1_key, json.loads(raw), l1_ttl, raw_bytes=raw_b)
                             return raw_b
+                    # Re-check L1 / Redis once more after lock wait before recomputing
+                    hit_bytes = _l1_get_bytes(l1_key)
+                    if hit_bytes is not None:
+                        return hit_bytes
+                    raw_final = r.get(redis_key)
+                    if raw_final is not None:
+                        raw_b = raw_final.encode("utf-8") if isinstance(raw_final, str) else bytes(raw_final)
+                        _l1_set(l1_key, json.loads(raw_final), l1_ttl, raw_bytes=raw_b)
+                        return raw_b
             except Exception:
                 pass
 
@@ -234,10 +271,7 @@ def get_or_compute_json_bytes(
             return raw_b
         finally:
             if acquired_dist_lock and r is not None:
-                try:
-                    r.delete(dist_lock_key)
-                except Exception:
-                    pass
+                _release_dist_lock(r, dist_lock_key, lock_token)
 
 
 async def aget_json_response(
@@ -315,10 +349,11 @@ def get_or_compute(
                 pass
 
         acquired_dist_lock = False
+        lock_token = uuid.uuid4().hex
         dist_lock_key = f"akriti:lock:{l1_key}"
         if distributed_singleflight and r is not None:
             try:
-                acquired_dist_lock = bool(r.set(dist_lock_key, "1", nx=True, ex=15))
+                acquired_dist_lock = bool(r.set(dist_lock_key, lock_token, nx=True, ex=15))
                 if not acquired_dist_lock:
                     for _ in range(40):
                         time.sleep(0.1)
@@ -341,10 +376,7 @@ def get_or_compute(
             return copy.deepcopy(value) if isinstance(value, (dict, list)) else value
         finally:
             if acquired_dist_lock and r is not None:
-                try:
-                    r.delete(dist_lock_key)
-                except Exception:
-                    pass
+                _release_dist_lock(r, dist_lock_key, lock_token)
 
 
 from contextlib import contextmanager

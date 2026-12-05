@@ -1,10 +1,11 @@
 """
-Structured Report PDF Generator matching Akriti Diagnostics Center required layout.
+Structured Report PDF Generator matching PATHLAB required layout.
 Uses ReportLab to ensure pixel-perfect rendering across all platforms.
 Designed for PRE-PRINTED A4 stationery.
 """
 import io
 import os
+import re
 import html
 from datetime import datetime
 from reportlab.lib.pagesizes import A4
@@ -15,13 +16,17 @@ from reportlab.platypus import (
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 
+def _xml_safe(val) -> str:
+    """Strip invalid XML 1.0 control characters and escape HTML entities for ReportLab Paragraph."""
+    if val is None:
+        return ""
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(val))
+    return html.escape(cleaned)
+
+
 def safe_p(val, style):
     """Safely escapes text before passing into ReportLab Paragraph to prevent XML parsing crashes & XSS."""
-    if val is None:
-        text = ""
-    else:
-        text = html.escape(str(val))
-    return Paragraph(text, style)
+    return Paragraph(_xml_safe(val), style)
 
 
 class PushToBottom(Spacer):
@@ -77,7 +82,7 @@ def _section_heading_flowable(title_text: str, heading_style: ParagraphStyle) ->
 
 def generate_structured_report_pdf(patient, booked_tests_data, verification_hash: str = "", letterhead_mode: bool = False) -> bytes:
     """
-    Generate the official Akriti Diagnostics Center patient diagnostic report PDF
+    Generate the official PATHLAB patient diagnostic report PDF
     in a crisp, bold minimal black-and-white clinical layout compatible with
     both pre-printed A4 stationery and digital letterhead delivery.
     """
@@ -199,7 +204,7 @@ def generate_structured_report_pdf(patient, booked_tests_data, verification_hash
         eff_settings = get_effective_lab_settings()
     except Exception:
         eff_settings = {}
-    lab_name = eff_settings.get("lab_name") or getattr(settings, 'LAB_NAME', 'AKRITI DIAGNOSTICS CENTER')
+    lab_name = eff_settings.get("lab_name") or getattr(settings, 'LAB_NAME', 'PATHLAB')
     lab_addr = eff_settings.get("lab_address") or getattr(settings, 'LAB_ADDRESS', '')
     lab_phone = eff_settings.get("lab_phone") or getattr(settings, 'LAB_PHONE', '')
     report_footer = (eff_settings.get("report_footer") or "").strip()
@@ -234,13 +239,13 @@ def generate_structured_report_pdf(patient, booked_tests_data, verification_hash
             alignment=TA_CENTER
         )
 
-        story.append(Paragraph(html.escape(lab_name.upper()), lab_title_style))
+        story.append(Paragraph(_xml_safe(lab_name.upper()), lab_title_style))
         story.append(Spacer(1, 2))
         story.append(Paragraph("ADVANCED CLINICAL PATHOLOGY &amp; DIAGNOSTIC SERVICES", lab_sub_style))
         story.append(Spacer(1, 2))
         contact_parts = [p for p in [lab_addr, f"Contact: {lab_phone}" if lab_phone else ""] if p]
         if contact_parts:
-            story.append(Paragraph(html.escape("   |   ".join(contact_parts)), lab_info_style))
+            story.append(Paragraph(_xml_safe("   |   ".join(contact_parts)), lab_info_style))
             story.append(Spacer(1, 1))
         story.append(Paragraph("Govt. Regd. Fully Computerized &amp; Automated Testing Laboratory   |   Open All 7 Days", lab_info_style))
         story.append(Spacer(1, 7))
@@ -405,7 +410,7 @@ def generate_structured_report_pdf(patient, booked_tests_data, verification_hash
         if note:
             story.append(Spacer(1, 5))
             note_table = Table([[
-                Paragraph(f"<b>Remarks / Clinical Note:</b> {html.escape(note)}", td_style)
+                Paragraph(f"<b>Remarks / Clinical Note:</b> {_xml_safe(note)}", td_style)
             ]], colWidths=[523])
             note_table.setStyle(TableStyle([
                 ('BACKGROUND', (0, 0), (-1, -1), note_bg),
@@ -444,7 +449,19 @@ def generate_structured_report_pdf(patient, booked_tests_data, verification_hash
         ('LEFTPADDING', (0, 0), (-1, -1), 0),
         ('RIGHTPADDING', (0, 0), (-1, -1), 0),
     ]))
-    story.append(end_marker)
+    if verification_hash:
+        ver_style = ParagraphStyle(
+            'VerificationToken',
+            parent=styles['Normal'],
+            fontName='Helvetica',
+            fontSize=7.2,
+            leading=10,
+            textColor=ink_muted,
+            alignment=TA_CENTER,
+            spaceBefore=3,
+            spaceAfter=0,
+        )
+        story.append(safe_p(f"Digital Verification ID: {str(verification_hash)[:24].upper()}", ver_style))
 
     if letterhead_mode and report_footer:
         footer_text_style = ParagraphStyle(

@@ -66,6 +66,8 @@ def _build_canonical_payload(
     after: Optional[Any],
     occurred_at: Any,
 ) -> str:
+    if isinstance(occurred_at, datetime) and occurred_at.tzinfo is None:
+        occurred_at = occurred_at.replace(tzinfo=timezone.utc)
     occ_str = occurred_at.isoformat() if hasattr(occurred_at, "isoformat") else str(occurred_at) if occurred_at else None
     return canonical_json({
         "action": action,
@@ -226,17 +228,18 @@ def flush_audit_outbox_batch(batch_size: int = 100) -> int:
 
         for row in rows:
             try:
-                log_synchronous(
-                    db,
-                    action=row.action,
-                    actor_user_id=row.actor_user_id,
-                    entity_type=row.entity_type,
-                    entity_id=row.entity_id,
-                    before=row.before_value,
-                    after=row.after_value,
-                    ip_address=row.ip_address,
-                    occurred_at=row.occurred_at,
-                )
+                with db.begin_nested():
+                    log_synchronous(
+                        db,
+                        action=row.action,
+                        actor_user_id=row.actor_user_id,
+                        entity_type=row.entity_type,
+                        entity_id=row.entity_id,
+                        before=row.before_value,
+                        after=row.after_value,
+                        ip_address=row.ip_address,
+                        occurred_at=row.occurred_at,
+                    )
                 row.status = "processed"
                 row.last_error = None
                 processed += 1
@@ -323,25 +326,22 @@ def verify_chain(db) -> tuple[bool, Optional[int]]:
                 row.after_value,
                 row.occurred_at,
             )
-            if row.id > 1 and row.prev_hash != expected_prev:
+            if row.prev_hash != expected_prev:
                 return False, row.id
             expected_hash = sha256_hex(canonical + expected_prev)
             if expected_hash != row.record_hash:
-                legacy_canonical = canonical_json({
-                    "action": row.action,
-                    "entity_type": row.entity_type,
-                    "entity_id": str(row.entity_id) if row.entity_id else None,
-                    "before": row.before_value,
-                    "after": row.after_value,
-                    "occurred_at": row.occurred_at.isoformat() if row.occurred_at else None,
-                })
-                legacy_expected = sha256_hex(legacy_canonical + expected_prev)
-                if legacy_expected == row.record_hash:
-                    expected_hash = legacy_expected
-                elif row.id == 1 and row.prev_hash == "GENESIS":
-                    expected_prev = row.record_hash
-                    last_id = row.id
-                    continue
+                if row.actor_user_id is None:
+                    legacy_canonical = canonical_json({
+                        "action": row.action,
+                        "entity_type": row.entity_type,
+                        "entity_id": str(row.entity_id) if row.entity_id else None,
+                        "before": row.before_value,
+                        "after": row.after_value,
+                        "occurred_at": row.occurred_at.isoformat() if row.occurred_at else None,
+                    })
+                    legacy_expected = sha256_hex(legacy_canonical + expected_prev)
+                    if legacy_expected != row.record_hash:
+                        return False, row.id
                 else:
                     return False, row.id
             expected_prev = row.record_hash

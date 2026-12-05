@@ -5,12 +5,13 @@
 const crypto = require('crypto');
 const config = require('./config');
 
+const _HMAC_KEY = crypto.randomBytes(32);
+
 function safeCompare(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  const macA = crypto.createHmac('sha256', _HMAC_KEY).update(a, 'utf8').digest();
+  const macB = crypto.createHmac('sha256', _HMAC_KEY).update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(macA, macB);
 }
 
 function internalAuthMiddleware(req, res, next) {

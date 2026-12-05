@@ -3,13 +3,14 @@ Copilot Deterministic Retriever — Backend is the Source of Truth.
 Zero Hallucinations, RBAC verification, safe parameterized queries,
 Redis-first cache-aside, and strict LookupStatus contract.
 """
+import asyncio
 import re
 import logging
 from enum import Enum
 from dataclasses import dataclass
 from typing import Optional, Any, Dict, List, Tuple
 from datetime import datetime, time, date, timedelta, timezone
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func, or_, case, text
 from sqlalchemy.exc import OperationalError, InterfaceError, SQLAlchemyError
 
@@ -26,8 +27,10 @@ from backend.app.models.audit_log import AuditLog
 from backend.app.models.cached_patient_registration import CachedPatientRegistration
 from backend.app.models.active_session import ActiveSession
 from backend.app.models.login_history import LoginHistory
+from backend.app.models.payment import PaymentAttempt
+from backend.app.models.test_price_history import TestPriceHistory
 from backend.app.models.corporate_billing import (
-    CorporateCompany, CorporateCamp, CorporateInvoice, CorporatePayment, InvoiceStatusEnum
+    CorporateCompany, CorporateCamp, CorporateInvoice, CorporatePayment, CorporatePaymentLink, InvoiceStatusEnum
 )
 from backend.app.core import copilot_cache
 from backend.app.config import settings
@@ -59,8 +62,46 @@ class BackendLookupResult:
     suggestions: Optional[List[str]] = None
 
 
+def _escape_like(value: str) -> str:
+    """Escape LIKE/ILIKE metacharacters so user strings never trigger wildcard scans."""
+    return str(value or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _is_admin(user: User) -> bool:
+    role_val = getattr(getattr(user, "role", None), "value", getattr(user, "role", None))
+    return str(role_val or "").lower() == "admin"
+
+
+def _has_all_patient_scope(user: User) -> bool:
+    if _is_admin(user):
+        return True
+    scope_val = getattr(getattr(user, "view_scope", None), "value", getattr(user, "view_scope", None))
+    return str(scope_val or "").lower() == "all"
+
+
+def _count_patients_fast(db: Session, query, has_all_patients: bool) -> int:
+    """Use pg_class estimate only on PostgreSQL above 100k rows; otherwise run exact ORM count."""
+    if has_all_patients and getattr(getattr(db, "bind", None), "dialect", None) is not None:
+        if db.bind.dialect.name == "postgresql":
+            try:
+                est_row = db.execute(
+                    text("SELECT COALESCE(reltuples::bigint, 0) FROM pg_class WHERE relname = 'patients'")
+                ).scalar()
+                if est_row and int(est_row) > 100000:
+                    return int(est_row)
+            except Exception as exc:
+                logger.warning(f"Error checking scoped patient visibility for {normalized_id}: {exc}")
+                return BackendLookupResult(
+                    status=LookupStatus.service_unavailable,
+                    entity_type="patient",
+                    identifier=normalized_id,
+                    message="Unable to verify record authorization at this time. Please retry."
+                )
+    return query.count()
+
+
 def _query_total_patient_due(db: Session) -> float:
-    """Compute total positive outstanding balance across non-deleted patients in SQL."""
+    """Compute total positive outstanding balance across non-deleted, non-cancelled patients in SQL."""
     raw_due = (
         func.coalesce(Patient.total_amount, 0)
         - func.coalesce(Patient.discount_amount, 0)
@@ -68,7 +109,10 @@ def _query_total_patient_due(db: Session) -> float:
     )
     due_sum = (
         db.query(func.sum(case((raw_due > 0, raw_due), else_=0)))
-        .filter(Patient.deleted_at.is_(None))
+        .filter(
+            Patient.deleted_at.is_(None),
+            Patient.status != PatientStatusEnum.cancelled,
+        )
         .scalar()
         or 0
     )
@@ -79,8 +123,18 @@ def _query_total_patient_due(db: Session) -> float:
 # Legacy:   AKR followed by 6 to 12 digits (e.g. AKR1234567)
 PATIENT_ID_EXACT_REGEX = re.compile(r'^(PAT\d{6,12}|AKR\d{6,12})$', re.IGNORECASE)
 PATIENT_ID_SCAN_REGEX = re.compile(r'\b(PAT\d{6,12}|AKR\d{6,12})\b', re.IGNORECASE)
-# Malformed patient candidate: hyphenated patterns like PAT-TEST-001 or unpadded PAT123
-MALFORMED_PATIENT_SCAN_REGEX = re.compile(r'\b((?:PAT|AKR)[-_][A-Z0-9_\-]+|(?:PAT|AKR)\d+[A-Z0-9_\-]*)\b', re.IGNORECASE)
+# Exclude Cashfree order prefixes (AKRxxxxxx_ / AKRDxxxxxx_) when detecting malformed patient IDs
+MALFORMED_PATIENT_SCAN_REGEX = re.compile(
+    r'\b((?:PAT|AKR)(?!\d{6}_)[-_][A-Z0-9_\-]+|(?:PAT|AKR)(?!\d{6}_)\d+[A-Z0-9_\-]*)\b',
+    re.IGNORECASE,
+)
+
+# Cashfree Order / Payment Link / Draft / Refund / Temp Registration Identifiers
+CASHFREE_ORDER_SCAN_REGEX = re.compile(
+    r'\b((?:AKRD|AKR)\d{6}_[A-Z0-9]{4,36}|CF_CORP_[A-Z0-9_-]{2,40}|CFPAY[A-Z0-9_-]{3,40}|CLNK-[A-Z0-9_-]{2,40}|order_[A-Za-z0-9_-]{4,64}|cf_[A-Za-z0-9_-]{4,64}|draft_[A-Za-z0-9_-]{6,64})\b',
+    re.IGNORECASE,
+)
+TEMP_REF_SCAN_REGEX = re.compile(r'\b(TMP-\d{8}-[A-Z0-9]+|TMP-[A-Z0-9_-]{4,32})\b', re.IGNORECASE)
 
 RESERVED_WORDS = {
     "PATIENT", "PATIENTS", "PATHOLOGY", "PATHLAB", "PATTERN", "PATTERNS",
@@ -197,8 +251,14 @@ async def retrieve_patient(
                         identifier=normalized_id,
                         message="You do not have permission to access this patient record."
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(f"Error checking scoped patient visibility for {normalized_id}: {exc}")
+                return BackendLookupResult(
+                    status=LookupStatus.service_unavailable,
+                    entity_type="patient",
+                    identifier=normalized_id,
+                    message="Unable to verify record authorization at this time. Please retry."
+                )
 
         # Authoritative Not Found confirmed: Set negative cache to protect DB
         await copilot_cache.set_negative_cache(neg_key, ttl=settings.REDIS_NEGATIVE_TTL)
@@ -322,11 +382,12 @@ async def retrieve_test(
         )
 
     try:
+        esc_code = _escape_like(norm_code)
         test = db.query(Test).filter(
             or_(
                 func.upper(Test.test_code) == norm_code,
                 func.upper(Test.name) == norm_code,
-                Test.name.ilike(f"%{norm_code}%")
+                Test.name.ilike(f"%{esc_code}%", escape="\\")
             )
         ).first()
     except Exception as e:
@@ -347,13 +408,34 @@ async def retrieve_test(
             message=f"No laboratory test exists with code or name '{norm_code}' in the test catalog."
         )
 
+    active_params = (
+        db.query(TestParameter)
+        .filter(TestParameter.test_id == test.id, TestParameter.display_order >= 0)
+        .order_by(TestParameter.display_order.asc())
+        .limit(100)
+        .all()
+    )
+    param_details = []
+    for p in active_params:
+        rng = p.reference_text or (
+            f"{p.reference_low} - {p.reference_high}"
+            if p.reference_low is not None and p.reference_high is not None
+            else ""
+        )
+        unit_s = f" {p.unit}" if p.unit else ""
+        if rng:
+            param_details.append(f"{p.parameter_name} ({rng}{unit_s})")
+        else:
+            param_details.append(str(p.parameter_name))
+
     test_data = {
         "test_code": str(getattr(test, 'test_code', norm_code)),
         "name": str(getattr(test, 'name', '')),
         "price": float(getattr(test, 'price', 0)),
         "category": str(getattr(test, 'category', '')),
         "is_active": bool(getattr(test, 'is_active', True)),
-        "parameters": [str(p.parameter_name) for p in test.parameters] if getattr(test, 'parameters', None) else []
+        "parameters": [str(p.parameter_name) for p in active_params],
+        "parameter_details": param_details,
     }
     await copilot_cache.set_cached(cache_key, test_data, ttl=settings.REDIS_DEFAULT_TTL)
 
@@ -380,7 +462,11 @@ async def retrieve_finance(
             message="You do not have permission to access financial information."
         )
 
-    date_str = specific_date.isoformat() if specific_date else date.today().isoformat()
+    date_str = (
+        f"date:{specific_date.isoformat()}"
+        if specific_date
+        else f"overview:{datetime.now(IST).date().isoformat()}"
+    )
     cache_key = copilot_cache.finance_key(date_str, "admin")
     cached = await copilot_cache.get_cached(cache_key)
     if cached is not None:
@@ -445,6 +531,61 @@ async def retrieve_finance(
         total_exp = db.query(func.coalesce(func.sum(Expense.amount), 0)).scalar() or 0
         total_patient_due = _query_total_patient_due(db)
 
+        # Cash vs UPI split for this month
+        split_rows = (
+            db.query(
+                Patient.payment_mode,
+                func.coalesce(func.sum(Patient.amount_paid), 0),
+                func.count(Patient.id),
+            )
+            .filter(
+                Patient.created_at >= month_start,
+                Patient.deleted_at.is_(None),
+                Patient.status != PatientStatusEnum.cancelled,
+                Patient.payment_mode.in_(["cash", "qr"]),
+            )
+            .group_by(Patient.payment_mode)
+            .all()
+        )
+        split_map = {str(r[0]): (float(r[1] or 0), int(r[2] or 0)) for r in split_rows if r[0]}
+        recent_exp_rows = (
+            db.query(Expense)
+            .order_by(Expense.expense_date.desc(), Expense.created_at.desc())
+            .limit(6)
+            .all()
+        )
+        recent_expenses = [
+            {
+                "category": e.category.value if hasattr(e.category, "value") else str(e.category),
+                "description": e.description or e.paid_to or "Lab expense",
+                "amount": float(e.amount or 0),
+                "mode": e.payment_mode.value if hasattr(e.payment_mode, "value") else str(e.payment_mode),
+                "date": e.expense_date.strftime("%d-%b-%Y") if e.expense_date else "N/A",
+            }
+            for e in recent_exp_rows
+        ]
+        due_expr = func.coalesce(Patient.total_amount, 0) - func.coalesce(Patient.discount_amount, 0) - func.coalesce(Patient.amount_paid, 0)
+        due_rows = (
+            db.query(Patient)
+            .filter(
+                Patient.deleted_at.is_(None),
+                Patient.status != PatientStatusEnum.cancelled,
+                due_expr > 0,
+            )
+            .order_by(due_expr.desc(), Patient.created_at.desc())
+            .limit(8)
+            .all()
+        )
+        top_due_patients = [
+            {
+                "patient_code": p.patient_code,
+                "name": p.name,
+                "due": float(p.amount_due),
+                "mobile": p.mobile,
+            }
+            for p in due_rows
+        ]
+
         data: Dict[str, Any] = {
             "today_revenue": float(today_rev),
             "today_expense": float(today_exp),
@@ -459,6 +600,12 @@ async def retrieve_finance(
             "total_expense": float(total_exp),
             "total_net": float(total_rev - total_exp),
             "total_patient_due": float(total_patient_due),
+            "month_cash_amount": split_map.get("cash", (0.0, 0))[0],
+            "month_cash_count": split_map.get("cash", (0.0, 0))[1],
+            "month_qr_amount": split_map.get("qr", (0.0, 0))[0],
+            "month_qr_count": split_map.get("qr", (0.0, 0))[1],
+            "recent_expenses": recent_expenses,
+            "top_due_patients": top_due_patients,
         }
 
         if specific_date:
@@ -563,7 +710,7 @@ def _extract_patient_details(db: Session, patient: Patient) -> Dict[str, Any]:
     reports_data = []
     reports = db.query(Report).filter(
         Report.patient_id == p.id
-    ).order_by(Report.version.desc(), Report.uploaded_at.desc()).all()
+    ).order_by(Report.version.desc(), Report.uploaded_at.desc()).limit(15).all()
     if reports:
         # Prefer the report marked is_latest=True, or fallback to the top version
         latest_r = next((r for r in reports if getattr(r, 'is_latest', False)), reports[0])
@@ -584,21 +731,33 @@ def _extract_patient_details(db: Session, patient: Patient) -> Dict[str, Any]:
             "download_url": f"/api/v1/reports/download/{latest_r.id}?action=view"
         })
 
-    # Booked Tests
+    # Booked Tests (eager load Test relation to avoid N+1)
     booked_tests = []
-    patient_tests = db.query(PatientTest).filter(PatientTest.patient_id == p.id).all()
+    patient_tests = (
+        db.query(PatientTest)
+        .options(joinedload(PatientTest.test))
+        .filter(PatientTest.patient_id == p.id)
+        .limit(100)
+        .all()
+    )
     for pt in patient_tests:
         pt_test = getattr(pt, 'test', None)
         t_name = pt_test.name if pt_test else "Test"
         price_snap = float(getattr(pt, 'price_at_booking', 0))
         booked_tests.append(f"{t_name} (Rs {price_snap})")
 
-    # Test Results
+    # Test Results (eager load TestParameter in single query instead of per-row query)
     results_data = []
-    test_results = db.query(PatientTestResult).filter(PatientTestResult.patient_id == p.id).all()
+    test_results = (
+        db.query(PatientTestResult)
+        .options(joinedload(PatientTestResult.parameter))
+        .filter(PatientTestResult.patient_id == p.id)
+        .limit(300)
+        .all()
+    )
     for tr in test_results:
-        param = db.query(TestParameter).filter(TestParameter.id == tr.parameter_id).first()
-        if param:
+        param = tr.parameter
+        if param and getattr(param, "display_order", 0) >= 0:
             ref_str = ""
             if param.reference_text:
                 ref_str = str(param.reference_text).strip()
@@ -616,6 +775,27 @@ def _extract_patient_details(db: Session, patient: Patient) -> Dict[str, Any]:
                 "normal_range": ref_str,
                 "is_abnormal": tr.is_abnormal
             })
+
+    # Latest Cashfree / Payment Attempt summary if linked
+    payment_ref_data = None
+    try:
+        latest_pa = (
+            db.query(PaymentAttempt)
+            .filter(PaymentAttempt.patient_id == p.id)
+            .order_by(PaymentAttempt.created_at.desc())
+            .first()
+        )
+        if latest_pa:
+            payment_ref_data = {
+                "cashfree_order_id": latest_pa.cashfree_order_id,
+                "status": latest_pa.status,
+                "method": latest_pa.payment_method,
+                "amount": float(latest_pa.amount or 0),
+                "cf_payment_id": latest_pa.cf_payment_id,
+                "bank_reference": latest_pa.bank_reference,
+            }
+    except Exception:
+        payment_ref_data = None
 
     gender_val = p.gender.value if hasattr(p.gender, 'value') else str(p.gender)
     status_val = p.status.value if hasattr(p.status, 'value') else str(p.status)
@@ -635,6 +815,8 @@ def _extract_patient_details(db: Session, patient: Patient) -> Dict[str, Any]:
         "amount_paid": float(p.amount_paid or 0),
         "amount_due": float(p.amount_due or 0),
         "payment_status": str(p.payment_status),
+        "payment_mode": p.payment_mode or "N/A",
+        "payment_attempt": payment_ref_data,
         "referred_by": doc_name,
         "collected_by": collector_name,
         "booked_tests": booked_tests,
@@ -808,7 +990,7 @@ async def retrieve_staff(
             status=LookupStatus.not_found,
             entity_type="staff",
             identifier=norm_code,
-            message=f"No staff member exists with code '{norm_code}' in Akriti Diagnostics database."
+            message=f"No staff member exists with code '{norm_code}' in PATHLAB database."
         )
 
     staff_data = _format_staff_profile(user, fallback_code=norm_code)
@@ -861,7 +1043,7 @@ async def retrieve_staff_by_phone(
             status=LookupStatus.not_found,
             entity_type="staff",
             identifier=clean_phone,
-            message=f"No staff member found associated with mobile number {clean_phone} in Akriti Diagnostics database."
+            message=f"No staff member found associated with mobile number {clean_phone} in PATHLAB database."
         )
 
     staff_data = _format_staff_profile(user)
@@ -891,11 +1073,11 @@ async def retrieve_staff_by_name(
             identifier=name,
             message="You do not have permission to search other staff members."
         )
-    clean_name = name.strip()
+    clean_name = _escape_like(name.strip())
     try:
         users = db.query(User).filter(
-            User.name.ilike(f"%{clean_name}%")
-        ).all()
+            User.name.ilike(f"%{clean_name}%", escape="\\")
+        ).limit(25).all()
     except Exception as e:
         logger.error(f"Database error during staff name lookup: {e}")
         return BackendLookupResult(
@@ -910,7 +1092,7 @@ async def retrieve_staff_by_name(
             status=LookupStatus.not_found,
             entity_type="staff",
             identifier=clean_name,
-            message=f"No staff member found matching '{clean_name}' in Akriti Diagnostics database."
+            message=f"No staff member found matching '{clean_name}' in PATHLAB database."
         )
 
     if len(users) == 1:
@@ -946,7 +1128,7 @@ async def retrieve_all_staff(
             message="You do not have permission to view the staff directory or staff count."
         )
     try:
-        staff_members = db.query(User).filter(User.role == RoleEnum.staff).order_by(User.created_at.asc()).all()
+        staff_members = db.query(User).filter(User.role == RoleEnum.staff).order_by(User.created_at.asc()).limit(100).all()
         staff_list = []
         for s in staff_members:
             staff_list.append({
@@ -976,7 +1158,7 @@ async def retrieve_all_staff(
 async def retrieve_all_tests(db: Session) -> BackendLookupResult:
     """Retrieve verified catalog of active laboratory tests with prices."""
     try:
-        tests = db.query(Test).filter(Test.is_active.is_(True)).order_by(Test.category, Test.name).all()
+        tests = db.query(Test).filter(Test.is_active.is_(True)).order_by(Test.category, Test.name).limit(500).all()
         test_list = []
         for t in tests:
             test_list.append({
@@ -1018,8 +1200,9 @@ async def retrieve_by_patient_name(
         )
 
     try:
+        esc_name = _escape_like(clean_name)
         query = db.query(Patient).filter(
-            Patient.name.ilike(f"%{clean_name}%"),
+            Patient.name.ilike(f"%{esc_name}%", escape="\\"),
             Patient.deleted_at.is_(None)
         )
         if getattr(current_user, 'role', None) == RoleEnum.staff and getattr(current_user, 'view_scope', None) != ViewScopeEnum.all:
@@ -1066,10 +1249,10 @@ async def retrieve_doctors(
     try:
         query = db.query(Doctor).filter(Doctor.is_active.is_(True))
         if doctor_query:
-            clean_q = doctor_query.strip().replace("Dr.", "").replace("Dr", "").strip()
-            query = query.filter(Doctor.name.ilike(f"%{clean_q}%"))
+            clean_q = _escape_like(doctor_query.strip().replace("Dr.", "").replace("Dr", "").strip())
+            query = query.filter(Doctor.name.ilike(f"%{clean_q}%", escape="\\"))
 
-        doctors = query.order_by(Doctor.name.asc()).all()
+        doctors = query.order_by(Doctor.name.asc()).limit(200).all()
     except Exception as e:
         logger.error(f"Error retrieving doctors: {e}")
         return BackendLookupResult(
@@ -1143,10 +1326,70 @@ async def retrieve_corporate_billing(
         )
 
     try:
-        # Check if looking for specific invoice number
+        # Check if asking for list of corporate companies / organizations
+        if any(k in msg_lower for k in ["list corporate compan", "corporate compan", "all compan", "company list", "corporate client", "organization list"]):
+            comp_rows = (
+                db.query(CorporateCompany)
+                .filter(CorporateCompany.deleted_at.is_(None))
+                .order_by(CorporateCompany.created_at.desc())
+                .limit(25)
+                .all()
+            )
+            return BackendLookupResult(
+                status=LookupStatus.success,
+                entity_type="corporate_billing",
+                data={
+                    "companies_list": [
+                        {
+                            "company_name": c.company_name,
+                            "organization_type": c.organization_type,
+                            "city": c.city or "N/A",
+                            "contact_person": c.contact_person,
+                            "phone": c.phone,
+                        }
+                        for c in comp_rows
+                    ]
+                },
+                is_cached=False,
+                cache_source="postgresql",
+            )
+
+        # Check if asking for list of corporate camps
+        if any(k in msg_lower for k in ["list camp", "all camp", "camp list", "corporate camp"]):
+            camp_rows = (
+                db.query(CorporateCamp)
+                .options(joinedload(CorporateCamp.company))
+                .order_by(CorporateCamp.start_date.desc())
+                .limit(20)
+                .all()
+            )
+            return BackendLookupResult(
+                status=LookupStatus.success,
+                entity_type="corporate_billing",
+                data={
+                    "camps_list": [
+                        {
+                            "camp_name": cp.camp_name,
+                            "company": cp.company.company_name if cp.company else "N/A",
+                            "location": cp.location or "N/A",
+                            "start_date": cp.start_date.strftime("%d-%b-%Y") if cp.start_date else "N/A",
+                        }
+                        for cp in camp_rows
+                    ]
+                },
+                is_cached=False,
+                cache_source="postgresql",
+            )
+
+        # Check if looking for specific invoice number (ADC/CB/... or INV-...)
         inv_matches = CORP_INVOICE_SCAN_REGEX.findall(message)
+        if not inv_matches:
+            inv_generic = re.findall(r'\b(INV-\d{1,12})\b', message, re.IGNORECASE)
+            if inv_generic:
+                inv_matches = inv_generic
         if inv_matches:
-            target_num = inv_matches[0].upper().replace("-", "/")
+            raw_num = inv_matches[0].upper()
+            target_num = raw_num.replace("-", "/") if raw_num.startswith(("ADC-", "ADC/")) else raw_num
             inv = db.query(CorporateInvoice).filter(
                 func.upper(CorporateInvoice.invoice_number) == target_num
             ).first()
@@ -1196,7 +1439,7 @@ async def retrieve_corporate_billing(
                 break
 
         if matched_company:
-            today = date.today()
+            today = datetime.now(IST).date()
             agg = (
                 db.query(
                     func.count(CorporateInvoice.id),
@@ -1431,6 +1674,18 @@ async def retrieve_security_activity(
             lh_q = lh_q.filter(LoginHistory.user_id == current_user.id)
 
         active_sessions_count = sess_q.count()
+        active_sessions = sess_q.order_by(ActiveSession.last_active_at.desc()).limit(6).all()
+        session_items = []
+        for s in active_sessions:
+            t_act = getattr(s, "last_active_at", None)
+            if t_act and t_act.tzinfo is None:
+                t_act = t_act.replace(tzinfo=timezone.utc)
+            session_items.append({
+                "device": getattr(s, "device_label", None) or "Browser Session",
+                "ip": getattr(s, "ip_address", None) or "N/A",
+                "last_active": t_act.astimezone(IST).strftime("%d %b %Y, %I:%M %p") if t_act else "N/A",
+            })
+
         recent_logins = lh_q.order_by(LoginHistory.attempted_at.desc()).limit(8).all()
         login_items = []
         for l in recent_logins:
@@ -1451,6 +1706,7 @@ async def retrieve_security_activity(
             data={
                 "scope": "admin" if is_admin else "own",
                 "active_sessions_count": active_sessions_count,
+                "active_sessions": session_items,
                 "recent_logins": login_items,
             },
         )
@@ -1468,11 +1724,13 @@ async def retrieve_lab_overview(
     current_user: User,
 ) -> Dict[str, Any]:
     """
-    Role-scoped live read-only summary across Akriti Diagnostics tables.
+    Role-scoped live read-only summary across PATHLAB tables.
     Provides verified factual grounding to prevent false 'Not Found' replies.
     """
-    is_admin = getattr(current_user, 'role', None) == RoleEnum.admin
-    has_all_patients = is_admin or getattr(current_user, 'view_scope', None) == ViewScopeEnum.all
+    role_val = getattr(getattr(current_user, 'role', None), 'value', getattr(current_user, 'role', None))
+    scope_val = getattr(getattr(current_user, 'view_scope', None), 'value', getattr(current_user, 'view_scope', None))
+    is_admin = role_val == "admin"
+    has_all_patients = is_admin or scope_val == "all"
 
     ist_now = datetime.now(timezone.utc).astimezone(IST)
     today_start_utc = datetime.combine(ist_now.date(), time.min).replace(tzinfo=IST).astimezone(timezone.utc)
@@ -1487,17 +1745,16 @@ async def retrieve_lab_overview(
     if isinstance(cached_ov, dict):
         return cached_ov
 
-    # Avoid slow exact full-table count at 50M scale when unfiltered: use indexed estimate + bounded exact counts
-    if has_all_patients:
-        est_row = db.execute(
-            text("SELECT COALESCE(reltuples::bigint, 0) FROM pg_class WHERE relname = 'patients'")
-        ).scalar()
-        total_patients = int(est_row or 0) if (est_row or 0) > 100000 else p_q.count()
-    else:
-        total_patients = p_q.count()
+    # Avoid slow exact full-table count at 50M scale when unfiltered: use dialect-safe estimate + bounded exact counts
+    total_patients = _count_patients_fast(db, p_q, has_all_patients)
     today_patients = p_q.filter(Patient.created_at >= today_start_utc).count()
     pending_reports = p_q.filter(
-        Patient.status.in_([PatientStatusEnum.registered, PatientStatusEnum.sample_collected, PatientStatusEnum.processing])
+        Patient.status.in_([
+            PatientStatusEnum.sample_collected,
+            PatientStatusEnum.sent_to_franchise,
+            PatientStatusEnum.under_process,
+            PatientStatusEnum.partial_release,
+        ])
     ).count()
     ready_reports = max(0, total_patients - pending_reports) if has_all_patients and total_patients > 100000 else p_q.filter(
         Patient.status == PatientStatusEnum.report_ready
@@ -1546,6 +1803,408 @@ async def retrieve_lab_overview(
 
     await copilot_cache.set_cached(ov_cache_key, overview, ttl=60)
     return overview
+
+
+async def retrieve_failed_registration_by_ref(
+    db: Session,
+    temp_ref_id: str,
+    current_user: User,
+) -> BackendLookupResult:
+    """Retrieve a single offline/failed registration by temp_ref_id with strict owner isolation."""
+    norm_ref = temp_ref_id.strip().upper()
+    try:
+        row = (
+            db.query(CachedPatientRegistration)
+            .filter(func.upper(CachedPatientRegistration.temp_ref_id) == norm_ref)
+            .first()
+        )
+        if not row:
+            return BackendLookupResult(
+                status=LookupStatus.not_found,
+                entity_type="failed_registration",
+                identifier=norm_ref,
+                message=f"No offline registration record exists with reference '{norm_ref}'.",
+            )
+        if row.owner_id != current_user.id:
+            return BackendLookupResult(
+                status=LookupStatus.forbidden,
+                entity_type="failed_registration",
+                identifier=norm_ref,
+                message="You do not have permission to access this offline registration record.",
+            )
+        pdata = row.patient_data or {}
+        return BackendLookupResult(
+            status=LookupStatus.success,
+            entity_type="failed_registration",
+            identifier=norm_ref,
+            data={
+                "temp_ref_id": row.temp_ref_id,
+                "status": row.status,
+                "patient_name": pdata.get("name", "Unknown"),
+                "mobile": pdata.get("mobile", "N/A"),
+                "reason": row.failure_reason or "Pending sync",
+                "retry_count": int(row.retry_count or 0),
+                "patient_id": str(row.permanent_patient_id) if row.permanent_patient_id else None,
+                "patient_code": row.permanent_patient_code,
+            },
+        )
+    except Exception as exc:
+        logger.error(f"Error retrieving temp ref {norm_ref}: {exc}")
+        return BackendLookupResult(
+            status=LookupStatus.service_unavailable,
+            entity_type="failed_registration",
+            identifier=norm_ref,
+            message="Database error while retrieving offline registration.",
+        )
+
+
+async def retrieve_payment_by_reference(
+    db: Session,
+    reference: str,
+    current_user: User,
+) -> BackendLookupResult:
+    """
+    Deterministic lookup for Cashfree Order ID, CF Payment ID, Bank Ref/UTR, Draft ID, or Corporate Payment Link.
+    Admin sees all records; Staff only sees PaymentAttempt rows they initiated or for accessible patients.
+    """
+    norm_ref = reference.strip()
+    upper_ref = norm_ref.upper()
+    is_admin = _is_admin(current_user)
+    has_all_patients = _has_all_patient_scope(current_user)
+
+    try:
+        # 1. Check PaymentAttempt table
+        pa = (
+            db.query(PaymentAttempt)
+            .filter(
+                or_(
+                    func.upper(PaymentAttempt.cashfree_order_id) == upper_ref,
+                    func.upper(PaymentAttempt.cf_payment_id) == upper_ref,
+                    func.upper(PaymentAttempt.bank_reference) == upper_ref,
+                    func.upper(PaymentAttempt.registration_draft_id) == upper_ref,
+                    func.upper(PaymentAttempt.refund_id) == upper_ref,
+                    func.upper(PaymentAttempt.cf_refund_id) == upper_ref,
+                )
+            )
+            .order_by(PaymentAttempt.created_at.desc())
+            .first()
+        )
+        if pa:
+            linked_patient = None
+            if pa.patient_id:
+                linked_patient = (
+                    db.query(Patient)
+                    .filter(Patient.id == pa.patient_id, Patient.deleted_at.is_(None))
+                    .first()
+                )
+            if not is_admin:
+                authorized = (pa.cashier_user_id == current_user.id) or (
+                    linked_patient is not None
+                    and (has_all_patients or linked_patient.collected_by == current_user.id)
+                )
+                if not authorized:
+                    return BackendLookupResult(
+                        status=LookupStatus.forbidden,
+                        entity_type="payment",
+                        identifier=norm_ref,
+                        message="You do not have permission to access this payment record.",
+                    )
+
+            paid_at_str = "Not paid yet"
+            if pa.paid_at:
+                t_val = pa.paid_at if pa.paid_at.tzinfo else pa.paid_at.replace(tzinfo=timezone.utc)
+                paid_at_str = t_val.astimezone(IST).strftime("%d %b %Y, %I:%M %p")
+
+            created_str = "N/A"
+            if pa.created_at:
+                c_val = pa.created_at if pa.created_at.tzinfo else pa.created_at.replace(tzinfo=timezone.utc)
+                created_str = c_val.astimezone(IST).strftime("%d %b %Y, %I:%M %p")
+
+            return BackendLookupResult(
+                status=LookupStatus.success,
+                entity_type="payment",
+                identifier=pa.cashfree_order_id,
+                data={
+                    "kind": "patient_payment",
+                    "cashfree_order_id": pa.cashfree_order_id,
+                    "status": pa.status,
+                    "gateway_order_status": pa.gateway_order_status or "N/A",
+                    "amount": float(pa.amount or 0),
+                    "currency": pa.currency or "INR",
+                    "payment_method": pa.payment_method,
+                    "cf_payment_id": pa.cf_payment_id or "N/A",
+                    "bank_reference": pa.bank_reference or "N/A",
+                    "invoice_ref": pa.invoice_ref,
+                    "registration_draft_id": pa.registration_draft_id,
+                    "patient_code": linked_patient.patient_code if linked_patient else "Draft / Unlinked",
+                    "patient_name": linked_patient.name if linked_patient else "Draft / Unlinked",
+                    "paid_at": paid_at_str,
+                    "created_at": created_str,
+                    "error_message": pa.error_message,
+                    "refund_status": pa.refund_status,
+                    "refund_amount": float(pa.refund_amount) if pa.refund_amount is not None else None,
+                    "refund_id": pa.refund_id,
+                },
+            )
+
+        # 2. Check CorporatePaymentLink (Admin only)
+        cl = (
+            db.query(CorporatePaymentLink)
+            .options(joinedload(CorporatePaymentLink.invoice), joinedload(CorporatePaymentLink.company))
+            .filter(
+                or_(
+                    func.upper(CorporatePaymentLink.link_id) == upper_ref,
+                    func.upper(CorporatePaymentLink.cf_link_id) == upper_ref,
+                    func.upper(CorporatePaymentLink.cashfree_order_id) == upper_ref,
+                    func.upper(CorporatePaymentLink.cf_payment_id) == upper_ref,
+                    func.upper(CorporatePaymentLink.bank_reference) == upper_ref,
+                    func.upper(CorporatePaymentLink.refund_id) == upper_ref,
+                )
+            )
+            .first()
+        )
+        if cl:
+            if not is_admin:
+                return BackendLookupResult(
+                    status=LookupStatus.forbidden,
+                    entity_type="payment",
+                    identifier=norm_ref,
+                    message="You do not have permission to access corporate payment link records.",
+                )
+            paid_at_str = "Not paid yet"
+            if cl.paid_at:
+                t_val = cl.paid_at if cl.paid_at.tzinfo else cl.paid_at.replace(tzinfo=timezone.utc)
+                paid_at_str = t_val.astimezone(IST).strftime("%d %b %Y, %I:%M %p")
+            return BackendLookupResult(
+                status=LookupStatus.success,
+                entity_type="payment",
+                identifier=cl.link_id,
+                data={
+                    "kind": "corporate_link",
+                    "link_id": cl.link_id,
+                    "cashfree_order_id": cl.cashfree_order_id or "N/A",
+                    "cf_link_id": cl.cf_link_id or "N/A",
+                    "status": cl.status,
+                    "gateway_status": cl.gateway_status or "N/A",
+                    "amount": float(cl.amount or 0),
+                    "amount_paid": float(cl.amount_paid or 0),
+                    "currency": cl.currency or "INR",
+                    "invoice_number": cl.invoice.invoice_number if cl.invoice else "N/A",
+                    "company_name": cl.company.company_name if cl.company else "N/A",
+                    "cf_payment_id": cl.cf_payment_id or "N/A",
+                    "bank_reference": cl.bank_reference or "N/A",
+                    "paid_at": paid_at_str,
+                    "refund_status": cl.refund_status,
+                    "refund_amount": float(cl.refund_amount) if cl.refund_amount is not None else None,
+                },
+            )
+
+        return BackendLookupResult(
+            status=LookupStatus.not_found,
+            entity_type="payment",
+            identifier=norm_ref,
+            message=f"No Cashfree order or payment record exists for '{norm_ref}' in PATHLAB database.",
+        )
+    except Exception as exc:
+        logger.error(f"Error looking up payment reference '{norm_ref}': {exc}")
+        return BackendLookupResult(
+            status=LookupStatus.service_unavailable,
+            entity_type="payment",
+            identifier=norm_ref,
+            message="Database error while retrieving payment details.",
+        )
+
+
+async def retrieve_payments_overview(
+    db: Session,
+    message: str,
+    current_user: User,
+) -> BackendLookupResult:
+    """Admin-only aggregate Cashfree/UPI/Cash payment summary and filtered recent orders."""
+    if not _is_admin(current_user):
+        return BackendLookupResult(
+            status=LookupStatus.forbidden,
+            entity_type="payments_overview",
+            message="You do not have permission to access system-wide payment reports.",
+        )
+    msg_lower = message.lower()
+    try:
+        counts_rows = (
+            db.query(PaymentAttempt.status, func.count(PaymentAttempt.id), func.coalesce(func.sum(PaymentAttempt.amount), 0))
+            .group_by(PaymentAttempt.status)
+            .all()
+        )
+        status_map = {str(r[0]): {"count": int(r[1] or 0), "amount": float(r[2] or 0)} for r in counts_rows}
+
+        q = db.query(PaymentAttempt)
+        filter_label = "Recent"
+        if any(w in msg_lower for w in ["failed", "fail"]):
+            q = q.filter(PaymentAttempt.status == "FAILED")
+            filter_label = "Failed"
+        elif any(w in msg_lower for w in ["refund", "refunded"]):
+            q = q.filter(PaymentAttempt.status.in_(["REFUNDED", "REFUND_PENDING"]))
+            filter_label = "Refunded / Refund Pending"
+        elif any(w in msg_lower for w in ["pending", "review", "unpaid"]):
+            q = q.filter(PaymentAttempt.status.in_(["CREATED", "PENDING", "REQUIRES_REVIEW"]))
+            filter_label = "Pending / Review"
+        elif any(w in msg_lower for w in ["success", "paid", "successful"]):
+            q = q.filter(PaymentAttempt.status == "SUCCESS")
+            filter_label = "Successful"
+
+        recent = q.order_by(PaymentAttempt.created_at.desc()).limit(8).all()
+        items = [
+            {
+                "cashfree_order_id": r.cashfree_order_id,
+                "status": r.status,
+                "amount": float(r.amount or 0),
+                "method": r.payment_method,
+                "invoice_ref": r.invoice_ref,
+            }
+            for r in recent
+        ]
+        return BackendLookupResult(
+            status=LookupStatus.success,
+            entity_type="payments_overview",
+            data={
+                "filter_label": filter_label,
+                "status_breakdown": status_map,
+                "items": items,
+            },
+        )
+    except Exception as exc:
+        logger.error(f"Error retrieving payments overview: {exc}")
+        return BackendLookupResult(
+            status=LookupStatus.service_unavailable,
+            entity_type="payments_overview",
+            message="Database error while retrieving payment summary.",
+        )
+
+
+async def retrieve_test_price_history(
+    db: Session,
+    test_query: Optional[str],
+    current_user: User,
+) -> BackendLookupResult:
+    """Admin-only test price change audit trail lookup."""
+    if not _is_admin(current_user):
+        return BackendLookupResult(
+            status=LookupStatus.forbidden,
+            entity_type="test_price_history",
+            message="You do not have permission to access test price history.",
+        )
+    try:
+        q = (
+            db.query(TestPriceHistory)
+            .options(joinedload(TestPriceHistory.test), joinedload(TestPriceHistory.changed_by_user))
+        )
+        if test_query:
+            clean_q = test_query.strip().upper()
+            esc_q = _escape_like(clean_q)
+            q = q.join(Test, TestPriceHistory.test_id == Test.id).filter(
+                or_(
+                    func.upper(Test.test_code) == clean_q,
+                    func.upper(Test.name) == clean_q,
+                    Test.name.ilike(f"%{esc_q}%", escape="\\"),
+                )
+            )
+        rows = q.order_by(TestPriceHistory.changed_at.desc()).limit(15).all()
+        if not rows:
+            return BackendLookupResult(
+                status=LookupStatus.not_found,
+                entity_type="test_price_history",
+                identifier=test_query,
+                message="No test price history records found" + (f" for '{test_query}'." if test_query else "."),
+            )
+        items = []
+        for r in rows:
+            dt = r.changed_at
+            if dt and dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            items.append({
+                "test_code": r.test.test_code if r.test else "N/A",
+                "test_name": r.test.name if r.test else "N/A",
+                "old_price": float(r.old_price) if r.old_price is not None else 0.0,
+                "new_price": float(r.new_price or 0),
+                "changed_by": r.changed_by_user.name if r.changed_by_user else "System",
+                "changed_at": dt.astimezone(IST).strftime("%d %b %Y, %I:%M %p") if dt else "N/A",
+            })
+        return BackendLookupResult(
+            status=LookupStatus.success,
+            entity_type="test_price_history",
+            identifier=test_query,
+            data=items,
+        )
+    except Exception as exc:
+        logger.error(f"Error retrieving test price history: {exc}")
+        return BackendLookupResult(
+            status=LookupStatus.service_unavailable,
+            entity_type="test_price_history",
+            message="Database error while retrieving test price history.",
+        )
+
+
+async def retrieve_settings_overview(
+    current_user: User,
+    asks_admin_setting: bool = False,
+) -> BackendLookupResult:
+    """
+    Safe role-scoped lab settings & WhatsApp status overview.
+    Strictly excludes all secrets/keys/passwords.
+    Staff only get basic lab identity; WhatsApp/UPI/GSTIN/notification toggles are Admin-only.
+    """
+    from backend.app.core.lab_settings import get_effective_lab_settings
+
+    is_admin = _is_admin(current_user)
+    if not is_admin and asks_admin_setting:
+        return BackendLookupResult(
+            status=LookupStatus.forbidden,
+            entity_type="settings",
+            message="You do not have permission to access admin lab settings or WhatsApp integration status.",
+        )
+
+    eff = get_effective_lab_settings()
+    if not is_admin:
+        return BackendLookupResult(
+            status=LookupStatus.success,
+            entity_type="settings",
+            data={
+                "scope": "staff",
+                "lab_name": eff.get("lab_name", "PATHLAB"),
+                "lab_phone": eff.get("lab_phone") or "Not set",
+                "lab_address": eff.get("lab_address") or "Not set",
+            },
+        )
+
+    wa_summary = {"status": "disabled", "connected": False, "phone": "N/A"}
+    if settings.WHATSAPP_ENABLED:
+        try:
+            from backend.app.services.whatsapp_service import whatsapp_service
+            st = await asyncio.to_thread(whatsapp_service.get_status)
+            wa_summary = {
+                "enabled": bool(st.get("enabled", False)),
+                "service_online": bool(st.get("service_online", False)),
+                "connected": bool(st.get("connected", False)),
+                "status": str(st.get("status", "unknown")),
+                "phone": st.get("phone") or "Not linked",
+            }
+        except Exception:
+            wa_summary = {"enabled": True, "connected": False, "status": "unavailable", "phone": "N/A"}
+
+    return BackendLookupResult(
+        status=LookupStatus.success,
+        entity_type="settings",
+        data={
+            "scope": "admin",
+            "lab_name": eff.get("lab_name", "PATHLAB"),
+            "lab_phone": eff.get("lab_phone") or "Not set",
+            "lab_address": eff.get("lab_address") or "Not set",
+            "lab_gstin": eff.get("lab_gstin") or "Not set",
+            "lab_upi_vpa": eff.get("lab_upi_vpa") or "Not set",
+            "email_notifications_enabled": bool(eff.get("email_notifications_enabled", True)),
+            "recaptcha_enabled": bool(eff.get("recaptcha_enabled", False)),
+            "whatsapp": wa_summary,
+        },
+    )
 
 
 

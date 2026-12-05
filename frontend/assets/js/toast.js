@@ -26,6 +26,16 @@ const Toast = (() => {
     info:    `<svg class="toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`,
   };
 
+  function escapeHtml(str) {
+    if (str == null) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function show(message, type = 'info', duration = 3500) {
     // Prevent [object Object] displaying in toast
     if (typeof message === 'object' && message !== null) {
@@ -36,13 +46,16 @@ const Toast = (() => {
       }
     }
 
+    const safeType = Object.prototype.hasOwnProperty.call(ICONS, type) ? type : 'info';
+    const safeMsg = escapeHtml(message == null ? '' : String(message));
+
     const c = ensureContainer();
     const toast = document.createElement('div');
-    toast.className = `toast toast-${type}`;
+    toast.className = `toast toast-${safeType}`;
     toast.setAttribute('role', 'alert');
     toast.innerHTML = `
-      ${ICONS[type] || ICONS.info}
-      <span class="toast-message">${message}</span>
+      ${ICONS[safeType]}
+      <span class="toast-message">${safeMsg}</span>
       <button class="toast-close" aria-label="Dismiss">&times;</button>
     `;
 

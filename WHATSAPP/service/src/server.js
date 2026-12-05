@@ -91,16 +91,19 @@ app.post('/disconnect', async (req, res) => {
 
 // ── Message Dispatch Endpoint ───────────────────────────────────────────────
 app.post('/messages/send', async (req, res) => {
-  const { to, text, type, document, fileName, caption, mimetype, idempotencyKey } = req.body;
+  const { to, text, type, document, fileName, caption, mimetype, idempotencyKey } = req.body || {};
 
-  if (!to) {
+  if (!to || (typeof to !== 'string' && typeof to !== 'number')) {
     return res.status(400).json({ success: false, error: 'Destination number "to" is required' });
+  }
+  if (idempotencyKey !== undefined && idempotencyKey !== null && (typeof idempotencyKey !== 'string' || idempotencyKey.length > 160)) {
+    return res.status(400).json({ success: false, error: 'Invalid "idempotencyKey"' });
   }
 
   try {
     let result;
     if (type === 'document' || document) {
-      if (!document) {
+      if (!document || typeof document !== 'string') {
         return res.status(400).json({ success: false, error: 'Document base64 content is required' });
       }
       result = await messageService.sendDocument(
@@ -112,8 +115,8 @@ app.post('/messages/send', async (req, res) => {
         idempotencyKey
       );
     } else {
-      if (!text) {
-        return res.status(400).json({ success: false, error: 'Message "text" is required' });
+      if (typeof text !== 'string' || !text.trim() || text.length > 16384) {
+        return res.status(400).json({ success: false, error: 'Valid message "text" (1..16384 chars) is required' });
       }
       result = await messageService.sendText(to, text, idempotencyKey);
     }
@@ -121,11 +124,28 @@ app.post('/messages/send', async (req, res) => {
     res.json({ success: true, data: result });
   } catch (err) {
     console.error(`[WhatsApp Send Error]: ${err.message}`);
-    res.status(500).json({
+    const statusCode = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    res.status(statusCode).json({
       success: false,
-      error: err.message
+      error: statusCode < 500 ? err.message : 'Failed to dispatch WhatsApp message'
     });
   }
+});
+
+// 404 & Terminal JSON Error Handler (prevents HTML stack traces on malformed JSON/CORS errors)
+app.use((req, res) => {
+  res.status(404).json({ success: false, error: 'Endpoint not found' });
+});
+
+app.use((err, req, res, _next) => {
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, error: 'Malformed JSON request body' });
+  }
+  if (err && /CORS/i.test(err.message || '')) {
+    return res.status(403).json({ success: false, error: err.message });
+  }
+  console.error('[WhatsApp Express Error]:', err && err.message ? err.message : err);
+  res.status(500).json({ success: false, error: 'Internal WhatsApp service error' });
 });
 
 // Start Express Server only when run as main script
@@ -146,14 +166,13 @@ if (require.main === module) {
 // Graceful shutdown
 const shutdown = async () => {
   console.log('[WhatsApp Service] Shutting down gracefully...');
+  try { connectionManager.shutdownCleanup(); } catch {}
+  try { if (typeof messageService.stopCleanup === 'function') messageService.stopCleanup(); } catch {}
   if (server) {
-    server.close(async () => {
-      try {
-        const sock = connectionManager.getSocket();
-        if (sock) sock.end(undefined);
-      } catch {}
+    server.close(() => {
       process.exit(0);
     });
+    setTimeout(() => process.exit(0), 2000).unref();
   } else {
     process.exit(0);
   }

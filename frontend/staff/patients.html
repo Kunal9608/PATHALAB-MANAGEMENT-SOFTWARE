@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
 
-  <title>My Patients — Akriti Diagnostics Center</title>
+  <title>My Patients — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/assets/css/skeleton.css">
   <link rel="stylesheet" href="/assets/css/layout.css">
   <script src="/assets/js/theme.js"></script>
-  <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
+  <script src="https://sdk.cashfree.com/js/v3/cashfree.js" async></script>
   <script src="/assets/js/cashfree-due-collector.js"></script>
   <style>
     /* ── Slide Panel ────────────────────────────────────────────────────────── */
@@ -64,8 +64,8 @@
       gap: 12px;
     }
     [data-theme="dark"] .billing-summary {
-      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
-      border: 1px solid rgba(212, 255, 36, 0.25);
+      background: linear-gradient(135deg, #08090B 0%, #1558C9 100%);
+      border: 1px solid rgba(160, 0, 168, 0.45);
     }
     .billing-stat { text-align: center; }
     .billing-stat-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.75; margin-bottom: 4px; }
@@ -99,8 +99,9 @@
       box-shadow: var(--shadow-sm);
     }
     [data-theme="dark"] .patients-header-banner {
-      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
-      border: 1px solid rgba(212,255,36,0.24);
+      background: linear-gradient(135deg, #08090B 0%, #1558C9 100%);
+      border: 1px solid rgba(160, 0, 168, 0.42);
+      border-bottom: 3px solid #A000A8;
     }
     .patients-header-banner h2 { font-size: var(--text-2xl, 1.5rem); font-weight: 700; font-family: var(--font-display); margin: 0 0 4px; color: #ffffff; }
     .patients-header-banner p  { font-size: var(--text-sm); opacity: 0.9; margin: 0; color: #E5E5E7; }
@@ -113,11 +114,12 @@
     }
     .banner-cta-btn:hover { background: #0F44A3; color: #ffffff; }
     [data-theme="dark"] .banner-cta-btn {
-      background: #D4FF24;
-      color: #030407;
-      box-shadow: 0 4px 14px rgba(212, 255, 36, 0.25);
+      background: #A000A8;
+      color: #FFFFFF;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
     }
-    [data-theme="dark"] .banner-cta-btn:hover { background: #E3FF66; color: #030407; }
+    [data-theme="dark"] .banner-cta-btn:hover { background: #BD10C6; color: #FFFFFF; border-color: rgba(255, 255, 255, 0.28); }
 
     /* ── Filters bar improvements ────────────────────────────────────────── */
     .filters-bar-pro {
@@ -163,11 +165,11 @@
       box-shadow: var(--shadow-sm);
     }
     [data-theme="dark"] .report-card {
-      background: var(--surface, #0B0E17);
-      border-color: var(--border, #1C2438);
+      background: var(--surface, #10131A);
+      border-color: var(--border, #232A3B);
     }
     [data-theme="dark"] .report-card:hover {
-      border-color: var(--accent, #1558C9);
+      border-color: var(--accent-secondary, #1558C9);
     }
     .report-card-top {
       display: flex;
@@ -187,8 +189,8 @@
       flex-shrink: 0;
     }
     [data-theme="dark"] .report-card-icon-badge {
-      background: rgba(96, 165, 250, 0.12);
-      color: #60a5fa;
+      background: rgba(21, 88, 201, 0.2);
+      color: #7FB2FF;
     }
     .report-card-meta {
       flex: 1;
@@ -881,7 +883,7 @@
           </div>
           <div class="detail-item">
             <div class="detail-item-label">Age / Gender</div>
-            <div class="detail-item-value">${p.age} yrs · ${p.gender}</div>
+            <div class="detail-item-value">${escapeHtml(p.age)} yrs · ${escapeHtml(p.gender)}</div>
           </div>
           <div class="detail-item">
             <div class="detail-item-label">Mobile</div>
@@ -901,7 +903,7 @@
           </div>
           <div class="detail-item">
             <div class="detail-item-label">Payment Mode</div>
-            <div class="detail-item-value">${p.payment_mode ? p.payment_mode.toUpperCase() : '—'}</div>
+            <div class="detail-item-value">${p.payment_mode ? escapeHtml(p.payment_mode.toUpperCase()) : '—'}</div>
           </div>
           <div class="detail-item">
             <div class="detail-item-label">Status</div>
@@ -940,7 +942,7 @@
               detailsHtml = `
                 <div style="font-size:12px;color:var(--color-ink-muted);margin-top:4px;line-height:1.4">
                   Franchise: <strong>${escapeHtml(franchiseDisp || '—')}</strong><br>
-                  Sent On: ${info.sample_sent_date ? formatDate(info.sample_sent_date) : '—'} ${info.sample_sent_time || ''}<br>
+                  Sent On: ${info.sample_sent_date ? formatDate(info.sample_sent_date) : '—'} ${escapeHtml(info.sample_sent_time || '')}<br>
                   Courier: ${escapeHtml(info.courier_name || '—')}<br>
                   Tracking ID: ${escapeHtml(info.tracking_id || '—')}<br>
                   ${info.remarks ? `Remarks: <em>${escapeHtml(info.remarks)}</em>` : ''}
@@ -970,7 +972,7 @@
                 </div>
               `;
             } else {
-              title = h.status;
+              title = escapeHtml(h.status || 'Updated');
             }
 
             return `
@@ -1065,12 +1067,13 @@
   });
 
   function openReportUrlSafely(url) {
-    const win = window.open(url, '_blank');
+    if (!url || !/^https?:\/\/|^\//i.test(String(url).trim())) return;
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
     if (!win) {
       const a = document.createElement('a');
       a.href = url;
       a.target = '_blank';
-      a.rel = 'noopener';
+      a.rel = 'noopener noreferrer';
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1253,7 +1256,10 @@
   window.handleDownloadReportClick = async function(reportId, patientId, code, name) {
     const doDownload = async () => {
       try {
-        const res = await fetch(`/api/v1/reports/download/${reportId}?action=download`, {
+        const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+          ? window.API.fetchWithAuthRetry
+          : fetch;
+        const res = await fetchFn(`/api/v1/reports/download/${reportId}?action=download`, {
           credentials: 'include'
         });
         if (!res.ok) {
@@ -1323,7 +1329,7 @@
         const confirmSend = await window.Modal.confirm(
           'Send Report on WhatsApp',
           `Release and dispatch official report PDF for <strong>${escapeHtml(code || '')} (${escapeHtml(name || '')})</strong> to WhatsApp number <strong>+91 ${escapeHtml(mobile)}</strong>?`,
-          { confirmText: 'Send via WhatsApp', cancelText: 'Cancel' }
+          { confirmText: 'Send via WhatsApp', cancelText: 'Cancel', allowHtml: true }
         );
         if (confirmSend) {
           await sendAction();
@@ -1648,7 +1654,10 @@
         fd.append('reason', reason);
       }
       
-      let res = await fetch(`/api/v1/reports/${currentPatientId}${partialQuery}`, {
+      const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+        ? window.API.fetchWithAuthRetry
+        : fetch;
+      let res = await fetchFn(`/api/v1/reports/${currentPatientId}${partialQuery}`, {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -1660,10 +1669,14 @@
 
       if (res.status === 409) {
         const errData = await res.json().catch(() => ({}));
-        const confirmed = confirm(`${errData.detail}\n\nDo you want to upload this file as a new version anyway?`);
+        const confirmed = await Modal.confirm(
+          'Replace Existing Report?',
+          `${errData.detail || 'A report already exists.'}\n\nDo you want to upload this file as a new version anyway?`,
+          { confirmText: 'Upload New Version', cancelText: 'Cancel' }
+        );
         if (confirmed) {
           const forceSep = partialQuery ? '&' : '?';
-          res = await fetch(`/api/v1/reports/${currentPatientId}${partialQuery}${forceSep}force=true`, {
+          res = await fetchFn(`/api/v1/reports/${currentPatientId}${partialQuery}${forceSep}force=true`, {
             method: 'POST',
             credentials: 'include',
             headers: {
@@ -1840,7 +1853,7 @@
                         </td>
                         <td class="param-td-range">
                           <span class="param-mobile-range-label">Ref: </span>
-                          <span class="param-range-val">${p.reference_text ? escapeHtml(p.reference_text) : (p.reference_low !== null && p.reference_high !== null ? `${p.reference_low} - ${p.reference_high} ${p.unit || ''}` : '—')}</span>
+                          <span class="param-range-val">${p.reference_text ? escapeHtml(p.reference_text) : (p.reference_low !== null && p.reference_high !== null ? `${escapeHtml(p.reference_low)} - ${escapeHtml(p.reference_high)} ${escapeHtml(p.unit || '')}` : '—')}</span>
                         </td>
                         <td class="param-td-result">
                           ${inputHtml}
@@ -1990,12 +2003,16 @@
           try {
             const fd = new FormData();
             fd.append('file', attInp.files[0]);
-            const attRes = await fetch(`/api/v1/reports/${currentPatientId}/test-attachment/${testId}`, {
+            const attFetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+              ? window.API.fetchWithAuthRetry
+              : fetch;
+            const attResp = await attFetchFn(`/api/v1/reports/${currentPatientId}/test-attachment/${testId}`, {
               method: 'POST',
               credentials: 'include',
               headers: API.getCsrfToken ? { 'X-CSRF-Token': API.getCsrfToken() } : {},
               body: fd
-            }).then(r => r.json());
+            });
+            const attRes = attResp.ok ? await attResp.json().catch(() => null) : null;
             if (attRes && attRes.attachment_path) {
               noteText += `${noteText ? '\n' : ''}[ATTACHMENT: ${attRes.attachment_path}]`;
             }

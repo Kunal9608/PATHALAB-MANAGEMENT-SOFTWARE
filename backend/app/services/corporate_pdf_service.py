@@ -26,7 +26,13 @@ from backend.app.core.crypto_vault import decrypt_vault_text
 def _safe_str(val) -> str:
     if val is None:
         return ""
-    return html.escape(str(val))
+    cleaned = "".join(
+        ch
+        for ch in str(val)
+        if ch in ("\t", "\n", "\r")
+        or (0x20 <= ord(ch) != 0x7F and not (0xD800 <= ord(ch) <= 0xDFFF))
+    )
+    return html.escape(cleaned)
 
 
 def _fmt_money(val) -> str:
@@ -36,15 +42,15 @@ def _fmt_money(val) -> str:
         dec = Decimal(str(val))
         return f"{dec:,.2f}"
     except Exception:
-        return str(val)
+        return _safe_str(val)
 
 
 class NumberedCanvas(canvas.Canvas):
     """Two-pass canvas for dynamic 'Page X of Y' footer numbering in pure black & white."""
-    def __init__(self, *args, lab_name: str = "AKRITI DIAGNOSTICS CENTER", **kwargs):
+    def __init__(self, *args, lab_name: str = "PATHLAB", **kwargs):
         super().__init__(*args, **kwargs)
         self._saved_page_states = []
-        self._lab_name = (lab_name or "AKRITI DIAGNOSTICS CENTER").upper()
+        self._lab_name = (lab_name or "PATHLAB").upper()
 
     def showPage(self):
         self._saved_page_states.append(dict(self.__dict__))
@@ -86,7 +92,7 @@ def generate_corporate_invoice_pdf(invoice, lab_settings: dict = None) -> bytes:
         except Exception:
             lab_settings = {}
 
-    lab_name = (lab_settings.get("lab_name") or getattr(settings, 'LAB_NAME', None) or "AKRITI DIAGNOSTICS CENTER").strip()
+    lab_name = (lab_settings.get("lab_name") or getattr(settings, 'LAB_NAME', None) or "PATHLAB").strip()
     lab_address = (lab_settings.get("lab_address") or getattr(settings, 'LAB_ADDRESS', None) or "NEAR, PUSHPANJALI MOTORS, PIRPAINDI ROAD, GODDA 814133 JHARKHAND").strip()
     lab_phone = (lab_settings.get("lab_phone") or getattr(settings, 'LAB_PHONE', None) or "9934527801").strip()
     lab_gstin = (lab_settings.get("lab_gstin") or getattr(settings, 'LAB_GSTIN', None) or "").strip()
@@ -443,7 +449,8 @@ def generate_corporate_invoice_pdf(invoice, lab_settings: dict = None) -> bytes:
         summary_right_data.append(_summary_row("IGST (+):", _fmt_money(invoice.igst)))
 
     if invoice.additional_charges and invoice.additional_charges > 0:
-        chg_lbl = f"Addl Charges ({invoice.additional_charges_description or 'Other'}):"
+        chg_desc = _safe_str(invoice.additional_charges_description or "Other")
+        chg_lbl = f"Addl Charges ({chg_desc}):"
         summary_right_data.append(_summary_row(chg_lbl, _fmt_money(invoice.additional_charges)))
 
     summary_right_data.append(_summary_row("Round Off:", _fmt_money(invoice.round_off)))

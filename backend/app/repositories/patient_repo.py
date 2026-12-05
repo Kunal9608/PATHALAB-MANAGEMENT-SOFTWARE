@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func, or_, and_, desc
 from typing import Optional, List, Tuple
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 import uuid
 
 from backend.app.models.patient import Patient, PatientStatusEnum
@@ -99,28 +100,22 @@ def list_patients(
     has_filters = False
 
     if q:
-        has_filters = True
-        raw_q = q.strip()
-        upper_q = raw_q.upper()
-        lower_q = raw_q.lower()
-        if raw_q.startswith("%"):
-            # Explicit substring scan falls back to GIN trigram indexes
-            flt = or_(
-                Patient.name.ilike(raw_q),
-                Patient.mobile.ilike(raw_q),
-                Patient.patient_code.ilike(raw_q),
-            )
-        elif upper_q.startswith("PAT") or upper_q.startswith("TMP"):
-            # SARGable prefix scan on patient_code B-tree text_pattern_ops index
-            flt = Patient.patient_code.like(f"{upper_q}%")
-        elif raw_q.isdigit():
-            # SARGable prefix scan on mobile B-tree text_pattern_ops index
-            flt = Patient.mobile.like(f"{raw_q}%")
-        else:
-            # SARGable functional lower(name) prefix scan on text_pattern_ops B-tree index
-            flt = func.lower(Patient.name).like(f"{lower_q}%")
-        query = query.filter(flt)
-        count_query = count_query.filter(flt)
+        raw_q = q.strip().lstrip("%_").strip()[:120]
+        def _esc_like(val: str) -> str:
+            return val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        if raw_q:
+            has_filters = True
+            if raw_q.upper().startswith("PAT") or raw_q.upper().startswith("TMP"):
+                # SARGable prefix scan on patient_code B-tree text_pattern_ops index
+                flt = Patient.patient_code.like(f"{_esc_like(raw_q.upper())}%", escape="\\")
+            elif raw_q.isdigit():
+                # SARGable prefix scan on mobile B-tree text_pattern_ops index
+                flt = Patient.mobile.like(f"{_esc_like(raw_q)}%", escape="\\")
+            else:
+                # SARGable functional lower(name) prefix scan on text_pattern_ops B-tree index
+                flt = func.lower(Patient.name).like(f"{_esc_like(raw_q.lower())}%", escape="\\")
+            query = query.filter(flt)
+            count_query = count_query.filter(flt)
 
     if doctor_id:
         has_filters = True
@@ -239,7 +234,7 @@ def delete_patient_tests(db: Session, patient_id: uuid.UUID):
 
 
 def get_today_stats(db: Session):
-    today = date.today()
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     # SARGable equality on sample_date utilizes covering Index-Only Scan idx_patients_sample_date_cover (Heap Fetches: 0)
     stats = db.query(
         func.count(),

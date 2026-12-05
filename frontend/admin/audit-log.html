@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
 
-  <title>Audit Log — Akriti Diagnostics Center</title>
+  <title>Audit Log — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
@@ -115,7 +115,7 @@
         const text = v ? JSON.stringify(v).substring(0,80) : '—';
         return `<span class="diff-cell" title="${escapeHtml(JSON.stringify(v||{}))}">... ${escapeHtml(text)}</span>`;
       }},
-      { key: 'record_hash',  label: 'Hash',         width: '100px', render: v => `<span class="hash-cell" title="${escapeHtml(v||'')}">${v ? v.substring(0,12)+'...' : '—'}</span>` },
+      { key: 'record_hash',  label: 'Hash',         width: '100px', render: v => `<span class="hash-cell" title="${escapeHtml(v||'')}">${v ? escapeHtml(String(v).substring(0,12))+'...' : '—'}</span>` },
       { key: null,           label: '',             width: '60px',  render: (_, row) => `<button type="button" class="btn btn-sm btn-ghost audit-view-btn" data-audit-row="${encodeURIComponent(JSON.stringify(row))}">View</button>` },
     ],
     fetchFn: async (params, options = {}) => {
@@ -147,16 +147,16 @@
     document.getElementById('audit-detail-body').innerHTML = `
       <table style="width:100%;border-collapse:collapse;font-size:var(--text-sm)">
         ${[
-          ['Action',      row.action],
-          ['Entity Type', row.entity_type],
-          ['Entity ID',   row.entity_id],
-          ['Actor',       row.actor_name || 'System'],
-          ['IP Address',  row.ip_address || '—'],
-          ['Timestamp',   formatDateTime(row.occurred_at)],
+          ['Action',      escapeHtml(row.action || '—')],
+          ['Entity Type', escapeHtml(row.entity_type || '—')],
+          ['Entity ID',   escapeHtml(row.entity_id || '—')],
+          ['Actor',       escapeHtml(row.actor_name || 'System')],
+          ['IP Address',  escapeHtml(row.ip_address || '—')],
+          ['Timestamp',   escapeHtml(formatDateTime(row.occurred_at))],
           ['Record Hash', `<code style="font-size:11px;word-break:break-all">${escapeHtml(row.record_hash||'—')}</code>`],
-        ].map(([label, value]) => `<tr><td style="padding:8px 12px;font-weight:500;color:var(--color-ink-muted);min-width:120px">${label}</td><td style="padding:8px 12px">${value}</td></tr>`).join('')}
-        <tr><td style="padding:8px 12px;font-weight:500;color:var(--color-ink-muted);vertical-align:top">Before</td><td style="padding:8px 12px"><pre style="font-size:11px;background:rgba(42,35,32,.04);padding:8px;border-radius:6px;overflow:auto;max-height:150px">${JSON.stringify(row.before_value, null, 2) || '—'}</pre></td></tr>
-        <tr><td style="padding:8px 12px;font-weight:500;color:var(--color-ink-muted);vertical-align:top">After</td><td style="padding:8px 12px"><pre style="font-size:11px;background:rgba(42,35,32,.04);padding:8px;border-radius:6px;overflow:auto;max-height:150px">${JSON.stringify(row.after_value, null, 2) || '—'}</pre></td></tr>
+        ].map(([label, value]) => `<tr><td style="padding:8px 12px;font-weight:500;color:var(--color-ink-muted);min-width:120px">${escapeHtml(label)}</td><td style="padding:8px 12px">${value}</td></tr>`).join('')}
+        <tr><td style="padding:8px 12px;font-weight:500;color:var(--color-ink-muted);vertical-align:top">Before</td><td style="padding:8px 12px"><pre style="font-size:11px;background:rgba(42,35,32,.04);padding:8px;border-radius:6px;overflow:auto;max-height:150px">${escapeHtml(JSON.stringify(row.before_value, null, 2) || '—')}</pre></td></tr>
+        <tr><td style="padding:8px 12px;font-weight:500;color:var(--color-ink-muted);vertical-align:top">After</td><td style="padding:8px 12px"><pre style="font-size:11px;background:rgba(42,35,32,.04);padding:8px;border-radius:6px;overflow:auto;max-height:150px">${escapeHtml(JSON.stringify(row.after_value, null, 2) || '—')}</pre></td></tr>
       </table>
     `;
     Modal.open('audit-detail-modal');

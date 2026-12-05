@@ -19,14 +19,14 @@ const Copilot = (() => {
 
   function getSvgForLabel(label) {
     const l = (label || '').toLowerCase();
-    if (l.includes('patient') || l.includes('demographics')) return SVGS.patient;
-    if (l.includes('status') || l.includes('timeline') || l.includes('date') || l.includes('sample')) return SVGS.calendar;
-    if (l.includes('doctor') || l.includes('staff')) return SVGS.doctor;
-    if (l.includes('test') || l.includes('booked')) return SVGS.tests;
-    if (l.includes('bill') || l.includes('payment') || l.includes('account')) return SVGS.billing;
-    if (l.includes('report')) return SVGS.report;
+    if (l.includes('patient') || l.includes('demographics') || l.includes('profile') || l.includes('role') || l.includes('session')) return SVGS.patient;
+    if (l.includes('status') || l.includes('timeline') || l.includes('date') || l.includes('sample') || l.includes('created') || l.includes('paid at')) return SVGS.calendar;
+    if (l.includes('doctor') || l.includes('staff') || l.includes('company') || l.includes('camp')) return SVGS.doctor;
+    if (l.includes('test') || l.includes('booked') || l.includes('catalog') || l.includes('parameter')) return SVGS.tests;
+    if (l.includes('bill') || l.includes('payment') || l.includes('account') || l.includes('cashfree') || l.includes('order') || l.includes('invoice') || l.includes('amount') || l.includes('upi') || l.includes('gstin') || l.includes('revenue') || l.includes('due') || l.includes('refund')) return SVGS.billing;
+    if (l.includes('report') || l.includes('setting') || l.includes('whatsapp') || l.includes('permission') || l.includes('dashboard')) return SVGS.report;
     if (l.includes('result')) return SVGS.results;
-    if (l.includes('abnormal') || l.includes('alert') || l.includes('warning')) return SVGS.alert;
+    if (l.includes('abnormal') || l.includes('alert') || l.includes('warning') || l.includes('error') || l.includes('reason')) return SVGS.alert;
     return '';
   }
 
@@ -259,9 +259,12 @@ const Copilot = (() => {
     // 3. Escape HTML entities
     s = escapeHtml(s);
 
-    // 4. Multi-line fenced code blocks ```code```
+    // 4. Stash multi-line fenced code blocks ```code``` before inline formatting passes
+    const fencedBlocks = [];
     s = s.replace(/```(?:[a-zA-Z0-9_-]+)?\n?([\s\S]*?)```/g, (m, code) => {
-      return `<pre class="copilot-code-block"><code class="copilot-inline-code">${code.trim()}</code></pre>`;
+      const token = `\uE000CODEBLOCK${fencedBlocks.length}\uE001`;
+      fencedBlocks.push(`<pre class="copilot-code-block"><code class="copilot-inline-code">${code.trim()}</code></pre>`);
+      return token;
     });
 
     // 5. Markdown tables
@@ -337,6 +340,10 @@ const Copilot = (() => {
     s = s.replace(/\n\n+/g, '<br><br>');
     s = s.replace(/\n/g, '<br>');
 
+    fencedBlocks.forEach((html, idx) => {
+      s = s.replace(`\uE000CODEBLOCK${idx}\uE001`, () => html);
+    });
+
     return s;
   }
 
@@ -369,7 +376,7 @@ const Copilot = (() => {
       const link = document.createElement('link');
       link.id = 'copilot-css';
       link.rel = 'stylesheet';
-      link.href = '/assets/css/copilot.css?v=' + Date.now();
+      link.href = '/assets/css/copilot.css';
       document.head.appendChild(link);
     }
 
@@ -497,7 +504,10 @@ const Copilot = (() => {
         ? window.crypto.randomUUID()
         : ('ai-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10));
 
-      const response = await fetch('/api/v1/copilot/chat', {
+      const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+        ? window.API.fetchWithAuthRetry
+        : fetch;
+      const response = await fetchFn('/api/v1/copilot/chat', {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -528,6 +538,7 @@ const Copilot = (() => {
       let sseBuffer = '';
       let currentEvent = 'message';
 
+      let streamDone = false;
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -548,7 +559,10 @@ const Copilot = (() => {
           }
           if (line.startsWith('data: ')) {
             const data = line.slice(6).trim();
-            if (data === '[DONE]') break;
+            if (data === '[DONE]') {
+              streamDone = true;
+              break;
+            }
 
             if (currentEvent === 'status') {
               try {
@@ -585,6 +599,7 @@ const Copilot = (() => {
             container.scrollTop = container.scrollHeight;
           }
         }
+        if (streamDone) break;
       }
 
       // Record this exchange in session memory (capped at last 5 messages)

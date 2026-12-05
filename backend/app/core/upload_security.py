@@ -175,8 +175,11 @@ def validate_pdf_structure(file_bytes: bytes) -> None:
         "/SubmitForm", "/GoToR", "/RichMedia", "/EmbeddedFiles", "/EmbeddedFile",
     }
     visited: set[tuple[int, int]] = set()
+    max_total_stream_bytes = 25 * 1024 * 1024  # 25MB total decompressed cap (prevents zlib bombs)
+    total_stream_bytes = 0
 
     def _walk_pdf_obj(obj, depth: int = 0) -> None:
+        nonlocal total_stream_bytes
         if depth > 40:
             return
         if hasattr(obj, "objgen"):
@@ -202,9 +205,46 @@ def validate_pdf_structure(file_bytes: bytes) -> None:
                 if ks in dangerous_keys:
                     raise ValueError(f"Dangerous compressed PDF stream action ({ks}) detected")
                 _walk_pdf_obj(stream_dict[k], depth + 1)
+            # Guard against stacked/repeated filter decompression bombs before materialization
+            import zlib as _zlib
+            raw_len_est = int(stream_dict.get("/Length", 0) or 0)
+            decoded_hint = int(stream_dict.get("/DL", 0) or 0)
+            remaining_budget = max(0, max_total_stream_bytes - total_stream_bytes)
+            if raw_len_est > remaining_budget or decoded_hint > remaining_budget:
+                raise ValueError("PDF contains an oversized compressed stream")
+
+            filt_obj = stream_dict.get("/Filter")
+            filters: list[str] = []
+            if isinstance(filt_obj, pikepdf.Array):
+                filters = [str(f) for f in filt_obj]
+            elif filt_obj is not None:
+                filters = [str(filt_obj)]
+            if len(filters) > 2 or any(
+                filters.count(fn) > 1
+                for fn in ("/FlateDecode", "/LZWDecode", "/RunLengthDecode", "/JBIG2Decode", "/JPXDecode")
+            ):
+                raise ValueError("Suspicious stacked decompression filters detected in PDF stream")
+
             try:
-                raw_stream = bytes(obj.read_bytes()).lower()
-                for tag in pdf_exploit_tags + script_injections:
+                if filters == ["/FlateDecode"] and "/DecodeParms" not in stream_dict:
+                    compressed = bytes(obj.read_raw_bytes())
+                    decomp = _zlib.decompressobj()
+                    raw_stream_bytes = decomp.decompress(compressed, remaining_budget + 1)
+                    if len(raw_stream_bytes) > remaining_budget or decomp.unconsumed_tail:
+                        raise ValueError("PDF compressed stream decompression budget exceeded")
+                else:
+                    raw_stream_bytes = bytes(obj.read_bytes())
+                total_stream_bytes += len(raw_stream_bytes)
+                if len(raw_stream_bytes) > max_total_stream_bytes or total_stream_bytes > max_total_stream_bytes:
+                    raise ValueError("PDF compressed stream decompression budget exceeded")
+                raw_stream = raw_stream_bytes.lower()
+                # Check explicit web/shell scripts and long PDF script keywords inside streams
+                # (avoid short 3-byte substrings like b'/aa' or b'/js' that collide in binary font/image streams)
+                stream_threats = (
+                    b"/launch", b"/embeddedfiles", b"/embeddedfile", b"/javascript",
+                    b"/openaction", b"/submitform", b"/gotor", b"/richmedia",
+                ) + tuple(script_injections)
+                for tag in stream_threats:
                     if tag in raw_stream:
                         raise ValueError("Malicious script or action detected inside compressed PDF stream")
             except ValueError:
@@ -281,13 +321,17 @@ def validate_image_structure(file_bytes: bytes, ext: str) -> str:
         if tag in lower_bytes:
             raise ValueError("Suspicious script payload embedded inside image binary stream")
 
-    # 3. Pillow decompression bomb & dimensions validation
+    # 3. Pillow decompression bomb & dimensions validation + full pixel decode
     try:
         Image.MAX_IMAGE_PIXELS = 16_000_000  # 16 Megapixels limit
-        img = Image.open(io.BytesIO(file_bytes))
-        if img.width > 5000 or img.height > 5000 or (img.width * img.height) > 16_000_000:
-            raise ValueError("Image dimensions exceed maximum safe limit (max 5000x5000 / 16MP)")
-        img.verify()
+        with Image.open(io.BytesIO(file_bytes)) as img:
+            if img.width > 5000 or img.height > 5000 or (img.width * img.height) > 16_000_000:
+                raise ValueError("Image dimensions exceed maximum safe limit (max 5000x5000 / 16MP)")
+            img.verify()
+        with Image.open(io.BytesIO(file_bytes)) as img_load:
+            img_load.load()
+    except ValueError:
+        raise
     except Exception as e:
         raise ValueError(f"Corrupted or invalid image data: {e}")
 
@@ -300,31 +344,42 @@ def scan_file_clamav(file_bytes: bytes, host: str = "localhost", port: int = 331
     Returns (ScanStatus, detail_message).
     Fails closed in production if daemon is unreachable.
     """
+    s = None
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(5.0)
         s.connect((host, port))
 
-        # Send INSTREAM command
+        # Send INSTREAM command in fixed 64KB chunks
         s.sendall(b"zINSTREAM\0")
-
-        # Send size (4 bytes big-endian) followed by chunk data
-        chunk_size = len(file_bytes)
-        s.sendall(chunk_size.to_bytes(4, byteorder="big") + file_bytes)
+        chunk_len = 65536
+        view = memoryview(file_bytes)
+        for offset in range(0, len(view), chunk_len):
+            part = view[offset:offset + chunk_len]
+            s.sendall(len(part).to_bytes(4, byteorder="big") + part.tobytes())
 
         # Send 0-length chunk to indicate EOF
         s.sendall((0).to_bytes(4, byteorder="big"))
 
-        # Read response
-        response = s.recv(1024).decode("utf-8", errors="ignore").strip()
-        s.close()
+        # Read full null-terminated clamd response
+        chunks = []
+        total_read = 0
+        while total_read < 4096:
+            buf = s.recv(1024)
+            if not buf:
+                break
+            chunks.append(buf)
+            total_read += len(buf)
+            if b"\0" in buf or b"\n" in buf:
+                break
 
+        response = b"".join(chunks).decode("utf-8", errors="ignore").rstrip("\x00\r\n ").strip()
         logger.info(f"ClamAV scan completed: {response}")
-        if "OK" in response:
-            return ScanStatus.APPROVED, None
-        elif "FOUND" in response:
+        if "FOUND" in response:
             logger.warning(f"ClamAV threat detected: {response}")
             return ScanStatus.MALWARE_DETECTED, f"Malware detected by ClamAV: {response}"
+        elif response == "stream: OK" or response.endswith(": OK"):
+            return ScanStatus.APPROVED, None
         else:
             return ScanStatus.SCAN_FAILED, f"Unexpected scanner response: {response}"
     except socket.timeout:
@@ -334,6 +389,12 @@ def scan_file_clamav(file_bytes: bytes, host: str = "localhost", port: int = 331
         logger.warning(f"ClamAV daemon unreachable: {e}")
         # When ClamAV is enabled or required, strictly fail closed to prevent bypassing AV controls
         return ScanStatus.SCANNER_UNAVAILABLE, "Antivirus scanner is currently unavailable (fail-closed policy)"
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
 
 
 def scan_file_for_malware(file_bytes: bytes, filename: str) -> Tuple[ScanStatus, Optional[str], str]:

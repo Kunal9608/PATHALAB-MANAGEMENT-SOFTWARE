@@ -1,59 +1,66 @@
 /**
- * AKRITI — Service Worker
+ * PATHLAB — Service Worker
  * Strategy:
- *  - Static assets (CSS, JS, fonts): Cache-first with network fallback
- *  - API calls: Network-first with no cache (auth-sensitive)
- *  - /health: Network-only
- *  - HTML pages: Network-first, fallback to cache, then offline page
+ *  - Static assets (CSS, JS, images): Cache-first with network fallback
+ *  - API calls & /health: Bypass SW intercept (network-only)
+ *  - HTML pages (navigation + SPA fetches): Network-first, fallback to cache, then offline page
  */
 
-const CACHE_VERSION = 'akriti-v24';
+const CACHE_VERSION = 'pathlab-v32';
 const STATIC_CACHE  = `${CACHE_VERSION}-static`;
 const PAGES_CACHE   = `${CACHE_VERSION}-pages`;
 
-const STATIC_ASSETS = [
+// Minimal shell needed for login & offline fallback (all other assets cache lazily on first use)
+const CORE_STATIC_ASSETS = [
   '/assets/css/tokens.css',
   '/assets/css/components.css',
   '/assets/css/skeleton.css',
   '/assets/css/layout.css',
-  '/assets/js/api-client.js',
+  '/assets/js/theme.js',
   '/assets/js/toast.js',
   '/assets/js/modal.js',
-  '/assets/js/theme.js',
-  '/assets/js/table.js',
-  '/assets/js/offline-queue.js',
-  '/assets/js/patient-form.js',
-  '/assets/js/cashfree-due-collector.js',
-  '/assets/js/shell.js',
+  '/assets/js/cache-manager.js',
+  '/assets/js/api-client.js',
 ];
 
-const HTML_PAGES = [
-  '/index.html',
+const CORE_HTML_PAGES = [
+  '/',
+  '/offline.html',
+];
+
+const KNOWN_HTML_PAGES = [
+  '/',
   '/404.html',
   '/offline.html',
-  '/admin/dashboard.html',
-  '/admin/patients.html',
-  '/admin/failed-patients.html',
-  '/admin/staff.html',
-  '/admin/tests.html',
-  '/admin/expenses.html',
-  '/admin/revenue.html',
-  '/admin/payments.html',
-  '/admin/audit-log.html',
-  '/admin/settings.html',
-  '/admin/add-patient.html',
-  '/staff/add-patient.html',
-  '/staff/patients.html',
-  '/staff/failed-patients.html',
-  '/staff/settings.html',
+  '/profile',
+  '/admin/dashboard',
+  '/admin/patients',
+  '/admin/failed-patients',
+  '/admin/staff',
+  '/admin/tests',
+  '/admin/doctors',
+  '/admin/expenses',
+  '/admin/revenue',
+  '/admin/payments',
+  '/admin/corporate-billing',
+  '/admin/sessions',
+  '/admin/vault',
+  '/admin/audit-log',
+  '/admin/settings',
+  '/admin/add-patient',
+  '/staff/add-patient',
+  '/staff/patients',
+  '/staff/failed-patients',
+  '/staff/settings',
+  '/staff/tests',
 ];
 
-// ── Install: pre-cache static assets & html pages ──────────────────────────
+// ── Install: pre-cache minimal offline shell only (rest cached lazily on visit) ──
 self.addEventListener('install', event => {
   event.waitUntil(
     Promise.all([
-      caches.open(STATIC_CACHE).then(cache => cache.addAll(STATIC_ASSETS)),
-      caches.open(PAGES_CACHE).then(cache => cache.addAll(HTML_PAGES))
+      caches.open(STATIC_CACHE).then(cache => cache.addAll(CORE_STATIC_ASSETS)),
+      caches.open(PAGES_CACHE).then(cache => cache.addAll(CORE_HTML_PAGES))
     ]).then(() => self.skipWaiting())
   );
 });
@@ -99,26 +106,45 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // HTML pages — network-first, fall back to cache
-  if (request.mode === 'navigate') {
+  const cleanPath = (url.pathname === '/' ? '/' : url.pathname.replace(/\/+$/, ''))
+    .replace(/\.html$/, '') || '/';
+  const isKnownPage = KNOWN_HTML_PAGES.includes(cleanPath) || cleanPath === '/index';
+  const isHtmlRequest =
+    request.mode === 'navigate' ||
+    isKnownPage ||
+    (request.headers.get('accept') || '').includes('text/html');
+
+  // HTML pages (full navigation or SPA route fetch) — network-first, fall back to cache, then offline
+  if (isHtmlRequest) {
     event.respondWith(
       fetch(request).then(res => {
-        if (res.ok) {
+        if (res.ok && !res.redirected) {
           const clone = res.clone();
           caches.open(PAGES_CACHE).then(c => c.put(request, clone));
         }
         return res;
       }).catch(async () => {
-        // 1. Check if the exact requested page is available in local cache
+        // 1. Check if the exact requested page or normalized clean route is in local cache
         const cached = await caches.match(request, { ignoreSearch: true });
-        if (cached) return cached;
-        // 2. Offline fallback: serve dedicated branded offline page (never 404!)
-        const offlinePage = await caches.match('/offline.html');
-        if (offlinePage) return offlinePage;
-        // 3. Fallback to cached index if offline page not yet primed
-        const fallback = await caches.match('/index.html');
-        if (fallback) return fallback;
-        return new Response('PathLab OS is currently offline.', { status: 503, headers: { 'Content-Type': 'text/plain' } });
+        if (cached && !cached.redirected) return cached;
+
+        const candidates = [cleanPath === '/index' ? '/' : cleanPath];
+        if (cleanPath !== '/' && !cleanPath.includes('.')) {
+          candidates.push(`${cleanPath}.html`);
+        }
+        for (const cand of candidates) {
+          const hit = await caches.match(cand, { ignoreSearch: true });
+          if (hit && !hit.redirected) return hit;
+        }
+
+        // 2. Offline fallback for page navigation
+        if (request.mode === 'navigate') {
+          const offlinePage = await caches.match('/offline.html');
+          if (offlinePage && !offlinePage.redirected) return offlinePage;
+          const fallback = await caches.match('/');
+          if (fallback && !fallback.redirected) return fallback;
+        }
+        return new Response('PATHLAB is currently offline.', { status: 503, headers: { 'Content-Type': 'text/plain' } });
       })
     );
     return;

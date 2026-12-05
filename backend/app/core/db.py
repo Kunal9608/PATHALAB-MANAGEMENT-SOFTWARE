@@ -56,6 +56,8 @@ if not is_sqlite:
                 "aivencloud.com" in settings.DATABASE_URL
                 or "getvoroa.com" in settings.DATABASE_URL
                 or "supabase" in settings.DATABASE_URL
+                or "render.com" in settings.DATABASE_URL
+                or "neon.tech" in settings.DATABASE_URL
             )
         )
     )

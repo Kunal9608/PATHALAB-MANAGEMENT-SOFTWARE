@@ -1,6 +1,6 @@
 """Staff service — manage staff & admins, ID sequences, OTP verification, edit/deactivate."""
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -116,7 +116,7 @@ def create_staff(db: Session, payload, actor_user_id: uuid.UUID, background_task
     can_create_admins_flag = False
 
     if target_role == RoleEnum.admin:
-        actor = user_repo.get_by_id(db, actor_user_id)
+        actor = db.query(User).filter(User.id == actor_user_id).with_for_update().first()
         if not actor or actor.role != RoleEnum.admin or not bool(getattr(actor, "can_create_admins", False)):
             raise PermissionError("You do not have permission to create administrator accounts.")
         token_val = getattr(payload, "admin_verification_token", None) or ""
@@ -151,6 +151,14 @@ def create_staff(db: Session, payload, actor_user_id: uuid.UUID, background_task
 
     # Reserve single-use OTP verification token atomically after input validation succeeds
     if target_role == RoleEnum.admin:
+        from backend.app.models.otp_request import OtpRequest, OtpPurposeEnum
+        consumed_marker = db.query(OtpRequest).filter(
+            OtpRequest.otp_hash == f"admin_create:{token_id}",
+            OtpRequest.purpose == OtpPurposeEnum.admin_create,
+            OtpRequest.used_at.isnot(None),
+        ).first()
+        if consumed_marker:
+            raise PermissionError("OTP verification token has already been used. Please verify a fresh OTP.")
         token_owner = auth_service.acquire_single_use_token_reservation(token_id, duration_seconds=token_ttl)
         if not token_owner:
             raise PermissionError("OTP verification token has already been used. Please verify a fresh OTP.")
@@ -200,6 +208,15 @@ def create_staff(db: Session, payload, actor_user_id: uuid.UUID, background_task
                 "can_create_admins": can_create_admins_flag,
             },
         )
+        if target_role == RoleEnum.admin and token_id:
+            from backend.app.models.otp_request import OtpRequest, OtpPurposeEnum
+            db.add(OtpRequest(
+                email=actor.email,
+                otp_hash=f"admin_create:{token_id}",
+                purpose=OtpPurposeEnum.admin_create,
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+                used_at=datetime.now(timezone.utc),
+            ))
         db.commit()
     except Exception:
         db.rollback()
@@ -265,6 +282,8 @@ def update_staff(db: Session, staff_id: uuid.UUID, payload, actor_user_id: uuid.
                 raise ValueError("You cannot revoke your own admin-creation permission.")
         if bool(getattr(staff, "can_create_admins", False)) and not actor_can_create and staff.id != actor_user_id:
             raise PermissionError("You are not authorized to modify a super-admin account.")
+        if staff.id != actor_user_id and not actor_can_create:
+            raise PermissionError("Only admins with admin-creation authority can modify another administrator account.")
         if updates.get("is_active") is False and staff.id == actor_user_id:
             raise ValueError("You cannot deactivate your own admin account.")
 
@@ -314,6 +333,7 @@ def update_staff(db: Session, staff_id: uuid.UUID, payload, actor_user_id: uuid.
         from backend.app.repositories import session_repo
         session_repo.revoke_all_user_sessions(db, staff_id)
 
+    staff_dict = _user_to_dict(staff)
     audit_after = {k: v for k, v in updates.items() if k != "aadhar_encrypted"}
     if "aadhar_encrypted" in updates:
         audit_after["aadhar_updated"] = True
@@ -329,8 +349,7 @@ def update_staff(db: Session, staff_id: uuid.UUID, payload, actor_user_id: uuid.
     db.commit()
     invalidate_cached_user_sessions(db, staff_id)
 
-    staff = user_repo.get_by_id(db, staff_id)
-    return _user_to_dict(staff)
+    return staff_dict
 
 
 def deactivate_staff(db: Session, staff_id: uuid.UUID, actor_user_id: uuid.UUID) -> dict:
@@ -343,8 +362,8 @@ def deactivate_staff(db: Session, staff_id: uuid.UUID, actor_user_id: uuid.UUID)
 
     actor = user_repo.get_by_id(db, actor_user_id)
     actor_can_create = bool(actor and actor.role == RoleEnum.admin and getattr(actor, "can_create_admins", False))
-    if staff.role == RoleEnum.admin and bool(getattr(staff, "can_create_admins", False)) and not actor_can_create:
-        raise PermissionError("You are not authorized to deactivate a super-admin account.")
+    if staff.role == RoleEnum.admin and not actor_can_create:
+        raise PermissionError("Only admins with admin-creation authority can deactivate another administrator account.")
 
     user_repo.update_user(
         db,

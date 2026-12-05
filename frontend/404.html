@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <title>404 — Page Not Found | Akriti Diagnostics Center</title>
+  <title>404 — Page Not Found | PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <meta name="description" content="The page you requested could not be found on PathLab OS.">
 
@@ -44,10 +44,10 @@
       opacity: 1 !important;
     }
     [data-theme="dark"] body {
-      background-color: #030407;
+      background-color: #08090B;
       background-image:
-        radial-gradient(ellipse at top, rgba(21, 88, 201, 0.18), transparent 60%),
-        radial-gradient(ellipse at bottom right, rgba(212, 255, 36, 0.05), transparent 55%);
+        radial-gradient(ellipse at top, rgba(160, 0, 168, 0.20), transparent 60%),
+        radial-gradient(ellipse at bottom right, rgba(21, 88, 201, 0.16), transparent 55%);
     }
 
     /* Branded Header */
@@ -86,9 +86,9 @@
       box-shadow: 0 4px 12px rgba(21, 88, 201, 0.25);
     }
     [data-theme="dark"] .brand-logo-icon {
-      background: linear-gradient(135deg, #1558C9 0%, #0E3C8C 100%);
-      border: 1px solid rgba(212, 255, 36, 0.35);
-      box-shadow: 0 4px 14px rgba(21, 88, 201, 0.4);
+      background: linear-gradient(135deg, #A000A8 0%, #1558C9 100%);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      box-shadow: 0 4px 14px rgba(160, 0, 168, 0.42);
     }
     .brand-system-tag {
       font-size: 11px;
@@ -124,11 +124,11 @@
       background: linear-gradient(90deg, #2A2A2A 0%, #1558C9 100%);
     }
     [data-theme="dark"] .error-container {
-      background: #0B0E17;
-      border-color: #1C2438;
+      background: #10131A;
+      border-color: #232A3B;
     }
     [data-theme="dark"] .error-container::before {
-      background: linear-gradient(90deg, #1558C9 0%, #D4FF24 100%);
+      background: linear-gradient(90deg, #A000A8 0%, #1558C9 100%);
     }
 
     /* Illustration */
@@ -146,10 +146,10 @@
       box-shadow: 0 8px 20px -4px rgba(21, 88, 201, 0.16);
     }
     [data-theme="dark"] .illustration-wrap {
-      background: rgba(21, 88, 201, 0.18);
-      border-color: rgba(212, 255, 36, 0.35);
-      color: #D4FF24;
-      box-shadow: 0 0 28px rgba(21, 88, 201, 0.25);
+      background: rgba(160, 0, 168, 0.18);
+      border-color: rgba(160, 0, 168, 0.52);
+      color: #FFFFFF;
+      box-shadow: 0 0 28px rgba(160, 0, 168, 0.3);
     }
     .illustration-svg {
       width: 44px;
@@ -177,9 +177,9 @@
       text-transform: uppercase;
     }
     [data-theme="dark"] .badge-404 {
-      color: #93C5FD;
-      background: rgba(21, 88, 201, 0.2);
-      border-color: rgba(96, 165, 250, 0.35);
+      color: #FFFFFF;
+      background: rgba(21, 88, 201, 0.28);
+      border-color: rgba(21, 88, 201, 0.6);
     }
     .error-title {
       font-size: 1.75rem;
@@ -270,8 +270,8 @@
   <!-- Top Header -->
   <header class="brand-nav">
     <a href="/" class="brand-logo" id="homeLogoLink">
-      <div class="brand-logo-icon" id="brandLogoMark">A</div>
-      <span id="brandLogoName">Akriti Diagnostics</span>
+      <div class="brand-logo-icon" id="brandLogoMark">P</div>
+      <span id="brandLogoName">PATHLAB</span>
     </a>
     <div class="brand-system-tag">PathLab OS</div>
   </header>
@@ -331,7 +331,7 @@
 
   <!-- Footer -->
   <footer class="error-footer">
-    <p>&copy; <span id="yearSpan">2026</span> <span id="footerLabName">Akriti Diagnostics Center</span>. All diagnostic records and operations are protected.</p>
+    <p>&copy; <span id="yearSpan">2026</span> <span id="footerLabName">PATHLAB</span>. All diagnostic records and operations are protected.</p>
   </footer>
 
   <script>
@@ -343,7 +343,7 @@
         const markEl = document.getElementById('brandLogoMark');
         const nameEl = document.getElementById('brandLogoName');
         const footEl = document.getElementById('footerLabName');
-        if (markEl) markEl.textContent = (name.match(/[A-Za-z0-9]/) || ['A'])[0].toUpperCase();
+        if (markEl) markEl.textContent = (name.match(/[A-Za-z0-9]/) || ['P'])[0].toUpperCase();
         if (nameEl) nameEl.textContent = name;
         if (footEl) footEl.textContent = name;
       }
@@ -395,9 +395,15 @@
         homeLink.href = '/';
       }
 
-      // 3. Go Back Handler
+      // 3. Go Back Handler (strict same-origin referrer check)
       document.getElementById('btnBack').addEventListener('click', function() {
-        if (window.history.length > 1 && document.referrer && document.referrer.includes(window.location.host)) {
+        let sameOriginRef = false;
+        try {
+          if (document.referrer) {
+            sameOriginRef = new URL(document.referrer, window.location.origin).origin === window.location.origin;
+          }
+        } catch (_) {}
+        if (window.history.length > 1 && sameOriginRef) {
           window.history.back();
         } else {
           window.location.href = dashboardLink.href;

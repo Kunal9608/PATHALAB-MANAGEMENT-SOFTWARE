@@ -15,7 +15,7 @@ class PatientTestResult(Base):
                 server_default=text("gen_random_uuid()"))
     patient_id = Column(UUID(as_uuid=True), ForeignKey("patients.id", ondelete="CASCADE"), nullable=False, index=True)
     test_id = Column(UUID(as_uuid=True), ForeignKey("tests.id", ondelete="CASCADE"), nullable=False, index=True)
-    parameter_id = Column(UUID(as_uuid=True), ForeignKey("test_parameters.id", ondelete="CASCADE"), nullable=False, index=True)
+    parameter_id = Column(UUID(as_uuid=True), ForeignKey("test_parameters.id", ondelete="RESTRICT"), nullable=False, index=True)
     entered_value = Column(String(100), nullable=False)
     is_abnormal = Column(Boolean, default=False)
     interpretation_note = Column(Text, nullable=True)

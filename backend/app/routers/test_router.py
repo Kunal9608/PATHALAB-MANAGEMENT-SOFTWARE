@@ -13,6 +13,7 @@ from backend.app.dependencies import (
     require_admin,
 )
 from backend.app.schemas.test import TestCreate, TestUpdate, DoctorCreate, DoctorUpdate
+from backend.app.schemas.test_parameter import TestParameterBulkSave, TestParameterResponse
 from backend.app.services import test_service
 from backend.app.repositories import test_repo
 
@@ -45,7 +46,7 @@ async def list_tests(
 def get_price_history(
     test_id: uuid.UUID,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    admin=Depends(require_admin),
 ):
     """Return price change history for a test."""
     from backend.app.models.test_price_history import TestPriceHistory
@@ -130,17 +131,12 @@ async def get_test_parameters(
 @test_router.post("/{test_id}/parameters")
 def save_test_parameters(
     test_id: uuid.UUID,
-    payload: Any = Body(...),
+    payload: TestParameterBulkSave,
     admin=Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    from backend.app.schemas.test_parameter import TestParameterBulkSave, TestParameterResponse
     from backend.app.services import test_parameter_service
-    if isinstance(payload, dict):
-        bulk_save = TestParameterBulkSave.model_validate(payload)
-    else:
-        bulk_save = payload
-    params = test_parameter_service.save_test_parameters(db, test_id, bulk_save, admin.id)
+    params = test_parameter_service.save_test_parameters(db, test_id, payload, admin.id)
     return [TestParameterResponse.model_validate(p) for p in params]
 
 
@@ -169,12 +165,15 @@ async def list_doctors(
     page_size: int = Query(20, ge=1, le=1000),
     current_user=Depends(aget_current_user_stateless),
 ):
+    role_val = getattr(getattr(current_user, "role", None), "value", getattr(current_user, "role", None))
+    is_admin = str(role_val or "").lower() == "admin"
     return await test_service.aget_doctors_paginated_response(
         lambda: lazy_db_session(request),
         include_inactive,
         q,
         page,
         page_size,
+        include_commission=is_admin,
     )
 
 

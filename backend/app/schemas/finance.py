@@ -1,4 +1,5 @@
 """Finance schemas — expenses, revenue, profit/loss."""
+import math
 from pydantic import BaseModel, field_validator
 from typing import Optional, List
 from datetime import date, datetime
@@ -17,8 +18,8 @@ class ExpenseCreate(BaseModel):
     @field_validator("amount")
     @classmethod
     def validate_amount(cls, v):
-        if v <= 0:
-            raise ValueError("Amount must be positive")
+        if not math.isfinite(v) or v <= 0 or v > 100_000_000:
+            raise ValueError("Amount must be a finite number between 0.01 and 100,000,000")
         return v
 
     @field_validator("category")
@@ -45,6 +46,30 @@ class ExpenseUpdate(BaseModel):
     paid_to: Optional[str] = None
     payment_mode: Optional[str] = None
     expense_date: Optional[date] = None
+
+    @field_validator("amount")
+    @classmethod
+    def validate_amount(cls, v):
+        if v is not None and (not math.isfinite(v) or v <= 0 or v > 100_000_000):
+            raise ValueError("Amount must be a finite number between 0.01 and 100,000,000")
+        return v
+
+    @field_validator("category")
+    @classmethod
+    def validate_category(cls, v):
+        if v is not None:
+            valid = ("rent", "reagents", "salaries", "utilities",
+                     "equipment_maintenance", "courier_charges", "misc")
+            if v not in valid:
+                raise ValueError(f"category must be one of {valid}")
+        return v
+
+    @field_validator("payment_mode")
+    @classmethod
+    def validate_payment_mode(cls, v):
+        if v is not None and v not in ("cash", "bank_transfer", "upi"):
+            raise ValueError("payment_mode must be cash, bank_transfer, or upi")
+        return v
 
 
 class ExpenseResponse(BaseModel):

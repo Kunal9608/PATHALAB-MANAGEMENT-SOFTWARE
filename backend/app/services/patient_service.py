@@ -1,7 +1,10 @@
 """Patient service — Patient ID generation, create/update, payment logic."""
 from datetime import date, datetime, timezone, timedelta
 from typing import Optional, List
+from zoneinfo import ZoneInfo
 import uuid
+
+IST = ZoneInfo("Asia/Kolkata")
 
 from sqlalchemy.orm import Session
 
@@ -96,8 +99,15 @@ def _check_duplicates(
             },
         )
 
-    # 2. Same day, same tests check (reuses the single 5-hour query result)
-    existing_patients = [p for p in recent_rows if p.sample_date == sample_date]
+    # 2. Same day, same tests check across ENTIRE day (not limited to 5-hour window)
+    day_query = db.query(Patient).filter(
+        Patient.mobile == mobile,
+        Patient.sample_date == sample_date,
+        Patient.deleted_at.is_(None),
+    )
+    if exclude_patient_id:
+        day_query = day_query.filter(Patient.id != exclude_patient_id)
+    existing_patients = day_query.all()
     if existing_patients:
         existing_patient_ids = [p.id for p in existing_patients]
         duplicates = db.query(PatientTest).filter(
@@ -136,7 +146,8 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
         raise ValueError(f"Tests not found: {missing}")
 
     # Check same-day same-test duplicates for the patient (by contact number)
-    sample_date = payload.sample_date or date.today()
+    today_ist = datetime.now(IST).date()
+    sample_date = payload.sample_date or today_ist
     _check_duplicates(
         db,
         payload.mobile,
@@ -162,8 +173,7 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
     if amount_paid > effective_total:
         raise ValueError("Amount paid cannot exceed total after discount")
 
-    sample_date = payload.sample_date or date.today()
-    if sample_date > date.today():
+    if sample_date > today_ist:
         raise ValueError("sample_date cannot be in the future")
 
     estimated_report_date = payload.estimated_report_date or (sample_date + timedelta(days=1))
@@ -172,10 +182,11 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
     commission_amount = Decimal(0)
     if payload.doctor_id:
         from backend.app.models.doctor import Doctor
-        doc = db.query(Doctor).filter(Doctor.id == payload.doctor_id).first()
-        if doc:
-            commission_pct = Decimal(str(doc.commission_pct))
-            commission_amount = round(effective_total * (commission_pct / Decimal(100)), 2)
+        doc = db.query(Doctor).filter(Doctor.id == payload.doctor_id, Doctor.is_active == True).first()
+        if not doc:
+            raise ValueError("Selected referring doctor does not exist or is inactive.")
+        commission_pct = Decimal(str(doc.commission_pct))
+        commission_amount = round(effective_total * (commission_pct / Decimal(100)), 2)
 
     # Enforce gateway / late-payment / Cash-conflict safety BEFORE acquiring sequential counter lock
     verified_payment_attempt = None
@@ -288,6 +299,11 @@ def create_patient(db: Session, payload: PatientCreate, current_user_id: uuid.UU
                 raise _HTTPExc(
                     status_code=409,
                     detail="This Cashfree payment has already been linked to a registered patient.",
+                )
+            if verified_payment_attempt.overpayment_flag:
+                raise _HTTPExc(
+                    status_code=409,
+                    detail="Cashfree overpayment attempt requires administrator review before linking.",
                 )
         elif amount_paid > 0 and payload.payment_mode == "qr" and (reg_draft_id is not None or _cfg.cashfree_configured):
             raise _HTTPExc(
@@ -454,6 +470,11 @@ def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
     patient = patient_repo.get_by_id(db, patient_id)
     if not patient:
         raise ValueError("Patient not found")
+    curr_status_early = patient.status.value if hasattr(patient.status, "value") else str(patient.status or "")
+    if curr_status_early == "cancelled":
+        raise ValueError("Order is cancelled and refunded. Patient record cannot be modified.")
+    if curr_status_early == "report_ready":
+        raise ValueError("Patient clinical and billing details cannot be modified after the report is finalized.")
 
     before = _patient_to_dict(db, patient)
     update_data = payload.model_dump(exclude_none=True)
@@ -509,8 +530,33 @@ def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
                 detail="Directly altering amount_paid on existing patient records requires administrator authorization."
             )
 
-    # Workflow state protection:
-    # Diagnostic release status ('report_ready', 'partial_release') must go through the report release pipeline
+    # Workflow state & payment-mode protection:
+    # Diagnostic release status ('report_ready', 'partial_release') must go through the report release pipeline.
+    # Non-administrators cannot cancel paid/Cashfree-linked orders or alter payment_mode after payment.
+    def _has_paid_or_cashfree_link() -> bool:
+        if float(patient.amount_paid or 0) > 0:
+            return True
+        from backend.app.models.payment import PaymentAttempt as _PaymentAttempt
+        return bool(
+            db.query(_PaymentAttempt.id)
+            .filter(
+                _PaymentAttempt.patient_id == patient.id,
+                _PaymentAttempt.status.in_(
+                    ("CREATED", "PENDING", "SUCCESS", "REFUND_PENDING", "REFUNDED", "REQUIRES_REVIEW")
+                ),
+            )
+            .first()
+        )
+
+    if "payment_mode" in update_data and not is_admin:
+        curr_mode = patient.payment_mode.value if hasattr(patient.payment_mode, "value") else str(patient.payment_mode or "")
+        new_mode = update_data["payment_mode"].value if hasattr(update_data["payment_mode"], "value") else str(update_data["payment_mode"] or "")
+        if new_mode != curr_mode and _has_paid_or_cashfree_link():
+            raise HTTPException(
+                status_code=403,
+                detail="Modifying payment_mode on a paid or Cashfree-linked patient requires administrator authorization.",
+            )
+
     if "status" in update_data:
         requested_status = update_data["status"]
         if requested_status in ("report_ready", "partial_release"):
@@ -518,16 +564,28 @@ def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
                 status_code=400,
                 detail=f"Status transition to '{requested_status}' must be executed through the diagnostic report release workflow."
             )
+        if requested_status == "cancelled" and not is_admin and _has_paid_or_cashfree_link():
+            raise HTTPException(
+                status_code=403,
+                detail="Cancelling a paid or Cashfree-linked patient requires administrator authorization.",
+            )
 
     # If tests changed, recompute total
     from decimal import Decimal
     
     if "test_ids" in update_data:
-        price_map = test_repo.get_current_prices(db, update_data["test_ids"])
+        dedup_ids = list(dict.fromkeys(update_data["test_ids"] or []))
+        if not dedup_ids:
+            raise ValueError("At least one test is required")
+        price_map = test_repo.get_current_prices(db, dedup_ids)
+        missing_ids = [str(tid) for tid in dedup_ids if str(tid) not in price_map]
+        if missing_ids:
+            raise ValueError(f"Unknown or inactive test ID(s): {', '.join(missing_ids)}")
         total_amount = Decimal(sum(price_map.values()))
         patient_repo.delete_patient_tests(db, patient_id)
-        for test_id in update_data.pop("test_ids"):
+        for test_id in dedup_ids:
             patient_repo.add_patient_test(db, patient_id, test_id, price_map[str(test_id)])
+        update_data.pop("test_ids")
         update_data["total_amount"] = float(total_amount)
 
     # Validate payment
@@ -551,7 +609,9 @@ def update_patient(db: Session, patient_id: uuid.UUID, payload: PatientUpdate,
         commission_amount = Decimal(0)
         if new_doc_id:
             from backend.app.models.doctor import Doctor
-            doc = db.query(Doctor).filter(Doctor.id == new_doc_id).first()
+            doc = db.query(Doctor).filter(Doctor.id == new_doc_id, Doctor.is_active == True).first()
+            if not doc and "doctor_id" in update_data:
+                raise ValueError("Selected referring doctor does not exist or is inactive.")
             if doc:
                 commission_pct = Decimal(str(doc.commission_pct))
                 effective_total = Decimal(str(new_total or 0)) - Decimal(str(new_discount or 0))
@@ -661,8 +721,10 @@ def list_patients(db: Session, current_user, **kwargs) -> dict:
     """FR-6.1 — view_scope enforcement + 50M-scale keyset cursor pagination."""
     from backend.app.models.user import RoleEnum, ViewScopeEnum
 
-    # Server-side scope enforcement — cannot be bypassed
-    if current_user.role == RoleEnum.staff and current_user.view_scope == ViewScopeEnum.own:
+    # Server-side scope enforcement — fail-closed unless explicitly admin or view_scope == 'all'
+    role_val = getattr(current_user.role, "value", current_user.role)
+    scope_val = getattr(current_user.view_scope, "value", current_user.view_scope)
+    if role_val != "admin" and scope_val != "all":
         kwargs["collected_by"] = current_user.id
 
     page = kwargs.pop("page", 1)
@@ -749,22 +811,30 @@ def export_patients_csv(db: Session, date_from: Optional[date], date_to: Optiona
 
 def generate_qr_payload(db: Session, patient_id: uuid.UUID) -> str:
     """FR-4.3 — local UPI deep-link, no external API."""
+    from urllib.parse import quote
     from backend.app.config import settings
     patient = patient_repo.get_by_id(db, patient_id)
     if not patient:
         raise ValueError("Patient not found")
+    status_val = getattr(patient.status, "value", patient.status)
+    if status_val == "cancelled":
+        raise ValueError("Cannot generate payment QR for a cancelled patient.")
 
-    due = float(patient.total_amount or 0) - float(patient.amount_paid or 0)
+    total = float(patient.total_amount or 0)
+    discount = float(patient.discount_amount or 0)
+    paid = float(patient.amount_paid or 0)
+    net_payable = max(0.0, total - discount)
+    due = max(0.0, net_payable - paid)
     if due <= 0:
-        due = float(patient.total_amount or 0)
+        raise ValueError("Patient dues are already settled.")
 
     from backend.app.core.lab_settings import get_effective_lab_settings
     eff = get_effective_lab_settings()
-    vpa = eff.get("lab_upi_vpa") or settings.LAB_UPI_VPA
-    lab_name = (eff.get("lab_name") or settings.LAB_NAME).replace(" ", "%20")
+    vpa = str(eff.get("lab_upi_vpa") or settings.LAB_UPI_VPA or "").strip()
+    lab_name = str(eff.get("lab_name") or settings.LAB_NAME or "").strip()
     return (
-        f"upi://pay?pa={vpa}&pn={lab_name}"
-        f"&am={due:.2f}&cu=INR&tn={patient.patient_code}"
+        f"upi://pay?pa={quote(vpa, safe='@._-')}&pn={quote(lab_name, safe='')}"
+        f"&am={due:.2f}&cu=INR&tn={quote(str(patient.patient_code or ''), safe='')}"
     )
 
 

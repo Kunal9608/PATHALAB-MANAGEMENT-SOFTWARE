@@ -108,7 +108,7 @@ def lookup_pincode(
 
 @router.get("/companies", response_model=List[CompanyResponseSchema])
 def list_companies(
-    search: Optional[str] = Query(None, description="Search company name, contact, GSTIN, code"),
+    search: Optional[str] = Query(None, max_length=120, description="Search company name, contact, GSTIN, code"),
     org_type: Optional[str] = Query(None, description="Filter by organization type"),
     active_only: bool = Query(True),
     limit: int = Query(200, ge=1, le=500),
@@ -203,7 +203,7 @@ def update_camp_details(
 def list_invoices(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    search: Optional[str] = Query(None, description="Search invoice #, company, camp, PO"),
+    search: Optional[str] = Query(None, max_length=120, description="Search invoice #, company, camp, PO"),
     status: Optional[str] = Query(None, description="All, Draft, Issued, Unpaid, Partially Paid, Paid, Overdue, Cancelled"),
     company_id: Optional[uuid.UUID] = Query(None),
     date_from: Optional[date] = Query(None),
@@ -331,24 +331,39 @@ def record_invoice_payment(
     invoice_id: uuid.UUID,
     payload: PaymentCreateSchema,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_admin)
+    current_user: User = Depends(require_admin),
+    idempotency_key: str | None = Depends(get_idempotency_key),
 ):
     """Admin only: Record payment against an issued invoice with strict overpayment protection."""
-    payment = cb_service.record_payment(db, invoice_id, payload, current_user)
-    return PaymentResponseSchema(
-        id=payment.id,
-        invoice_id=payment.invoice_id,
-        amount=payment.amount,
-        payment_date=payment.payment_date,
-        payment_mode=payment.payment_mode,
-        transaction_reference=payment.transaction_reference,
-        bank_name=payment.bank_name,
-        cheque_number=payment.cheque_number,
-        notes=payment.notes,
-        recorded_by=payment.recorded_by,
-        recorded_by_name=current_user.name,
-        created_at=payment.created_at
-    )
+    def _do():
+        payment = cb_service.record_payment(db, invoice_id, payload, current_user)
+        return PaymentResponseSchema(
+            id=payment.id,
+            invoice_id=payment.invoice_id,
+            amount=payment.amount,
+            payment_date=payment.payment_date,
+            payment_mode=payment.payment_mode,
+            transaction_reference=payment.transaction_reference,
+            bank_name=payment.bank_name,
+            cheque_number=payment.cheque_number,
+            notes=payment.notes,
+            recorded_by=payment.recorded_by,
+            recorded_by_name=current_user.name,
+            created_at=payment.created_at
+        )
+
+    if idempotency_key:
+        op = f"POST:/corporate-billing/invoices/{invoice_id}/payments"
+        req_hash = idempotency_service.compute_request_hash(payload.model_dump(mode="json"), endpoint=op)
+        return idempotency_service.with_idempotency(
+            idempotency_key,
+            str(current_user.id),
+            _do,
+            db=db,
+            operation=op,
+            request_hash=req_hash,
+        )
+    return _do()
 
 
 @router.get("/invoices/{invoice_id}/payments", response_model=List[PaymentResponseSchema])

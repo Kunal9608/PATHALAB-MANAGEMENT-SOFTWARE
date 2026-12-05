@@ -12,17 +12,40 @@ from backend.app.schemas.test_parameter import TestParameterCreate
 def get_by_test_id(db: Session, test_id: uuid.UUID) -> List[TestParameter]:
     return (
         db.query(TestParameter)
-        .filter(TestParameter.test_id == test_id)
+        .filter(TestParameter.test_id == test_id, TestParameter.display_order >= 0)
         .order_by(TestParameter.display_order.asc())
         .all()
     )
 
 
 def replace_for_test(db: Session, test_id: uuid.UUID, parameters_data: List[TestParameterCreate]) -> List[TestParameter]:
-    # Delete existing parameters for the test
-    db.query(TestParameter).filter(TestParameter.test_id == test_id).delete()
+    from collections import defaultdict
 
+    existing_params = (
+        db.query(TestParameter)
+        .filter(TestParameter.test_id == test_id)
+        .order_by(TestParameter.display_order.asc())
+        .all()
+    )
+    referenced_ids = {
+        row[0]
+        for row in db.query(PatientTestResult.parameter_id)
+        .filter(PatientTestResult.test_id == test_id)
+        .distinct()
+        .all()
+    }
+
+    by_name_gender = defaultdict(list)
+    by_name = defaultdict(list)
+    for ep in existing_params:
+        nkey = (ep.parameter_name or "").strip().lower()
+        gkey = (ep.applicable_gender or "all").strip().lower()
+        by_name_gender[(nkey, gkey)].append(ep)
+        by_name[nkey].append(ep)
+
+    matched_ids = set()
     new_params = []
+
     for item in parameters_data:
         ref_low = item.reference_low
         ref_high = item.reference_high
@@ -43,20 +66,56 @@ def replace_for_test(db: Session, test_id: uuid.UUID, parameters_data: List[Test
                 delim = "," if "," in item.reference_text else "/"
                 dropdown_opts = [opt.strip() for opt in item.reference_text.split(delim) if opt.strip()]
 
-        p = TestParameter(
-            test_id=test_id,
-            parameter_name=item.parameter_name,
-            unit=item.unit,
-            input_type=item.input_type,
-            dropdown_options=dropdown_opts,
-            reference_low=ref_low,
-            reference_high=ref_high,
-            reference_text=item.reference_text,
-            applicable_gender=item.applicable_gender,
-            display_order=item.display_order,
-        )
-        db.add(p)
-        new_params.append(p)
+        nkey = (item.parameter_name or "").strip().lower()
+        gkey = (item.applicable_gender or "all").strip().lower()
+        target = None
+        for cand in by_name_gender.get((nkey, gkey), []):
+            if cand.id not in matched_ids:
+                target = cand
+                break
+        if target is None:
+            for cand in by_name.get(nkey, []):
+                if cand.id not in matched_ids:
+                    target = cand
+                    break
+
+        if target is not None:
+            matched_ids.add(target.id)
+            target.parameter_name = item.parameter_name
+            target.unit = item.unit
+            target.input_type = item.input_type
+            target.dropdown_options = dropdown_opts
+            target.reference_low = ref_low
+            target.reference_high = ref_high
+            target.reference_text = item.reference_text
+            target.applicable_gender = item.applicable_gender
+            target.display_order = max(1, int(item.display_order or 1))
+            new_params.append(target)
+        else:
+            p = TestParameter(
+                test_id=test_id,
+                parameter_name=item.parameter_name,
+                unit=item.unit,
+                input_type=item.input_type,
+                dropdown_options=dropdown_opts,
+                reference_low=ref_low,
+                reference_high=ref_high,
+                reference_text=item.reference_text,
+                applicable_gender=item.applicable_gender,
+                display_order=max(1, int(item.display_order or 1)),
+            )
+            db.add(p)
+            new_params.append(p)
+
+    archived_seq = 1
+    for ep in existing_params:
+        if ep.id in matched_ids:
+            continue
+        if ep.id in referenced_ids:
+            ep.display_order = -archived_seq
+            archived_seq += 1
+        else:
+            db.delete(ep)
 
     db.flush()
     return new_params
@@ -78,9 +137,25 @@ def calculate_is_abnormal(param: Optional[TestParameter], val_str: str) -> bool:
     if param.input_type == "numeric":
         try:
             val = float(val_str)
-            if param.reference_low is not None and val < float(param.reference_low):
+            ref_low = float(param.reference_low) if param.reference_low is not None else None
+            ref_high = float(param.reference_high) if param.reference_high is not None else None
+            ref_text = getattr(param, "reference_text", None) or getattr(param, "reference_range", None)
+            if (ref_low is None or ref_high is None) and ref_text:
+                clean_ref = str(ref_text).replace(",", "").strip()
+                m_range = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*(?:-|to)\s*([0-9]+(?:\.[0-9]+)?)", clean_ref)
+                if m_range:
+                    ref_low = float(m_range.group(1))
+                    ref_high = float(m_range.group(2))
+                else:
+                    m_lt = re.search(r"<=?\s*([0-9]+(?:\.[0-9]+)?)", clean_ref)
+                    if m_lt and ref_high is None:
+                        ref_high = float(m_lt.group(1))
+                    m_gt = re.search(r">=?\s*([0-9]+(?:\.[0-9]+)?)", clean_ref)
+                    if m_gt and ref_low is None:
+                        ref_low = float(m_gt.group(1))
+            if ref_low is not None and val < ref_low:
                 return True
-            if param.reference_high is not None and val > float(param.reference_high):
+            if ref_high is not None and val > ref_high:
                 return True
         except ValueError:
             return False
@@ -92,6 +167,12 @@ def calculate_is_abnormal(param: Optional[TestParameter], val_str: str) -> bool:
             if "negative" in ref_lower and ("positive" in val_lower or "reactive" in val_lower):
                 return True
             if "non-reactive" in ref_lower and "reactive" in val_lower and "non-reactive" not in val_lower:
+                return True
+            if ("absent" in ref_lower or "nil" in ref_lower) and any(
+                pos in val_lower for pos in ("present", "positive", "trace", "+")
+            ) and "absent" not in val_lower and "nil" not in val_lower:
+                return True
+            if "normal" in ref_lower and "abnormal" in val_lower:
                 return True
     return False
 

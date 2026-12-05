@@ -138,23 +138,37 @@ def update_test(db: Session, test_id: uuid.UUID, payload, actor_id: uuid.UUID) -
     return _test_to_dict(test)
 
 
-def get_all_doctors(db: Session, include_inactive: bool = False) -> List[dict]:
+def get_all_doctors(db: Session, include_inactive: bool = False, include_commission: bool = True) -> List[dict]:
     def _compute():
         doctors = test_repo.get_all_doctors(db, include_inactive)
-        return [
-            {
+        res = []
+        for d in doctors:
+            item = {
                 "id": str(d.id),
                 "name": d.name,
                 "clinic_name": d.clinic_name,
-                "commission_pct": float(d.commission_pct),
                 "is_active": d.is_active,
             }
-            for d in doctors
-        ]
+            if include_commission:
+                item["commission_pct"] = float(d.commission_pct)
+            res.append(item)
+        return res
 
     return scale_cache.get_or_compute(
-        "doctors", f"all:{int(bool(include_inactive))}", _compute, redis_ttl=60
+        "doctors", f"all:{int(bool(include_inactive))}:comm={int(bool(include_commission))}", _compute, redis_ttl=60
     )
+
+
+def _doctor_to_dict(d, include_commission: bool = True) -> dict:
+    item = {
+        "id": str(d.id),
+        "name": d.name,
+        "clinic_name": d.clinic_name,
+        "is_active": d.is_active,
+    }
+    if include_commission:
+        item["commission_pct"] = float(d.commission_pct)
+    return item
 
 
 def _compute_doctors_paginated(
@@ -164,22 +178,14 @@ def _compute_doctors_paginated(
     page: int,
     page_size: int,
     db_factory=None,
+    include_commission: bool = True,
 ) -> dict:
     if db is not None:
         items, total = test_repo.get_doctors_paginated(db, include_inactive, q, page, page_size)
     else:
         with db_factory() as lazy_db:
             items, total = test_repo.get_doctors_paginated(lazy_db, include_inactive, q, page, page_size)
-            serialized = [
-                {
-                    "id": str(d.id),
-                    "name": d.name,
-                    "clinic_name": d.clinic_name,
-                    "commission_pct": float(d.commission_pct),
-                    "is_active": d.is_active,
-                }
-                for d in items
-            ]
+            serialized = [_doctor_to_dict(d, include_commission=include_commission) for d in items]
             return {
                 "items": serialized,
                 "total": total,
@@ -188,16 +194,7 @@ def _compute_doctors_paginated(
                 "total_pages": (total + page_size - 1) // page_size,
             }
     return {
-        "items": [
-            {
-                "id": str(d.id),
-                "name": d.name,
-                "clinic_name": d.clinic_name,
-                "commission_pct": float(d.commission_pct),
-                "is_active": d.is_active,
-            }
-            for d in items
-        ],
+        "items": [_doctor_to_dict(d, include_commission=include_commission) for d in items],
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -213,14 +210,13 @@ def get_doctors_paginated(
     page_size: int = 20,
     *,
     db_factory=None,
+    include_commission: bool = True,
 ) -> dict:
-    if q:
-        page_size = 3
-    subkey = f"page:{int(bool(include_inactive))}:{page}:{page_size}:{(q or '').strip().lower()}"
+    subkey = f"page:{int(bool(include_inactive))}:comm={int(bool(include_commission))}:{page}:{page_size}:{(q or '').strip().lower()}"
     return scale_cache.get_or_compute(
         "doctors",
         subkey,
-        lambda: _compute_doctors_paginated(db, include_inactive, q, page, page_size, db_factory),
+        lambda: _compute_doctors_paginated(db, include_inactive, q, page, page_size, db_factory, include_commission=include_commission),
         redis_ttl=60,
     )
 
@@ -231,14 +227,13 @@ async def aget_doctors_paginated_response(
     q: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
+    include_commission: bool = True,
 ):
-    if q:
-        page_size = 3
-    subkey = f"page:{int(bool(include_inactive))}:{page}:{page_size}:{(q or '').strip().lower()}"
+    subkey = f"page:{int(bool(include_inactive))}:comm={int(bool(include_commission))}:{page}:{page_size}:{(q or '').strip().lower()}"
     return await scale_cache.aget_json_response(
         "doctors",
         subkey,
-        lambda: _compute_doctors_paginated(None, include_inactive, q, page, page_size, db_factory),
+        lambda: _compute_doctors_paginated(None, include_inactive, q, page, page_size, db_factory, include_commission=include_commission),
         redis_ttl=60,
         cache_control="private, max-age=15",
     )

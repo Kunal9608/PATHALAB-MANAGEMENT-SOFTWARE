@@ -8,6 +8,7 @@ from datetime import datetime, date, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, List, Dict, Any, Tuple
 from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy import func, or_, and_, desc, text
 from fastapi import HTTPException
 
@@ -252,10 +253,12 @@ def calculate_line_item(item_data: Any, tax_type: str = "gst_split") -> Dict[str
         if disc_val < 0 or disc_val > 100:
             raise ValueError("Discount percentage must be between 0 and 100")
         disc_amount = (gross * (disc_val / Decimal("100.00"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    else:
+    elif disc_type == "fixed":
         if disc_val < 0:
             raise ValueError("Fixed discount cannot be negative")
         disc_amount = min(disc_val, gross).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    else:
+        raise ValueError(f"Unsupported discount_type: {disc_type!r}. Expected 'percentage' or 'fixed'.")
 
     taxable = max(Decimal("0.00"), gross - disc_amount)
     if tax_rate < 0 or tax_rate > 100:
@@ -467,15 +470,16 @@ def get_companies_list(
     if org_type:
         query = query.filter(CorporateCompany.organization_type == org_type)
     if search:
-        s = f"%{search.strip()}%"
+        esc = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        s = f"%{esc}%"
         query = query.filter(
             or_(
-                CorporateCompany.company_name.ilike(s),
-                CorporateCompany.contact_person.ilike(s),
-                CorporateCompany.email.ilike(s),
-                CorporateCompany.city.ilike(s),
-                CorporateCompany.state.ilike(s),
-                CorporateCompany.customer_code.ilike(s)
+                CorporateCompany.company_name.ilike(s, escape="\\"),
+                CorporateCompany.contact_person.ilike(s, escape="\\"),
+                CorporateCompany.email.ilike(s, escape="\\"),
+                CorporateCompany.city.ilike(s, escape="\\"),
+                CorporateCompany.state.ilike(s, escape="\\"),
+                CorporateCompany.customer_code.ilike(s, escape="\\")
             )
         )
     bounded_limit = min(max(1, limit), 500)
@@ -674,9 +678,13 @@ def create_draft_invoice(
 ) -> CorporateInvoice:
     company = get_company_by_id(db, payload.company_id)
 
-    # Resolve camp
+    # Resolve camp & verify ownership
     camp_id = payload.camp_id
-    if not camp_id and payload.camp_details:
+    if camp_id is not None:
+        camp = get_camp_by_id(db, camp_id)
+        if camp.company_id != company.id:
+            raise HTTPException(status_code=400, detail="Selected camp does not belong to the specified corporate company")
+    elif payload.camp_details:
         inline_camp = CorporateCamp(
             **payload.camp_details.model_dump(),
             company_id=company.id,
@@ -688,7 +696,7 @@ def create_draft_invoice(
 
     due_date = payload.due_date
     if not due_date:
-        days = company.default_due_days or 30
+        days = company.default_due_days if company.default_due_days is not None else 30
         due_date = payload.invoice_date + timedelta(days=days)
 
     fin = calculate_invoice_financials(
@@ -773,7 +781,10 @@ def create_draft_invoice(
 def update_draft_invoice(
     db: Session, invoice_id: uuid.UUID, payload: InvoiceUpdateDraftSchema, current_user: User
 ) -> CorporateInvoice:
-    invoice = get_invoice_by_id(db, invoice_id)
+    locked = db.query(CorporateInvoice.id).filter(CorporateInvoice.id == invoice_id).with_for_update().first()
+    if not locked:
+        raise HTTPException(status_code=404, detail="Corporate invoice not found")
+    invoice = get_invoice_by_id(db, invoice_id, check_overdue=False)
     if invoice.status != InvoiceStatusEnum.draft.value:
         raise HTTPException(
             status_code=400,
@@ -785,6 +796,9 @@ def update_draft_invoice(
         invoice.company_id = payload.company_id
 
     if payload.camp_id is not None:
+        camp = get_camp_by_id(db, payload.camp_id)
+        if camp.company_id != invoice.company_id:
+            raise HTTPException(status_code=400, detail="Selected camp does not belong to this invoice's corporate company")
         invoice.camp_id = payload.camp_id
 
     if payload.invoice_date:
@@ -866,6 +880,35 @@ def update_draft_invoice(
                 total_amount=calc_item["total_amount"],
             )
             db.add(item)
+    elif payload.tax_type is not None or payload.additional_charges is not None or payload.round_off is not None:
+        if not invoice.items:
+            raise HTTPException(status_code=400, detail="Invoice must contain at least one line item")
+        fin = calculate_invoice_financials(
+            invoice.items,
+            tax_type=tax_type,
+            additional_charges=add_charges,
+            custom_round_off=payload.round_off if payload.round_off is not None else invoice.round_off,
+        )
+        invoice.subtotal = fin["subtotal"]
+        invoice.discount = fin["discount"]
+        invoice.taxable_amount = fin["taxable_amount"]
+        invoice.tax_type = fin["tax_type"]
+        invoice.cgst = fin["cgst"]
+        invoice.sgst = fin["sgst"]
+        invoice.igst = fin["igst"]
+        invoice.additional_charges = fin["additional_charges"]
+        invoice.round_off = fin["round_off"]
+        invoice.grand_total = fin["grand_total"]
+        invoice.outstanding_amount = max(Decimal("0.00"), fin["grand_total"] - (invoice.paid_amount or Decimal("0.00")))
+        invoice.amount_in_words = fin["amount_in_words"]
+        for existing_item, calc_item in zip(invoice.items, fin["processed_items"]):
+            existing_item.cgst_rate = calc_item["cgst_rate"]
+            existing_item.cgst_amount = calc_item["cgst_amount"]
+            existing_item.sgst_rate = calc_item["sgst_rate"]
+            existing_item.sgst_amount = calc_item["sgst_amount"]
+            existing_item.igst_rate = calc_item["igst_rate"]
+            existing_item.igst_amount = calc_item["igst_amount"]
+            existing_item.total_amount = calc_item["total_amount"]
 
     invoice.updated_at = datetime.now(timezone.utc)
     db.flush()
@@ -888,7 +931,10 @@ def issue_invoice(db: Session, invoice_id: uuid.UUID, current_user: User) -> Cor
     Atomically generates unique sequential invoice number and marks status ISSUED.
     Guarantees immutability.
     """
-    invoice = get_invoice_by_id(db, invoice_id)
+    locked = db.query(CorporateInvoice.id).filter(CorporateInvoice.id == invoice_id).with_for_update().first()
+    if not locked:
+        raise HTTPException(status_code=404, detail="Corporate invoice not found")
+    invoice = get_invoice_by_id(db, invoice_id, check_overdue=False)
     if invoice.status != InvoiceStatusEnum.draft.value:
         raise HTTPException(
             status_code=400,
@@ -930,7 +976,10 @@ def issue_invoice(db: Session, invoice_id: uuid.UUID, current_user: User) -> Cor
 def cancel_invoice(
     db: Session, invoice_id: uuid.UUID, payload: InvoiceCancelSchema, current_user: User
 ) -> CorporateInvoice:
-    invoice = get_invoice_by_id(db, invoice_id)
+    locked = db.query(CorporateInvoice.id).filter(CorporateInvoice.id == invoice_id).with_for_update().first()
+    if not locked:
+        raise HTTPException(status_code=404, detail="Corporate invoice not found")
+    invoice = get_invoice_by_id(db, invoice_id, check_overdue=False)
 
     if invoice.status == InvoiceStatusEnum.cancelled.value:
         raise HTTPException(status_code=400, detail="Invoice is already cancelled")
@@ -940,6 +989,26 @@ def cancel_invoice(
             status_code=400,
             detail="Cannot cancel an invoice with recorded payments. Please reverse payments first."
         )
+
+    from backend.app.models.corporate_payment_link import CorporatePaymentLink
+    open_links = (
+        db.query(CorporatePaymentLink)
+        .filter(
+            CorporatePaymentLink.invoice_id == invoice.id,
+            CorporatePaymentLink.status.in_(("ACTIVE", "PARTIALLY_PAID", "REFUND_PENDING")),
+        )
+        .with_for_update()
+        .all()
+    )
+    for lnk in open_links:
+        if lnk.status in ("PARTIALLY_PAID", "REFUND_PENDING"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot cancel invoice while Cashfree payment link {lnk.link_id} is in state {lnk.status}.",
+            )
+        lnk.status = "CANCELLED"
+        lnk.gateway_status = "CANCELLED"
+        lnk.updated_at = datetime.now(timezone.utc)
 
     invoice.status = InvoiceStatusEnum.cancelled.value
     invoice.cancelled_by = current_user.id
@@ -1126,7 +1195,7 @@ def record_payment(
 
 # ── Query & Fetch Operations ──────────────────────────────────────────────────
 
-def get_invoice_by_id(db: Session, invoice_id: uuid.UUID) -> CorporateInvoice:
+def get_invoice_by_id(db: Session, invoice_id: uuid.UUID, *, check_overdue: bool = True) -> CorporateInvoice:
     invoice = db.query(CorporateInvoice).options(
         joinedload(CorporateInvoice.company),
         joinedload(CorporateInvoice.camp),
@@ -1141,11 +1210,12 @@ def get_invoice_by_id(db: Session, invoice_id: uuid.UUID) -> CorporateInvoice:
     if not invoice:
         raise HTTPException(status_code=404, detail="Corporate invoice not found")
 
-    # Update overdue flag dynamically
-    today = date.today()
-    if invoice.status in (InvoiceStatusEnum.issued.value, InvoiceStatusEnum.partially_paid.value):
-        if invoice.due_date < today and invoice.outstanding_amount > 0:
-            invoice.status = InvoiceStatusEnum.overdue.value
+    # Compute effective overdue display status without dirtying the ORM session on GET
+    if check_overdue:
+        today = date.today()
+        if invoice.status in (InvoiceStatusEnum.issued.value, InvoiceStatusEnum.partially_paid.value):
+            if invoice.due_date < today and invoice.outstanding_amount > 0:
+                set_committed_value(invoice, "status", InvoiceStatusEnum.overdue.value)
 
     if invoice.company:
         _decrypt_company_instance(invoice.company)
@@ -1197,17 +1267,18 @@ def get_invoices_paginated(
         query = query.filter(CorporateInvoice.invoice_date <= date_to)
 
     if search:
-        s = f"%{search.strip()}%"
+        esc = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        s = f"%{esc}%"
         # Optional camp join for camp search
         query = query.outerjoin(CorporateCamp, CorporateInvoice.camp_id == CorporateCamp.id).filter(
             or_(
-                CorporateInvoice.invoice_number.ilike(s),
-                CorporateCompany.company_name.ilike(s),
-                CorporateCompany.contact_person.ilike(s),
-                CorporateCamp.camp_name.ilike(s),
-                CorporateInvoice.po_number.ilike(s),
-                CorporateInvoice.government_order_number.ilike(s),
-                CorporateInvoice.reference_number.ilike(s),
+                CorporateInvoice.invoice_number.ilike(s, escape="\\"),
+                CorporateCompany.company_name.ilike(s, escape="\\"),
+                CorporateCompany.contact_person.ilike(s, escape="\\"),
+                CorporateCamp.camp_name.ilike(s, escape="\\"),
+                CorporateInvoice.po_number.ilike(s, escape="\\"),
+                CorporateInvoice.government_order_number.ilike(s, escape="\\"),
+                CorporateInvoice.reference_number.ilike(s, escape="\\"),
             )
         )
 

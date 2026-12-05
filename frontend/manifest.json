@@ -1,7 +1,7 @@
 {
-  "name": "Akriti Diagnostics Center",
-  "short_name": "Akriti LMS",
-  "description": "Lab Management System for Akriti Diagnostics Center",
+  "name": "PATHLAB",
+  "short_name": "PATHLAB",
+  "description": "Lab Management System for PATHLAB",
   "start_url": "/index.html",
   "display": "standalone",
   "background_color": "#EFE6DD",

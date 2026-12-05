@@ -251,7 +251,7 @@
       }
     }
 
-    mountCashfreeQr(attempt) {
+    async mountCashfreeQr(attempt) {
       if (this.destroyed || !this.qrContainerEl || !attempt) return;
       const mountId = `${this.key}-cf-mount`;
       const badgeId = `${this.key}-cf-badge`;
@@ -283,6 +283,10 @@
       document.getElementById(cancelBtnId)?.addEventListener('click', () => this.cancelActiveAttempt());
       this.startCountdown(attempt.expires_at, expiryId);
 
+      if (typeof global.Cashfree !== 'function' && global.Shell && typeof global.Shell.ensureCashfreeSdk === 'function') {
+        await global.Shell.ensureCashfreeSdk().catch(() => {});
+      }
+      if (this.destroyed) return;
       if (typeof global.Cashfree !== 'function') {
         const node = document.getElementById(mountId);
         if (node) {

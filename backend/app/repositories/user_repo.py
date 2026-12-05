@@ -1,26 +1,33 @@
 """User repository — all DB queries for the users table."""
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 from typing import Optional, List
 import uuid
 
 from backend.app.models.user import User, RoleEnum
 
+_GMAIL_DOMAINS = ("gmail.com", "googlemail.com")
+
 
 def normalize_email(email: str) -> str:
-    email = email.lower().strip()
+    email = (email or "").lower().strip()
     if "@" in email:
         local, domain = email.rsplit("@", 1)
-        local = local.replace(".", "")
+        if domain in _GMAIL_DOMAINS:
+            local = local.replace(".", "")
         return f"{local}@{domain}"
     return email
 
 
 def _canonical_email_sql():
-    return func.concat(
-        func.replace(func.lower(func.split_part(User.email, "@", 1)), ".", ""),
-        "@",
-        func.lower(func.split_part(User.email, "@", 2)),
+    domain_expr = func.lower(func.split_part(User.email, "@", 2))
+    local_expr = func.lower(func.split_part(User.email, "@", 1))
+    return case(
+        (
+            domain_expr.in_(_GMAIL_DOMAINS),
+            func.concat(func.replace(local_expr, ".", ""), "@", domain_expr),
+        ),
+        else_=func.lower(func.trim(User.email)),
     )
 
 

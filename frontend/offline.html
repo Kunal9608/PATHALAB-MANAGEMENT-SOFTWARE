@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <title>You're Offline — Akriti Diagnostics Center</title>
+  <title>You're Offline — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <meta name="description" content="PathLab OS offline page. Your internet connection appears to be unavailable.">
 
@@ -15,7 +15,7 @@
       if (el) el.remove();
     })();
   </script>
-  <link rel="stylesheet" href="/assets/css/tokens.css">
+  <link rel="stylesheet" href="/assets/css/tokens.css">   
   <link rel="stylesheet" href="/assets/css/components.css">
   <script src="/assets/js/theme.js"></script>
 
@@ -44,10 +44,10 @@
       opacity: 1 !important;
     }
     [data-theme="dark"] body {
-      background-color: #030407;
+      background-color: #08090B;
       background-image:
-        radial-gradient(ellipse at top, rgba(21, 88, 201, 0.18), transparent 60%),
-        radial-gradient(ellipse at bottom right, rgba(212, 255, 36, 0.05), transparent 55%);
+        radial-gradient(ellipse at top, rgba(160, 0, 168, 0.20), transparent 60%),
+        radial-gradient(ellipse at bottom right, rgba(21, 88, 201, 0.16), transparent 55%);
     }
 
     /* Branded Header */
@@ -86,9 +86,9 @@
       box-shadow: 0 4px 12px rgba(21, 88, 201, 0.25);
     }
     [data-theme="dark"] .brand-logo-icon {
-      background: linear-gradient(135deg, #1558C9 0%, #0E3C8C 100%);
-      border: 1px solid rgba(212, 255, 36, 0.35);
-      box-shadow: 0 4px 14px rgba(21, 88, 201, 0.4);
+      background: linear-gradient(135deg, #A000A8 0%, #1558C9 100%);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      box-shadow: 0 4px 14px rgba(160, 0, 168, 0.42);
     }
 
     /* Live Status Badge */
@@ -155,11 +155,11 @@
       background: linear-gradient(90deg, #D97706 0%, #1558C9 100%);
     }
     [data-theme="dark"] .offline-container {
-      background: #0B0E17;
-      border-color: #1C2438;
+      background: #10131A;
+      border-color: #232A3B;
     }
     [data-theme="dark"] .offline-container::before {
-      background: linear-gradient(90deg, #F59E0B 0%, #D4FF24 100%);
+      background: linear-gradient(90deg, #A000A8 0%, #1558C9 100%);
     }
 
     /* Icon illustration */
@@ -305,8 +305,8 @@
   <!-- Top Header -->
   <header class="brand-nav">
     <a href="/" class="brand-logo" id="homeLogoLink">
-      <div class="brand-logo-icon" id="brandLogoMark">A</div>
-      <span id="brandLogoName">Akriti Diagnostics</span>
+      <div class="brand-logo-icon" id="brandLogoMark">P</div>
+      <span id="brandLogoName">PATHLAB</span>
     </a>
     <div class="status-pill offline" id="statusPill" aria-live="polite">
       <span class="status-dot"></span>
@@ -381,7 +381,7 @@
 
   <!-- Footer -->
   <footer class="error-footer">
-    <p>&copy; <span id="yearSpan">2026</span> <span id="footerLabName">Akriti Diagnostics Center</span>. PathLab OS offline persistence active.</p>
+    <p>&copy; <span id="yearSpan">2026</span> <span id="footerLabName">PATHLAB</span>. PathLab OS offline persistence active.</p>
   </footer>
 
   <script>
@@ -394,7 +394,7 @@
           const markEl = document.getElementById('brandLogoMark');
           const nameEl = document.getElementById('brandLogoName');
           const footEl = document.getElementById('footerLabName');
-          if (markEl) markEl.textContent = (name.match(/[A-Za-z0-9]/) || ['A'])[0].toUpperCase();
+          if (markEl) markEl.textContent = (name.match(/[A-Za-z0-9]/) || ['P'])[0].toUpperCase();
           if (nameEl) nameEl.textContent = name;
           if (footEl) footEl.textContent = name;
         }
@@ -409,9 +409,36 @@
       const availableText = document.getElementById('availableBtnText');
       const homeLink = document.getElementById('homeLogoLink');
 
-      // Determine return destination
+      // Determine return destination (same-origin HTTP(S) path only; reject open redirects)
+      function _safeLocalReturnPath(raw) {
+        if (!raw || typeof raw !== 'string') return '';
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.startsWith('//') || trimmed.includes('\\')) return '';
+        try {
+          const decoded = decodeURIComponent(trimmed);
+          if (decoded.startsWith('//') || decoded.includes('\\')) return '';
+        } catch {
+          return '';
+        }
+        try {
+          const resolved = new URL(trimmed, window.location.origin);
+          if (resolved.origin !== window.location.origin) return '';
+          if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return '';
+          if (!resolved.pathname || !resolved.pathname.startsWith('/') || resolved.pathname.startsWith('//') || resolved.pathname.includes('\\')) return '';
+          if (resolved.pathname.startsWith('/offline')) return '';
+          return resolved.pathname + resolved.search + resolved.hash;
+        } catch {
+          return '';
+        }
+      }
       const urlParams = new URLSearchParams(window.location.search);
-      const targetDestination = urlParams.get('from') || sessionStorage.getItem('akriti_offline_from') || '';
+      const currentReqPath = (window.location.pathname && window.location.pathname !== '/offline' && window.location.pathname !== '/offline.html')
+        ? (window.location.pathname + window.location.search + window.location.hash)
+        : '';
+      const targetDestination =
+        _safeLocalReturnPath(urlParams.get('from')) ||
+        _safeLocalReturnPath(currentReqPath) ||
+        _safeLocalReturnPath(sessionStorage.getItem('akriti_offline_from') || '');
 
       // Determine authenticated role for "Go to Available Page"
       let user = null;
@@ -482,7 +509,9 @@
           banner.style.display = 'flex';
 
           setTimeout(() => {
-            if (targetDestination && targetDestination !== '/offline' && targetDestination !== '/offline.html') {
+            if (currentReqPath && targetDestination === currentReqPath) {
+              window.location.reload();
+            } else if (targetDestination && targetDestination !== '/offline' && targetDestination !== '/offline.html') {
               window.location.href = targetDestination;
             } else {
               window.location.href = availableBtn.href;
@@ -518,6 +547,16 @@
       });
 
       document.getElementById('yearSpan').textContent = new Date().getFullYear();
+
+      // Reflect real initial server connectivity accurately on load
+      verifyServerConnection().then(ok => {
+        if (ok) {
+          updateStatusUI(true, false);
+          banner.className = 'status-banner success';
+          bannerText.textContent = 'Connection is active — click Retry Connection or open Dashboard.';
+          banner.style.display = 'flex';
+        }
+      });
     })();
   </script>
 </body>

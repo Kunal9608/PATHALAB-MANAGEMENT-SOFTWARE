@@ -23,13 +23,13 @@
 
 Every Admin and Staff workspace shares a unified token-driven design system ([`tokens.css`](frontend/assets/css/tokens.css), [`components.css`](frontend/assets/css/components.css), [`layout.css`](frontend/assets/css/layout.css), [`theme.js`](frontend/assets/js/theme.js), [`shell.js`](frontend/assets/js/shell.js)):
 
-| Design Token | Obsidian Dark (`[data-theme="dark"]`) | Clinical Light (`:root:not([data-theme="dark"])`) | Surface Role |
+| Design Token | Midnight Dark (`[data-theme="dark"]`) | Clinical Light (`:root:not([data-theme="dark"])`) | Surface Role |
 |---|---|---|---|
-| **Canvas Background** | `#030407` | `#FFFFFF` | Zero-flash viewport canvas & transition-safe background |
-| **Card / Panel Surface** | `#0B0E17` | `#ECEEF2` | Telemetry cards, forms, modals, copilot drawer, vault cards |
-| **Elevated / Input** | `#111624` / `#06080E` | `#E3E6EC` / `#FFFFFF` | Inputs, dropzones, table headers (`#0F1422`), hover states |
-| **Hairline Borders** | `#1C2438` | `#C0C0C0` | Crisp structural dividers, badges, QR frames |
-| **Primary Accent** | `#D4FF24` (Volt) / `#60A5FA` (Cobalt) | `#1558C9` (Electric Cobalt) | Primary actions, active filters, focus rings, key badges |
+| **Canvas Background** | `#08090B` | `#FFFFFF` | Zero-flash Midnight Black canvas & transition-safe background |
+| **Card / Panel Surface** | `#0E1016` | `#ECEEF2` | Telemetry cards, forms, modals, copilot drawer, vault cards |
+| **Elevated / Input** | `#141720` / `#0A0C11` | `#E3E6EC` / `#FFFFFF` | Inputs, dropzones, table headers, hover states |
+| **Primary Text** | `#FFFFFF` | `#111827` | Pure White primary typography & crisp table data |
+| **Primary / Secondary Accent** | `#A000A8` (Magenta Violet) · `#1558C9` (Cobalt Blue) | `#1558C9` (Cobalt Blue) · `#A000A8` (Magenta Violet) | Active badges, focus rings, gradients & secondary highlights |
 | **Semantic Status** | `#10B981` · `#F59E0B` · `#EF4444` · `#38BDF8` | `#059669` · `#D97706` · `#DC2626` · `#1558C9` | Paid/Success, Pending, Cancelled (`.badge-danger-solid`), Info |
 | **Typography** | `Plus Jakarta Sans` · `Inter` · `IBM Plex Mono` | `Plus Jakarta Sans` · `Inter` · `IBM Plex Mono` | Display headers, clinical UI copy, `tabular-nums` currency/IDs |
 
@@ -117,16 +117,16 @@ Every Admin and Staff workspace shares a unified token-driven design system ([`t
 ### 8. Global Rate-Limited AI Clinical Copilot
 > **Limiter:** [`ai_limiter.py`](backend/app/core/ai_limiter.py) · **Router:** [`copilot_router.py`](backend/app/routers/copilot_router.py) · **UI:** [`copilot.js`](frontend/assets/js/copilot.js)
 
-- Redis Lua sliding-window ceiling (`100 req / 60s`), bounded FIFO queue (`AI_MAX_QUEUE_SIZE=500`), fail-closed `503` on Redis outage, and multi-provider failover (**Groq**, **NVIDIA**, **OpenAI**) with [`copilot_retriever.py`](backend/app/services/copilot_retriever.py).
+- Redis Lua sliding-window ceiling (`100 req / 60s` global + per-user rolling cap), bounded FIFO queue (`AI_MAX_QUEUE_SIZE=500`), fail-closed `503` on Redis outage, role-scoped read-only data grounding (Admin vs Staff `own`/`all`), prompt-injection & SQLi isolation, and multi-provider failover (**Groq**, **NVIDIA**, **OpenAI**) with [`copilot_retriever.py`](backend/app/services/copilot_retriever.py).
 
 ---
 
 ### 9. Enterprise Security, Complete PostgreSQL RLS & Audit Observability
 > **Pages:** [`admin/sessions.html`](frontend/admin/sessions.html) · [`admin/audit-log.html`](frontend/admin/audit-log.html) · [`profile.html`](frontend/profile.html) · [`index.html`](frontend/index.html)
 
-- **Authentication & CSRF:** `HttpOnly`, `SameSite` JWT cookies + double-submit `X-CSRF-Token`, **Argon2id + `PASSWORD_PEPPER`**, fresh-DB verification on password/vault/wipe endpoints, instant session revocation across PostgreSQL + Redis + L1 caches, and trusted-proxy rate limiting.
+- **Authentication, Step-Up Vault & CSRF:** `HttpOnly`, `SameSite` JWT cookies + double-submit `X-CSRF-Token`, **Argon2id + `PASSWORD_PEPPER`**, session-bound `X-Vault-Unlock-Token` step-up verification across all Vault endpoints, scoped OTP guards, instant session revocation across PostgreSQL + Redis + L1 caches, and trusted-proxy rate limiting.
 - **Complete 39-Table PostgreSQL RLS (`n5d6e7f8a9b0`):** Every public table enforces `ROW LEVEL SECURITY` with non-permissive backend policies bound via `app.current_user_id`, `app.current_role`, `app.current_view_scope`, and `app_is_trusted_backend()`.
-- **Tamper-Evident Audit Outbox & Security Hardening:** Transactional `audit_outbox` + hash-chained `audit_logs`, lease-fenced `SKIP LOCKED` [`background_jobs.py`](backend/app/services/background_jobs.py), per-request CSP nonces ([`main.py`](backend/app/main.py)), `nosniff`/`DENY` headers, secret/PII log redaction ([`log_filter.py`](backend/app/core/log_filter.py)), and `pip-audit` verified clean dependencies.
+- **Tamper-Evident Audit Outbox & Security Hardening:** Transactional `audit_outbox` + hash-chained `audit_logs`, lease-fenced `SKIP LOCKED` [`background_jobs.py`](backend/app/services/background_jobs.py), bounded PDF decompression bomb protection, per-request CSP nonces ([`main.py`](backend/app/main.py)), `nosniff`/`DENY` headers, and secret/PII log redaction ([`log_filter.py`](backend/app/core/log_filter.py)).
 
 ---
 
@@ -163,7 +163,7 @@ Copy [`.env.example`](.env.example) to `.env` in the repository root ([`config.p
 |---|---|---|
 | **Database & Pool** | `DATABASE_URL`, `DB_PROVIDER`, `DB_POOLER_MODE`, `DB_SSL_MODE`, `DB_POOL_SIZE`, `DB_STATEMENT_TIMEOUT_MS` | PostgreSQL 16 + pooler/TLS tuning (`local` / `supabase` / `aiven` / `render`) |
 | **Redis & AI Limiter** | `REDIS_URL`, `REDIS_ENABLED`, `AI_GLOBAL_LIMIT_PER_WINDOW` (`100`), `AI_GLOBAL_WINDOW_SECONDS` (`60`), `AI_MAX_QUEUE_SIZE` (`500`) | Scale caching, rate limiters & distributed worker locks |
-| **Crypto Peppers** | `JWT_SECRET_KEY`, `PASSWORD_PEPPER`, `AADHAAR_PEPPER` | Distinct >= 32-char high-entropy secrets enforced in production |
+| **Crypto Peppers & Keys** | `JWT_SECRET_KEY`, `PASSWORD_PEPPER`, `AADHAAR_PEPPER`, `CORP_VAULT_KEY` | Distinct >= 32-char high-entropy secrets + Fernet key enforced in production |
 | **Cashfree UPI QR** | `CASHFREE_ENV` (`sandbox` \| `production`), `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_API_VERSION` (`2025-01-01`), `ORPHAN_PAYMENT_AUTO_REFUND_HOURS` (`36`) | Backend-only Cashfree PG v3 credentials + scheduled 36h orphan & verified overpayment auto-refund sweep |
 | **LLM Providers** | `LLM_PROVIDER`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `OPENAI_API_KEY` | Primary + automatic fallback LLM routing for Clinical Copilot |
 | **WhatsApp & Mail** | `WHATSAPP_ENABLED`, `WHATSAPP_SERVICE_URL`, `WHATSAPP_SERVICE_TOKEN`, `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME` | Admin QR-paired Baileys service token (>= 16 chars) + Brevo email alerts & reports |
@@ -174,7 +174,7 @@ Copy [`.env.example`](.env.example) to `.env` in the repository root ([`config.p
 ## 💳 Cashfree Gateway & Webhook Setup
 
 1. **Webhook Configuration (Cashfree Dashboard → Developers → Webhooks):**
-   - Endpoint: `https://<your-public-domain>/api/webhooks/cashfree` (API version `2025-01-01`).
+   - Endpoint: `https://pathalab-management-software.onrender.com/api/webhooks/cashfree` (API version `2025-01-01`).
    - Events: `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_USER_DROPPED_WEBHOOK`, `ORDER_EXPIRED_WEBHOOK`, `REFUND_STATUS_WEBHOOK`, `PAYMENT_LINK_EVENT`.
 2. **Backend Payment Endpoints ([`payment_router.py`](backend/app/routers/payment_router.py)):**
    - `POST /api/payments/cashfree/order` — Server-calculates amount, acquires per-draft lock, reuses active unpaid `PaymentAttempt`, or supersedes changed-amount orders.

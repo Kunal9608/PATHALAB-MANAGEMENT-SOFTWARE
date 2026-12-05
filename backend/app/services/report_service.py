@@ -138,7 +138,10 @@ def upload_report(db: Session, patient_id: uuid.UUID, file_bytes: bytes,
         db.add(report)
         db.flush()
 
-        target_status = PatientStatusEnum.partial_release if partial_release else PatientStatusEnum.report_ready
+        if partial_release and patient.status == PatientStatusEnum.report_ready:
+            target_status = PatientStatusEnum.report_ready
+        else:
+            target_status = PatientStatusEnum.partial_release if partial_release else PatientStatusEnum.report_ready
         patient_repo.update_patient(db, patient_id, status=target_status)
 
         from backend.app.models.patient_status_history import PatientStatusHistory
@@ -255,7 +258,7 @@ def verify_report(db: Session, report_id: uuid.UUID, short_hash: Optional[str] =
         return {"verified": False, "message": "Invalid verification token — authenticity cannot be confirmed"}
 
     from backend.app.core.lab_settings import get_effective_lab_settings
-    lab_name = get_effective_lab_settings().get("lab_name") or "Akriti Diagnostics Center"
+    lab_name = get_effective_lab_settings().get("lab_name") or "PATHLAB"
     return {
         "verified": True,
         "report_version": report.version,
@@ -297,12 +300,19 @@ def generate_and_save_structured_report(db: Session, patient_id: uuid.UUID, uplo
             continue
 
         results = results_by_test.get(test_obj.id, [])
+        if not results:
+            continue
 
         params_list = []
+        fallback_notes = []
         for r in results:
             param = r.parameter
             if not param:
                 continue
+            if getattr(r, "interpretation_note", None):
+                n_txt = str(r.interpretation_note).strip()
+                if n_txt and n_txt not in fallback_notes:
+                    fallback_notes.append(n_txt)
             ref_str = param.reference_text
             if not ref_str and param.reference_low is not None and param.reference_high is not None:
                 ref_str = f"{param.reference_low} - {param.reference_high}"
@@ -315,10 +325,13 @@ def generate_and_save_structured_report(db: Session, patient_id: uuid.UUID, uplo
                 "display_order": param.display_order
             })
 
+        if not params_list:
+            continue
         params_list.sort(key=lambda x: x["display_order"])
+        note_text = (test_notes_map.get(str(test_obj.id)) or "").strip() or " | ".join(fallback_notes)
         booked_tests_data.append({
             "test_name": test_obj.name,
-            "interpretation_note": test_notes_map.get(str(test_obj.id), ""),
+            "interpretation_note": note_text,
             "parameters": params_list
         })
 
@@ -365,6 +378,9 @@ def generate_patient_report_pdf_bytes(db: Session, patient_id: uuid.UUID, letter
     for r in all_results:
         results_by_test[r.test_id].append(r)
 
+    latest_rep = next((r for r in (patient.reports or []) if getattr(r, "is_latest", False)), None)
+    ver_hash = (latest_rep.verification_hash or "") if latest_rep else ""
+
     booked_tests_data = []
     for pt in (patient.patient_tests or []):
         test_obj = pt.test
@@ -372,11 +388,18 @@ def generate_patient_report_pdf_bytes(db: Session, patient_id: uuid.UUID, letter
             continue
 
         results = results_by_test.get(test_obj.id, [])
+        if not results:
+            continue
         params_list = []
+        notes_list = []
         for r in results:
             param = r.parameter
             if not param:
                 continue
+            if getattr(r, "interpretation_note", None):
+                n_txt = str(r.interpretation_note).strip()
+                if n_txt and n_txt not in notes_list:
+                    notes_list.append(n_txt)
             ref_str = param.reference_text
             if not ref_str and param.reference_low is not None and param.reference_high is not None:
                 ref_str = f"{param.reference_low} - {param.reference_high}"
@@ -389,12 +412,19 @@ def generate_patient_report_pdf_bytes(db: Session, patient_id: uuid.UUID, letter
                 "display_order": param.display_order
             })
 
+        if not params_list:
+            continue
         params_list.sort(key=lambda x: x["display_order"])
         booked_tests_data.append({
             "test_name": test_obj.name,
-            "interpretation_note": "",
+            "interpretation_note": " | ".join(notes_list),
             "parameters": params_list
         })
 
-    return generate_structured_report_pdf(patient, booked_tests_data, letterhead_mode=letterhead_mode)
+    return generate_structured_report_pdf(
+        patient,
+        booked_tests_data,
+        verification_hash=ver_hash,
+        letterhead_mode=letterhead_mode,
+    )
 

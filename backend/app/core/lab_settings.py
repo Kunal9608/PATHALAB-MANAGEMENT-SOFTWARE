@@ -27,23 +27,36 @@ _MEM_LOADED_AT: float = 0.0
 
 def _build_effective_snapshot(overlay: dict) -> dict:
     notif_mod = sys.modules.get("backend.app.services.notification_service")
-    if notif_mod is not None:
+    if "email_notifications_enabled" in overlay and overlay["email_notifications_enabled"] is not None:
+        email_enabled = bool(overlay["email_notifications_enabled"])
+        if notif_mod is not None:
+            notif_mod.EMAIL_NOTIFICATIONS_ENABLED = email_enabled
+    elif notif_mod is not None:
         email_enabled = bool(getattr(notif_mod, "EMAIL_NOTIFICATIONS_ENABLED", True))
     else:
         email_enabled = True
 
+    def _coerce_text(val, default: str = "") -> str:
+        if val is None:
+            return default
+        if isinstance(val, str):
+            return val.strip()
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return str(val).strip()
+        return default
+
     gstin_val = overlay["lab_gstin"] if "lab_gstin" in overlay else settings.LAB_GSTIN
 
     return {
-        "lab_name": (overlay.get("lab_name") or settings.LAB_NAME or "AKRITI DIAGNOSTICS CENTER").strip(),
-        "lab_upi_vpa": (overlay.get("lab_upi_vpa") or settings.LAB_UPI_VPA or "").strip(),
-        "lab_phone": (overlay.get("lab_phone") or settings.LAB_PHONE or "").strip(),
-        "lab_address": (overlay.get("lab_address") or settings.LAB_ADDRESS or "").strip(),
-        "lab_gstin": (gstin_val or "").strip(),
-        "report_footer": (overlay.get("report_footer") or "").strip(),
-        "email_notifications_enabled": email_enabled,
+        "lab_name": _coerce_text(overlay.get("lab_name")) or _coerce_text(settings.LAB_NAME, "PATHLAB"),
+        "lab_upi_vpa": _coerce_text(overlay.get("lab_upi_vpa")) or _coerce_text(settings.LAB_UPI_VPA, ""),
+        "lab_phone": _coerce_text(overlay.get("lab_phone")) or _coerce_text(settings.LAB_PHONE, ""),
+        "lab_address": _coerce_text(overlay.get("lab_address")) or _coerce_text(settings.LAB_ADDRESS, ""),
+        "lab_gstin": _coerce_text(gstin_val, "") if "lab_gstin" in overlay else _coerce_text(settings.LAB_GSTIN, ""),
+        "report_footer": _coerce_text(overlay.get("report_footer"), ""),
+        "email_notifications_enabled": bool(email_enabled),
         "recaptcha_site_key": settings.RECAPTCHA_SITE_KEY,
-        "recaptcha_enabled": settings.ENABLE_RECAPTCHA,
+        "recaptcha_enabled": bool(settings.ENABLE_RECAPTCHA),
     }
 
 
@@ -142,17 +155,30 @@ def save_persisted_lab_settings(data: dict) -> None:
         pass
 
     try:
+        import os
+
         _LAB_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _LAB_SETTINGS_FILE.write_text(json.dumps(clean_data, indent=2), encoding="utf-8")
+        tmp_file = _LAB_SETTINGS_FILE.with_name(f".{_LAB_SETTINGS_FILE.name}.{os.getpid()}.tmp")
+        tmp_file.write_text(json.dumps(clean_data, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp_file, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_file, _LAB_SETTINGS_FILE)
     except Exception as e:
         logger.warning(f"Failed to persist lab settings to disk: {e}")
 
 
 def get_effective_lab_settings() -> dict:
     """Return effective settings merging environment defaults with persisted overrides in O(1)."""
-    _, snapshot = _get_cached_or_refresh()
+    overlay, snapshot = _get_cached_or_refresh()
     notif_mod = sys.modules.get("backend.app.services.notification_service")
-    if notif_mod is not None:
+    if "email_notifications_enabled" in overlay and overlay["email_notifications_enabled"] is not None:
+        eff = bool(overlay["email_notifications_enabled"])
+        snapshot["email_notifications_enabled"] = eff
+        if notif_mod is not None:
+            notif_mod.EMAIL_NOTIFICATIONS_ENABLED = eff
+    elif notif_mod is not None:
         snapshot["email_notifications_enabled"] = bool(
             getattr(notif_mod, "EMAIL_NOTIFICATIONS_ENABLED", True)
         )

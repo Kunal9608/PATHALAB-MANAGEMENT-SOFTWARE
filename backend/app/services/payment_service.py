@@ -64,12 +64,44 @@ RESERVING_SESSION_SENTINEL = "__RESERVING__"
 _WHATSAPP_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="akriti-wa")
 
 
+def _build_wa_job_idempotency_key(event_type: str, target: str, context: Dict[str, Any]) -> str:
+    pcode = str(context.get("patient_code") or "")
+    if event_type == "payment_receipt":
+        txn_key = context.get("cf_payment_id") or context.get("cashfree_order_id") or uuid.uuid4().hex[:8]
+        return f"notify_wa:pay_rcpt:{pcode}:{txn_key}:{target}"[:120]
+    if event_type == "refund_update":
+        ref_key = f"{context.get('refund_id') or context.get('cashfree_order_id') or uuid.uuid4().hex[:8]}:{context.get('refund_status') or 'PENDING'}"
+        return f"notify_wa:refund:{pcode}:{ref_key}:{target}"[:120]
+    if event_type == "corporate_refund_update":
+        ref_key = f"{context.get('link_id') or context.get('refund_id') or uuid.uuid4().hex[:8]}:{context.get('refund_status') or 'PENDING'}"
+        return f"notify_wa:corp_refund:{ref_key}:{target}"[:120]
+    return f"notify_wa:{event_type}:{pcode}:{uuid.uuid4().hex[:8]}:{target}"[:120]
+
+
 def _queue_whatsapp_event(db: Session, event_type: str, mobile: Optional[str], context: Dict[str, Any]) -> None:
     clean_mobile = "".join(filter(str.isdigit, str(mobile or "")))
-    if not clean_mobile:
+    target = clean_mobile or (str(context.get("email") or "").strip() if "@" in str(context.get("email") or "") else "")
+    if not target:
         return
-    queue = db.info.setdefault("_pending_whatsapp_events", [])
-    queue.append((event_type, clean_mobile, context))
+    try:
+        from backend.app.services.background_jobs import enqueue_job
+        with db.begin_nested():
+            enqueue_job(
+                db,
+                "notify_generic",
+                {
+                    "event_type": event_type,
+                    "recipient": target,
+                    "context": dict(context or {}),
+                },
+                idempotency_key=_build_wa_job_idempotency_key(event_type, target, context),
+            )
+        db.info["_wake_jobs_worker"] = True
+        db.info["_has_durable_wa_jobs"] = True
+    except Exception as exc:
+        logger.debug("Durable WhatsApp job enqueue fallback to in-process executor (%s): %s", event_type, exc)
+        queue = db.info.setdefault("_pending_whatsapp_events", [])
+        queue.append((event_type, target, context))
 
 
 def _dispatch_whatsapp_events_list(evt_list: List[tuple]) -> None:
@@ -84,10 +116,13 @@ def _dispatch_whatsapp_events_list(evt_list: List[tuple]) -> None:
 
 
 def _flush_whatsapp_events(db: Session) -> List[tuple]:
-    if db.info.pop("_wake_jobs_worker", False):
+    has_durable = db.info.pop("_has_durable_wa_jobs", False)
+    if db.info.pop("_wake_jobs_worker", False) or has_durable:
         try:
-            from backend.app.services.background_jobs import notify_jobs_worker
-            notify_jobs_worker()
+            from backend.app.services import background_jobs
+            background_jobs.notify_jobs_worker()
+            if not any(t.is_alive() for t in getattr(background_jobs, "_worker_threads", [])):
+                _WHATSAPP_EXECUTOR.submit(background_jobs.process_pending_jobs, 10)
         except Exception:
             pass
     events = db.info.pop("_pending_whatsapp_events", [])
@@ -303,8 +338,8 @@ def _queue_refund_whatsapp(
     patient_name = (patient.name if patient else None) or meta.get("patient_name") or meta.get("name") or "Patient"
     patient_code = (patient.patient_code if patient else None) or attempt.invoice_ref or "N/A"
     target = clean_mobile or patient_email
-    queue = db.info.setdefault("_pending_whatsapp_events", [])
-    queue.append((
+    _queue_whatsapp_event(
+        db,
         "refund_update",
         target,
         {
@@ -320,7 +355,7 @@ def _queue_refund_whatsapp(
             "bank_reference": attempt.bank_reference,
             "refund_reason": reason or attempt.refund_reason,
         },
-    ))
+    )
 
 
 def _enqueue_auto_refund_admin_alert_if_applicable(
@@ -881,7 +916,7 @@ def _apply_reconcile_snapshot_locked(
                 if (attempt.refund_id and r.get("refund_id") == attempt.refund_id)
                 or (attempt.cf_refund_id and str(r.get("cf_refund_id") or "") == str(attempt.cf_refund_id))
             ),
-            refunds[0] if refunds else None,
+            refunds[0] if (refunds and not attempt.refund_id and not attempt.cf_refund_id) else None,
         )
         if matched:
             r_status = str(matched.get("refund_status") or "").upper()
@@ -1957,8 +1992,38 @@ def _finalize_patient_refund_phase3(
         raise HTTPException(status_code=404, detail="Payment record not found")
 
     attempt.cf_refund_id = str(gw_ref.get("cf_refund_id") or "") or None
-    gw_ref_status = str(gw_ref.get("refund_status") or "PENDING").upper()
-    attempt.refund_status = gw_ref_status
+    gw_ref_status = str(gw_ref.get("refund_status") or "PENDING").upper() or "PENDING"
+
+    if gw_ref_status in ("FAILED", "CANCELLED"):
+        if attempt.status == "REFUNDED":
+            db.commit()
+            return _to_response(attempt, reused=True)
+        if attempt.status != "REFUND_PENDING":
+            db.commit()
+            return _to_response(attempt, reused=True)
+        attempt.refund_status = gw_ref_status
+        transition_payment_status(attempt, "SUCCESS")
+        audit_service.log(
+            db,
+            "payment.refund_failed",
+            actor_user_id=current_admin.id,
+            entity_type="payment_attempt",
+            entity_id=attempt.id,
+            after={
+                "order_id": attempt.cashfree_order_id,
+                "refund_id": attempt.refund_id,
+                "refund_amount": str(attempt.refund_amount),
+                "refund_status": gw_ref_status,
+                "reason": payload.refund_reason,
+            },
+        )
+        _queue_refund_whatsapp(db, attempt, gw_ref_status, reason=payload.refund_reason)
+        db.commit()
+        _flush_whatsapp_events(db)
+        return _to_response(attempt, reused=True)
+
+    if not (attempt.status == "REFUNDED" and str(attempt.refund_status or "").upper() == "SUCCESS" and gw_ref_status != "SUCCESS"):
+        attempt.refund_status = gw_ref_status
     if gw_ref_status == "SUCCESS" and attempt.status in ("SUCCESS", "REFUND_PENDING"):
         transition_payment_status(attempt, "REFUNDED")
 
@@ -2166,9 +2231,15 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
         raise HTTPException(status_code=503, detail="Temporary database error recording webhook")
 
     if event_type == "PAYMENT_LINK_EVENT":
-        from backend.app.services import corporate_payment_link_service
+        from backend.app.services import corporate_payment_link_service, corporate_email_service
         try:
-            corp_res = corporate_payment_link_service.process_corporate_link_webhook_event(db, payload)
+            corp_res = corporate_payment_link_service.process_corporate_link_webhook_event(
+                db, payload, auto_commit=False
+            )
+            if wh_event:
+                wh_event.processing_status = corp_res.get("status", "processed")
+                wh_event.processed_at = datetime.now(timezone.utc)
+            db.commit()
         except Exception as exc:
             db.rollback()
             try:
@@ -2179,12 +2250,8 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
             except Exception:
                 db.rollback()
             raise HTTPException(status_code=503, detail="Temporary error processing corporate payment webhook") from exc
-        if wh_event:
-            wh_event = db.query(PaymentWebhookEvent).filter(PaymentWebhookEvent.event_key == event_key).first()
-            if wh_event:
-                wh_event.processing_status = corp_res.get("status", "processed")
-                wh_event.processed_at = datetime.now(timezone.utc)
-                db.commit()
+        if not db.info.get("_defer_notifications"):
+            corporate_email_service.flush_all_corporate_emails(db)
         return corp_res
 
     # Peek patient_id/draft_id first so locks always acquire in canonical Patient -> Draft -> PaymentAttempt order
@@ -2235,11 +2302,17 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
                 corp_clauses.append(CorporatePaymentLink.cf_refund_id == cf_refund_id_wh)
             if link_id_wh:
                 corp_clauses.append(CorporatePaymentLink.link_id == link_id_wh)
-            corp_link = (
-                db.query(CorporatePaymentLink)
+            corp_link_ref = (
+                db.query(CorporatePaymentLink.id)
                 .filter(or_(*corp_clauses))
-                .with_for_update()
                 .first()
+            )
+            corp_link = (
+                corporate_payment_link_service._lock_invoice_then_link(
+                    db, link_record_id=corp_link_ref.id
+                )
+                if corp_link_ref
+                else None
             )
             if corp_link:
                 r_status = str(refund.get("refund_status") or "").upper()
@@ -2275,6 +2348,12 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
 
     now = datetime.now(timezone.utc)
     if event_type == "PAYMENT_SUCCESS_WEBHOOK":
+        if attempt.status in ("REFUND_PENDING", "REFUNDED"):
+            if wh_event:
+                wh_event.processing_status = "ignored_refund_state"
+                wh_event.processed_at = now
+            db.commit()
+            return {"status": "ignored_refund_state", "order_id": order_id, "payment_status": attempt.status}
         raw_paid_time = payment.get("payment_time") or event_time
         paid_dt = now
         if raw_paid_time:
@@ -2282,13 +2361,20 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
                 paid_dt = datetime.fromisoformat(str(raw_paid_time).replace("Z", "+00:00"))
             except ValueError:
                 paid_dt = now
+        raw_paid_amt = (
+            payment.get("payment_amount")
+            if payment.get("payment_amount") is not None
+            else order.get("order_amount")
+        )
+        paid_amt_val = _q2(raw_paid_amt) if raw_paid_amt is not None else Decimal("0.00")
+        raw_paid_curr = str(payment.get("payment_currency") or order.get("order_currency") or "").strip() or None
         _mark_attempt_success(
             db,
             attempt,
             cf_payment_id=cf_payment_id,
             bank_reference=str(payment.get("bank_reference") or "") or None,
-            paid_amount=_q2(order.get("order_amount") or payment.get("payment_amount") or attempt.amount),
-            paid_currency=str(order.get("order_currency") or payment.get("payment_currency") or attempt.currency),
+            paid_amount=paid_amt_val,
+            paid_currency=raw_paid_curr,
             paid_at=paid_dt,
             actor_user_id=attempt.cashier_user_id,
             source="webhook",
@@ -2316,8 +2402,22 @@ def process_cashfree_webhook(db: Session, headers: Dict[str, str], raw_body: byt
     elif event_type == "REFUND_STATUS_WEBHOOK":
         r_status = str(refund.get("refund_status") or "").upper()
         r_arn = str(refund.get("refund_arn") or refund.get("bank_reference") or "").strip() or None
-        attempt.refund_status = r_status or attempt.refund_status
+        if not (attempt.status == "REFUNDED" and str(attempt.refund_status or "").upper() == "SUCCESS"):
+            attempt.refund_status = r_status or attempt.refund_status
+        if refund_id_wh and not attempt.refund_id:
+            attempt.refund_id = refund_id_wh[:64]
         attempt.cf_refund_id = str(refund.get("cf_refund_id") or attempt.cf_refund_id or "") or None
+        raw_ref_amt = refund.get("refund_amount")
+        if raw_ref_amt is not None and attempt.refund_amount is None:
+            try:
+                parsed_ref_amt = _q2(raw_ref_amt)
+                if parsed_ref_amt > Decimal("0.00"):
+                    attempt.refund_amount = parsed_ref_amt
+            except Exception:
+                pass
+        raw_ref_note = str(refund.get("refund_note") or "").strip()
+        if raw_ref_note and not attempt.refund_reason:
+            attempt.refund_reason = raw_ref_note[:255]
         if r_arn and not attempt.bank_reference:
             attempt.bank_reference = r_arn[:64]
         if r_status == "SUCCESS" and attempt.status in ("SUCCESS", "REFUND_PENDING", "REQUIRES_REVIEW"):
@@ -2361,7 +2461,8 @@ def _compute_patient_balances(patient: Patient) -> tuple[Decimal, Decimal, Decim
     discount = _q2(patient.discount_amount or 0)
     net_payable = max(Decimal("0.00"), _q2(total - discount))
     paid = _q2(patient.amount_paid or 0)
-    due = max(Decimal("0.00"), _q2(net_payable - paid))
+    status_val = getattr(patient.status, "value", patient.status)
+    due = Decimal("0.00") if status_val == "cancelled" else max(Decimal("0.00"), _q2(net_payable - paid))
     return total, discount, net_payable, paid, due
 
 
@@ -2381,6 +2482,8 @@ def _prepare_patient_due_phase1(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    if getattr(patient.status, "value", patient.status) == "cancelled":
+        raise HTTPException(status_code=409, detail="Cancelled patients cannot accept due payments.")
 
     clinic_id = resolve_clinic_id(current_user)
     total, discount, net_payable, paid, due = _compute_patient_balances(patient)
@@ -2942,6 +3045,8 @@ def settle_patient_due(
     if not patient:
         raise HTTPException(status_code=404, detail="Patient not found")
     check_patient_access(current_user, patient)
+    if getattr(patient.status, "value", patient.status) == "cancelled":
+        raise HTTPException(status_code=409, detail="Cancelled patients cannot settle dues.")
 
     clinic_id = resolve_clinic_id(current_user)
     total, discount, net_payable, paid, due = _compute_patient_balances(patient)
@@ -2960,8 +3065,13 @@ def settle_patient_due(
                 .with_for_update()
                 .first()
             )
-            if not attempt or (attempt.patient_id and attempt.patient_id != patient.id):
+            if (
+                not attempt
+                or attempt.patient_id != patient.id
+                or not str(attempt.registration_draft_id or "").startswith(f"due_{patient.id}")
+            ):
                 raise HTTPException(status_code=404, detail="Matching UPI payment attempt not found for this patient.")
+            _authorize_attempt_access(attempt, current_user, db=db)
         else:
             attempt = (
                 db.query(PaymentAttempt)
@@ -3020,14 +3130,20 @@ def settle_patient_due(
                 detail="Cashfree has not confirmed UPI payment yet. Please ask the patient to finish paying or verify QR status.",
             )
 
+        was_already_applied = dict(attempt.registration_payload or {}).get("due_applied") is True
         _apply_due_credit_locked(db, attempt, actor_user_id=current_user.id, source="settle_endpoint")
         db.commit()
         _flush_whatsapp_events(db)
         db.refresh(patient)
         total, discount, net_payable, paid, due = _compute_patient_balances(patient)
+        if not was_already_applied and due > Decimal("0.00") and dict(attempt.registration_payload or {}).get("due_applied") is not True:
+            raise HTTPException(
+                status_code=409,
+                detail="Verified UPI payment could not be applied to patient dues. Please contact administrator.",
+            )
         return PatientDueSettleResponse(
             settled=True,
-            already_settled=False,
+            already_settled=was_already_applied,
             patient_id=patient.id,
             patient_code=patient.patient_code,
             total_amount=total,
@@ -3302,21 +3418,22 @@ def _apply_admin_payment_filters(
 
     search = (q or "").strip()
     if search:
-        pat = f"%{search}%"
+        esc_search = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pat = f"%{esc_search}%"
         query = query.filter(
             or_(
-                PaymentAttempt.cashfree_order_id.ilike(pat),
-                PaymentAttempt.cf_payment_id.ilike(pat),
-                PaymentAttempt.bank_reference.ilike(pat),
-                PaymentAttempt.invoice_ref.ilike(pat),
-                PaymentAttempt.registration_draft_id.ilike(pat),
-                PaymentAttempt.refund_id.ilike(pat),
-                PaymentAttempt.cf_refund_id.ilike(pat),
-                Patient.name.ilike(pat),
-                Patient.patient_code.ilike(pat),
-                Patient.mobile.ilike(pat),
-                PaymentAttempt.registration_payload["name"].astext.ilike(pat),
-                PaymentAttempt.registration_payload["mobile"].astext.ilike(pat),
+                PaymentAttempt.cashfree_order_id.ilike(pat, escape="\\"),
+                PaymentAttempt.cf_payment_id.ilike(pat, escape="\\"),
+                PaymentAttempt.bank_reference.ilike(pat, escape="\\"),
+                PaymentAttempt.invoice_ref.ilike(pat, escape="\\"),
+                PaymentAttempt.registration_draft_id.ilike(pat, escape="\\"),
+                PaymentAttempt.refund_id.ilike(pat, escape="\\"),
+                PaymentAttempt.cf_refund_id.ilike(pat, escape="\\"),
+                Patient.name.ilike(pat, escape="\\"),
+                Patient.patient_code.ilike(pat, escape="\\"),
+                Patient.mobile.ilike(pat, escape="\\"),
+                PaymentAttempt.registration_payload["name"].astext.ilike(pat, escape="\\"),
+                PaymentAttempt.registration_payload["mobile"].astext.ilike(pat, escape="\\"),
             )
         )
     return query
@@ -3557,6 +3674,7 @@ def reconcile_stale_patient_payments_batch(limit: int = 100) -> tuple[int, bool]
     now = datetime.now(timezone.utc)
     stale_cutoff = now - timedelta(seconds=20)
     with SessionLocal() as db:
+        initiating_cutoff = now - timedelta(seconds=30)
         refund_targets = (
             db.query(
                 PaymentAttempt.id,
@@ -3569,6 +3687,11 @@ def reconcile_stale_patient_payments_batch(limit: int = 100) -> tuple[int, bool]
             .filter(
                 PaymentAttempt.status == "REFUND_PENDING",
                 PaymentAttempt.cashfree_order_id.isnot(None),
+                or_(
+                    PaymentAttempt.refund_status != "INITIATING",
+                    PaymentAttempt.refund_status.is_(None),
+                    func.coalesce(PaymentAttempt.updated_at, PaymentAttempt.created_at) <= initiating_cutoff,
+                ),
             )
             .order_by(func.coalesce(PaymentAttempt.last_verified_at, PaymentAttempt.created_at).asc())
             .limit(max(1, min(limit, 100)))
@@ -3810,9 +3933,21 @@ def _link_if_patient_already_exists_locked(
 
     att_str = str(attempt.id)
     draft_str = (attempt.registration_draft_id or "").strip()
+    _cached_cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+    _match_clauses = [
+        CachedPatientRegistration.idempotency_key == f"paid-unsaved-{att_str}",
+        CachedPatientRegistration.created_at >= _cached_cutoff,
+    ]
+    if draft_str:
+        _match_clauses.append(CachedPatientRegistration.temp_ref_id == draft_str)
     cached_rows = (
         db.query(CachedPatientRegistration)
-        .filter(CachedPatientRegistration.status.in_(("SUCCESS", "SYNCING")))
+        .filter(
+            CachedPatientRegistration.status.in_(("SUCCESS", "SYNCING")),
+            or_(*_match_clauses),
+        )
+        .order_by(CachedPatientRegistration.created_at.desc())
+        .limit(500)
         .all()
     )
     for rec in cached_rows:
@@ -3919,9 +4054,21 @@ def _claim_orphan_auto_refund_phase1(
     att_str = str(attempt.id)
     draft_str = (attempt.registration_draft_id or "").strip()
     if not reg_meta.get("mobile") or not reg_meta.get("patient_name"):
+        _cached_cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        _match_clauses = [
+            CachedPatientRegistration.idempotency_key == f"paid-unsaved-{att_str}",
+            CachedPatientRegistration.created_at >= _cached_cutoff,
+        ]
+        if draft_str:
+            _match_clauses.append(CachedPatientRegistration.temp_ref_id == draft_str)
         cached_rows = (
             db.query(CachedPatientRegistration)
-            .filter(CachedPatientRegistration.status.in_(("FAILED", "PENDING", "SYNCING", "REFUNDED")))
+            .filter(
+                CachedPatientRegistration.status.in_(("FAILED", "PENDING", "SYNCING", "REFUNDED")),
+                or_(*_match_clauses),
+            )
+            .order_by(CachedPatientRegistration.created_at.desc())
+            .limit(500)
             .all()
         )
         for rec in cached_rows:
@@ -4065,9 +4212,21 @@ def _finalize_orphan_auto_refund_phase3(
     if final_state in ("initiated", "refunded") and not is_overpayment_refund:
         att_str = str(attempt.id)
         draft_str = (attempt.registration_draft_id or "").strip()
+        _cached_cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        _match_clauses = [
+            CachedPatientRegistration.idempotency_key == f"paid-unsaved-{att_str}",
+            CachedPatientRegistration.created_at >= _cached_cutoff,
+        ]
+        if draft_str:
+            _match_clauses.append(CachedPatientRegistration.temp_ref_id == draft_str)
         cached_candidates = (
             db.query(CachedPatientRegistration)
-            .filter(CachedPatientRegistration.status.in_(("FAILED", "PENDING")))
+            .filter(
+                CachedPatientRegistration.status.in_(("FAILED", "PENDING")),
+                or_(*_match_clauses),
+            )
+            .order_by(CachedPatientRegistration.created_at.desc())
+            .limit(500)
             .all()
         )
         for rec in cached_candidates:

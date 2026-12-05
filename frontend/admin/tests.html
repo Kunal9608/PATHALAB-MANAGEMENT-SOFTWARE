@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
 
-  <title>Tests — Akriti Diagnostics Center</title>
+  <title>Tests — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
@@ -559,9 +559,14 @@
   };
 
   window.seedStandardParameters = async function() {
-    if (!confirm("This will auto-populate parameters and reference ranges for all standard tests in the catalog. Continue?")) return;
+    const confirmed = await Modal.confirm(
+      'Seed Standard Catalog',
+      'This will auto-populate parameters and reference ranges for all standard tests in the catalog. Continue?',
+      { confirmText: 'Seed Catalog' }
+    );
+    if (!confirmed) return;
     try {
-      const btn = document.querySelector('button[onclick="seedStandardParameters()"]');
+      const btn = document.querySelector('button[data-test-action="seed-params"]');
       if (btn) btn.disabled = true;
       Toast.show('Auto-seeding standard test catalogs...', 'info');
       const res = await API.post('/api/v1/tests/seed-standard-catalog', {});
@@ -574,7 +579,7 @@
     } catch (e) {
       Toast.show('Failed to auto-seed standard catalog: ' + (e.message || e), 'error');
     } finally {
-      const btn = document.querySelector('button[onclick="seedStandardParameters()"]');
+      const btn = document.querySelector('button[data-test-action="seed-params"]');
       if (btn) btn.disabled = false;
     }
   };

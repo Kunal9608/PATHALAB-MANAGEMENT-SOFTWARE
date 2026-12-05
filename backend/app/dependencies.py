@@ -30,13 +30,24 @@ def _build_detached_user(data: dict) -> User:
     role_raw = data.get("role")
     scope_raw = data.get("view_scope")
     created_raw = data.get("created_at")
+    dob_raw = data.get("dob")
     created_dt = datetime.fromisoformat(created_raw) if created_raw else datetime.now(timezone.utc)
+    dob_dt = None
+    if dob_raw:
+        try:
+            dob_dt = datetime.fromisoformat(dob_raw).date()
+        except Exception:
+            dob_dt = None
     return User(
         id=uuid.UUID(str(data["id"])),
         role=RoleEnum(role_raw) if role_raw in ("admin", "staff") else role_raw,
         view_scope=ViewScopeEnum(scope_raw) if scope_raw in ("own", "all") else scope_raw,
         name=data.get("name") or "",
         email=data.get("email") or "",
+        mobile=data.get("mobile"),
+        dob=dob_dt,
+        aadhar_last4=data.get("aadhar_last4"),
+        face_registered=bool(data.get("face_registered", False)),
         staff_code=data.get("staff_code") or "",
         branch_id=uuid.UUID(str(data["branch_id"])) if data.get("branch_id") else None,
         is_active=True,
@@ -97,10 +108,18 @@ def _load_user_from_local_only(sid: str, expected_uid: str) -> Optional[User]:
 def _store_user_local_micro(sid: str, payload: dict, ttl_seconds: float) -> None:
     if ttl_seconds <= 0:
         return
+    now_mono = _time.monotonic()
     with _LOCAL_AUTH_CACHE_LOCK:
-        if len(_LOCAL_AUTH_CACHE) > 4096:
-            _LOCAL_AUTH_CACHE.clear()
-        _LOCAL_AUTH_CACHE[sid] = (_time.monotonic() + ttl_seconds, payload)
+        if len(_LOCAL_AUTH_CACHE) >= 4096:
+            expired = [k for k, (exp, _) in _LOCAL_AUTH_CACHE.items() if now_mono >= exp]
+            for k in expired:
+                _LOCAL_AUTH_CACHE.pop(k, None)
+            while len(_LOCAL_AUTH_CACHE) >= 4096:
+                try:
+                    _LOCAL_AUTH_CACHE.pop(next(iter(_LOCAL_AUTH_CACHE)))
+                except StopIteration:
+                    break
+        _LOCAL_AUTH_CACHE[sid] = (now_mono + ttl_seconds, payload)
 
 
 def _load_user_from_redis(sid: str, expected_uid: str) -> Optional[User]:
@@ -142,6 +161,10 @@ def _store_user_in_redis(sid: str, user: User) -> None:
             "view_scope": str(scope_val),
             "name": user.name or "",
             "email": user.email or "",
+            "mobile": getattr(user, "mobile", None),
+            "dob": user.dob.isoformat() if getattr(user, "dob", None) else None,
+            "aadhar_last4": getattr(user, "aadhar_last4", None),
+            "face_registered": bool(getattr(user, "face_registered", False)),
             "staff_code": getattr(user, "staff_code", "") or "",
             "branch_id": str(getattr(user, "branch_id")) if getattr(user, "branch_id", None) else None,
             "is_active": bool(user.is_active),
@@ -407,16 +430,15 @@ def get_client_ip(request: Request) -> str:
     forwarded = request.headers.get("X-Forwarded-For")
     if forwarded and _is_trusted(direct_ip):
         hops = [h.strip() for h in forwarded.split(",") if h.strip()]
-        # Walk right-to-left to find the first untrusted client IP appended by our edge proxy
+        # Walk right-to-left to find the first untrusted client IP appended by our edge proxy.
+        # If malformed or all hops are trusted internal CIDRs, never trust leftmost caller-supplied hops[0].
         for hop in reversed(hops):
             if not _is_trusted(hop):
                 try:
                     ipaddress.ip_address(hop)
                     return hop
                 except ValueError:
-                    break
-        if hops:
-            return hops[0]
+                    return direct_ip
 
     return direct_ip
 

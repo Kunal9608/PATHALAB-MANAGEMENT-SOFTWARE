@@ -52,7 +52,7 @@ if (typeof window.statusBadge === 'undefined') {
       'unknown_email':    ['badge-error',   'Unknown'],
     };
     const [cls, label] = map[status] || ['badge-neutral', status];
-    return `<span class="badge ${cls}">${label}</span>`;
+    return `<span class="badge ${escapeHtml(cls)}">${escapeHtml(label)}</span>`;
   };
 }
 
@@ -153,32 +153,34 @@ const Shell = (() => {
           display: flex;
           align-items: center;
           justify-content: center;
-          background: var(--color-bg, #030407);
+          background: var(--color-bg, #08090B);
           background-image: radial-gradient(circle at 50% 15%, rgba(21, 88, 201, 0.16) 0%, transparent 72%);
           z-index: 99999;
           font-family: var(--font-body, 'Inter', sans-serif);
           padding: 24px;
         }
         [data-theme="dark"] .access-denied-container {
-          background: #030407;
-          background-image: radial-gradient(circle at 50% 15%, rgba(21, 88, 201, 0.22) 0%, #030407 78%);
+          background: #08090B;
+          background-image:
+            radial-gradient(circle at 50% 12%, rgba(160, 0, 168, 0.22) 0%, transparent 55%),
+            radial-gradient(circle at 80% 85%, rgba(21, 88, 201, 0.18) 0%, #08090B 78%);
         }
         .access-denied-card {
-          background: var(--color-surface, #0B0E17);
-          border: 1px solid var(--color-border, #1C2438);
+          background: var(--color-surface, #10131A);
+          border: 1px solid var(--color-border, #232A3B);
           border-top: 4px solid #1558C9;
           border-radius: 16px;
           padding: 44px 36px;
           max-width: 440px;
           width: 100%;
           text-align: center;
-          box-shadow: var(--shadow-lg, 0 24px 48px rgba(0, 0, 0, 0.65));
+          box-shadow: var(--shadow-lg, 0 24px 48px rgba(0, 0, 0, 0.72));
           animation: denSlideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1);
         }
         [data-theme="dark"] .access-denied-card {
-          background: #0B0E17;
-          border-color: #1C2438;
-          border-top-color: #D4FF24;
+          background: #10131A;
+          border-color: #232A3B;
+          border-top-color: #A000A8;
         }
         @keyframes denSlideUp {
           from { transform: translateY(20px); opacity: 0; }
@@ -200,21 +202,21 @@ const Shell = (() => {
           font-size: 26px;
           font-weight: 700;
           font-family: var(--font-display, 'Plus Jakarta Sans', sans-serif);
-          color: var(--color-ink, #F5F7FA);
+          color: var(--color-ink, #FFFFFF);
           margin: 0 0 8px;
           letter-spacing: -0.02em;
         }
         .access-denied-subtitle {
           font-size: 12px;
           font-weight: 700;
-          color: var(--color-primary, #60A5FA);
+          color: var(--color-primary, #DF66E6);
           margin-bottom: 16px;
           text-transform: uppercase;
           letter-spacing: 0.08em;
         }
         .access-denied-text {
           font-size: 14px;
-          color: var(--color-ink-muted, #9BA7C0);
+          color: var(--color-ink-muted, #C2C9D6);
           margin: 0 0 28px;
           line-height: 1.6;
         }
@@ -240,7 +242,7 @@ const Shell = (() => {
           <h1 class="access-denied-title">Access Denied</h1>
           <div class="access-denied-subtitle">${roleLabel} Access Required</div>
           <p class="access-denied-text">You do not have permission to view this section of the system. Please click below to return.</p>
-          <button type="button" data-go-back="${redirectDashboard}" class="btn btn-primary access-denied-btn">Go Back</button>
+          <button type="button" data-go-back="${redirectDashboard}" data-go-direct="true" class="btn btn-primary access-denied-btn">Return to Dashboard</button>
         </div>
       </div>
     `;
@@ -293,6 +295,78 @@ const Shell = (() => {
 
   let _initialized = false;
   let _isNavigating = false;
+  let _pageAbortController = null;
+  let _pageCleanupHandlers = [];
+  let _cashfreeLoadPromise = null;
+
+  function onPageCleanup(fn) {
+    if (typeof fn === 'function') _pageCleanupHandlers.push(fn);
+  }
+
+  function getPageSignal() {
+    if (!_pageAbortController || _pageAbortController.signal.aborted) {
+      _pageAbortController = new AbortController();
+    }
+    return _pageAbortController.signal;
+  }
+
+  function _runPageCleanup() {
+    if (_pageAbortController) {
+      try { _pageAbortController.abort(); } catch (_) {}
+      _pageAbortController = null;
+    }
+    while (_pageCleanupHandlers.length) {
+      const fn = _pageCleanupHandlers.pop();
+      try { fn(); } catch (_) {}
+    }
+  }
+
+  function ensureCashfreeSdk() {
+    if (typeof window.Cashfree === 'function') {
+      return Promise.resolve(window.Cashfree);
+    }
+    if (_cashfreeLoadPromise) return _cashfreeLoadPromise;
+    _cashfreeLoadPromise = new Promise((resolve, reject) => {
+      const existing = Array.from(document.querySelectorAll('script[src]')).find(
+        s => (s.getAttribute('src') || '').includes('sdk.cashfree.com')
+      );
+      const finish = () => {
+        if (typeof window.Cashfree === 'function') {
+          resolve(window.Cashfree);
+        } else {
+          _cashfreeLoadPromise = null;
+          reject(new Error('Cashfree SDK unavailable. Please check internet connection.'));
+        }
+      };
+      if (existing) {
+        const start = Date.now();
+        const waitPoll = () => {
+          if (typeof window.Cashfree === 'function') return resolve(window.Cashfree);
+          if (Date.now() - start > 5000) {
+            _cashfreeLoadPromise = null;
+            return reject(new Error('Cashfree SDK timed out.'));
+          }
+          setTimeout(waitPoll, 100);
+        };
+        return waitPoll();
+      }
+      const script = document.createElement('script');
+      script.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+      script.async = true;
+      const timer = setTimeout(() => {
+        _cashfreeLoadPromise = null;
+        reject(new Error('Cashfree SDK load timed out.'));
+      }, 8000);
+      script.onload = () => { clearTimeout(timer); finish(); };
+      script.onerror = () => {
+        clearTimeout(timer);
+        _cashfreeLoadPromise = null;
+        reject(new Error('Failed to load Cashfree SDK.'));
+      };
+      document.head.appendChild(script);
+    });
+    return _cashfreeLoadPromise;
+  }
   let _sidebarRendered = false;
 
   function updateActiveNavLink(currentPath) {
@@ -443,12 +517,20 @@ const Shell = (() => {
     }
   }
 
+  function normalizeAppRoute(rawPath) {
+    const clean = String(rawPath || '').replace(/\/$/, '').replace(/\.html$/, '');
+    if (clean === '/admin') return '/admin/dashboard';
+    if (clean === '/staff') return '/staff/patients';
+    if (clean === '/login' || clean === '/index' || clean === '') return '/';
+    return clean;
+  }
+
   function isAppRoute(rawUrl) {
     if (!rawUrl) return false;
     try {
       const u = new URL(rawUrl, window.location.href);
       if (u.origin !== window.location.origin) return false;
-      const p = u.pathname.replace(/\/$/, '').replace(/\.html$/, '');
+      const p = normalizeAppRoute(u.pathname);
       return p.startsWith('/admin') || p.startsWith('/staff') || p === '/profile';
     } catch (_) {
       return false;
@@ -458,12 +540,13 @@ const Shell = (() => {
   async function navigate(url, { pushState = true } = {}) {
     if (!url) return;
 
-    // Normalize target URL (strip origin, clean .html)
+    // Normalize target URL (strip origin, clean .html and bare role paths)
     let cleanUrl = url;
     try {
       const parsed = new URL(url, window.location.href);
       if (parsed.origin === window.location.origin) {
-        cleanUrl = parsed.pathname + parsed.search + parsed.hash;
+        const normPath = normalizeAppRoute(parsed.pathname);
+        cleanUrl = normPath + parsed.search + parsed.hash;
       }
     } catch (_) {}
     cleanUrl = cleanUrl.replace(/\.html(\?|#|$)/, '$1');
@@ -497,11 +580,21 @@ const Shell = (() => {
       document.getElementById('sidebar')?.classList.remove('open');
       document.getElementById('sidebar-overlay')?.classList.remove('open');
 
+      // Tear down listeners/timers registered by the outgoing SPA view
+      _runPageCleanup();
+
       const pageContent = document.querySelector('.page-content');
       if (pageContent) {
         pageContent.style.transition = 'opacity 0.15s ease';
         pageContent.style.opacity = '0.5';
       }
+
+      // Track last requested app route for offline recovery
+      try {
+        if (!cleanUrl.startsWith('/offline')) {
+          sessionStorage.setItem('akriti_offline_from', cleanUrl);
+        }
+      } catch (_) {}
 
       // Fetch clean URL first
       let res = await fetch(cleanUrl, { credentials: 'include' });
@@ -517,8 +610,16 @@ const Shell = (() => {
           window.location.href = '/';
           return;
         }
+        if (res.status === 404) {
+          window.location.assign(cleanUrl);
+          return;
+        }
+        if (res.status === 503 && navigator.onLine === false) {
+          window.location.href = `/offline?from=${encodeURIComponent(cleanUrl)}`;
+          return;
+        }
         if (typeof window.Toast !== 'undefined') {
-          window.Toast.show(res.status === 404 ? 'Page not found: ' + cleanUrl : 'Failed to load page. Please check connection.', 'error');
+          window.Toast.show('Failed to load page. Please check connection.', 'error');
         }
         if (pageContent) pageContent.style.opacity = '1';
         return;
@@ -622,6 +723,10 @@ const Shell = (() => {
       for (const s of newScripts) {
         const src = s.getAttribute('src');
         if (src) {
+          if (src.includes('sdk.cashfree.com')) {
+            ensureCashfreeSdk().catch(() => {});
+            continue;
+          }
           const scriptName = src.split('/').pop().split('?')[0];
 
           // Check if this script is already present in document
@@ -692,6 +797,9 @@ const Shell = (() => {
       if (typeof window.Toast !== 'undefined') {
         window.Toast.show('Navigation error: ' + (err.message || 'Please try again'), 'error');
       }
+      // Tear down listeners/timers registered by the outgoing SPA view
+      _runPageCleanup();
+
       const pageContent = document.querySelector('.page-content');
       if (pageContent) pageContent.style.opacity = '1';
     } finally {
@@ -792,7 +900,12 @@ const Shell = (() => {
         localStorage.setItem('akriti_tests_cache', JSON.stringify(tests));
       }).catch(() => {});
     } catch (err) {
-      const isNetworkError = err.message === 'No internet connection' || err.message === 'Server is unreachable';
+      const isNetworkError = Boolean(
+        err?.isNetworkError ||
+        ['NETWORK_ERROR', 'OFFLINE', 'SERVER_UNREACHABLE', 'TIMEOUT'].includes(err?.category) ||
+        err?.status === 0 ||
+        navigator.onLine === false
+      );
       const cached = localStorage.getItem('akriti_current_user');
       if (isNetworkError && cached) {
         try {
@@ -831,9 +944,9 @@ const Shell = (() => {
       const initials = (me.name || 'U').split(' ').map(w => w[0]).join('').toUpperCase().slice(0,2);
       sidebarEl.innerHTML = `
         <a href="${me.role === 'admin' ? '/admin/dashboard' : '/staff/patients'}" class="sidebar-brand" aria-label="Home">
-          <div class="brand-mark">A</div>
+          <div class="brand-mark">P</div>
           <div class="brand-text">
-            <div class="brand-name">Akriti Diagnostics</div>
+            <div class="brand-name">PATHLAB</div>
             <div class="brand-sub">Lab Management</div>
           </div>
         </a>
@@ -849,10 +962,10 @@ const Shell = (() => {
         `).join('')}
         <div class="sidebar-footer">
           <a href="/profile" class="sidebar-user" id="sidebar-user-area" title="View Profile">
-            <div class="user-avatar">${initials}</div>
+            <div class="user-avatar">${escapeHtml(initials)}</div>
             <div class="user-info">
               <div class="user-name">${escapeHtml(me.name || 'User')}</div>
-              <div class="user-role">${me.role}</div>
+              <div class="user-role">${escapeHtml(me.role || '')}</div>
             </div>
           </a>
         </div>
@@ -932,7 +1045,8 @@ const Shell = (() => {
       const forceSave = await window.Modal.confirm('Sync Conflict', content, {
         confirmText: 'Keep Both (Force Save)',
         cancelText: 'Discard Draft',
-        danger: true
+        danger: true,
+        allowHtml: true
       });
       
       if (forceSave) {
@@ -962,7 +1076,7 @@ const Shell = (() => {
       try {
         await new Promise((resolve, reject) => {
           const script = document.createElement('script');
-          script.src = '/assets/js/copilot.js?v=' + Date.now();
+          script.src = '/assets/js/copilot.js';
           script.onload = () => resolve();
           script.onerror = (err) => reject(err);
           document.head.appendChild(script);
@@ -972,16 +1086,20 @@ const Shell = (() => {
       }
     }
 
-    // Mobile hamburger
+    // Mobile hamburger (idempotent listener binding across SPA navigations)
     const hamburger = document.getElementById('hamburger-btn');
     const overlay   = document.getElementById('sidebar-overlay');
     const sidebar   = document.getElementById('sidebar');
-    if (hamburger && sidebar) {
+    if (hamburger && sidebar && !hamburger.dataset.bound) {
+      hamburger.dataset.bound = '1';
       hamburger.addEventListener('click', () => {
         sidebar.classList.toggle('open');
         overlay?.classList.toggle('open');
       });
-      overlay?.addEventListener('click', () => {
+    }
+    if (overlay && sidebar && !overlay.dataset.bound) {
+      overlay.dataset.bound = '1';
+      overlay.addEventListener('click', () => {
         sidebar.classList.remove('open');
         overlay.classList.remove('open');
       });
@@ -1006,7 +1124,17 @@ const Shell = (() => {
   // Proactively initialize SPA link interception immediately upon script load
   setupSpaLinkInterception();
 
-  return { init, icon, navigate, getSkeletonLoaderHtml, updateActiveNavLink, setupSpaLinkInterception };
+  return {
+    init,
+    icon,
+    navigate,
+    getSkeletonLoaderHtml,
+    updateActiveNavLink,
+    setupSpaLinkInterception,
+    onPageCleanup,
+    getPageSignal,
+    ensureCashfreeSdk,
+  };
 })();
 // Global password visibility toggle handler via event delegation
 document.addEventListener('click', (e) => {
@@ -1075,7 +1203,7 @@ Shell.applyLabBranding = function(cfg, options = {}) {
   const labFooter = String(cfg.report_footer || '').trim();
 
   if (labName) {
-    const markChar = (labName.match(/[A-Za-z0-9]/) || ['A'])[0].toUpperCase();
+    const markChar = (labName.match(/[A-Za-z0-9]/) || ['P'])[0].toUpperCase();
     document.querySelectorAll('.sidebar-brand .brand-mark').forEach(el => { el.textContent = markChar; });
     document.querySelectorAll('.sidebar-brand .brand-name, .js-lab-name, [data-lab-name]').forEach(el => {
       el.textContent = labName;
@@ -1159,7 +1287,8 @@ document.addEventListener('click', async (e) => {
   const goBackBtn = e.target.closest('[data-go-back]');
   if (goBackBtn) {
     const dest = goBackBtn.getAttribute('data-go-back') || '/';
-    if (window.history.length > 1) window.history.back();
+    const forceDirect = goBackBtn.getAttribute('data-go-direct') === 'true';
+    if (!forceDirect && window.history.length > 1) window.history.back();
     else window.location.href = dest;
     return;
   }

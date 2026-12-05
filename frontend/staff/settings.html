@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
 
-  <title>My Settings — Akriti Diagnostics Center</title>
+  <title>My Settings — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
@@ -16,10 +16,6 @@
   <style>
     .settings-section { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 24px; margin-bottom: 24px; }
     .settings-section-title { font-family: var(--font-display); font-size: var(--text-lg); font-weight: 600; color: var(--color-ink); margin-bottom: 20px; }
-    .toggle { width: 40px; height: 22px; border-radius: var(--radius-pill); background: var(--color-border); position: relative; cursor: pointer; transition: background var(--transition-base); border: none; }
-    .toggle.on { background: var(--color-success); }
-    .toggle::after { content:''; position:absolute; left:3px; top:3px; width:16px; height:16px; border-radius:50%; background:#fff; transition: transform var(--transition-base); }
-    .toggle.on::after { transform: translateX(18px); }
 
     /* ── Upgraded Security & Password Card (Matches My Profile) ─────────── */
     .security-card {
@@ -46,9 +42,9 @@
       flex-shrink: 0;
     }
     [data-theme="dark"] .section-icon-badge {
-      background: rgba(21, 88, 201, 0.2);
-      color: #93C5FD;
-      border: 1px solid rgba(21, 88, 201, 0.35);
+      background: rgba(21, 88, 201, 0.22);
+      color: #FFFFFF;
+      border: 1px solid rgba(21, 88, 201, 0.45);
     }
     .section-subtitle {
       font-size: var(--text-xs);
@@ -114,10 +110,11 @@
       box-shadow: 0 2px 8px rgba(21, 88, 201, 0.28);
     }
     [data-theme="dark"] .verify-option.active {
-      background: #D4FF24;
-      color: #030407;
+      background: #A000A8;
+      color: #FFFFFF;
       font-weight: 700;
-      box-shadow: 0 2px 10px rgba(212, 255, 36, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
     }
 
     .pw-input-wrap {
@@ -240,7 +237,7 @@
             <div style="font-weight: 600; font-size: var(--text-sm);">Dark Mode</div>
             <div style="font-size: var(--text-xs); color: var(--color-ink-muted);">Toggle application theme</div>
           </div>
-          <button class="toggle" data-theme-toggle aria-label="Toggle theme" style="width: 40px; height: 22px; border-radius: var(--radius-pill); background: var(--color-border); position: relative; cursor: pointer; transition: background var(--transition-base); border: none;"></button>
+          <button class="toggle" data-theme-toggle aria-label="Toggle theme"></button>
         </div>
         <div style="display: flex; align-items: center; justify-content: space-between; padding: 12px 0;">
           <div>
@@ -543,7 +540,7 @@
     requestPwOtpBtn.textContent = 'Sending...';
     try {
       const recaptcha_token = await getRecaptchaToken('otp_request');
-      await API.post('/api/v1/auth/otp/request', { email: me.email, purpose: 'password_change', recaptcha_token });
+      await API.post('/api/v1/auth/me/password-otp/request', { recaptcha_token });
       Toast.show('OTP request accepted. Please check your registered email.', 'success');
       startPwOtpTimer(60);
     } catch (err) {

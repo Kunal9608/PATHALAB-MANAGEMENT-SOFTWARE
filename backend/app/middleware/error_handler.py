@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from fastapi import Request
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -80,11 +80,23 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     if status_code == 404 and is_html_navigation:
         four_o_four_file = FRONTEND_DIR / "404.html"
         if four_o_four_file.is_file():
-            return FileResponse(
-                str(four_o_four_file),
+            import re as _re
+            html_text = four_o_four_file.read_text(encoding="utf-8")
+            nonce = getattr(getattr(request, "state", None), "csp_nonce", None)
+            if nonce:
+                html_text = _re.sub(
+                    r"<script(?=\s|>)(?![^>]*\bnonce=)",
+                    f'<script nonce="{nonce}"',
+                    html_text,
+                    flags=_re.IGNORECASE,
+                )
+            return HTMLResponse(
+                content=html_text,
                 status_code=404,
-                media_type="text/html",
-                headers={"X-PathLab-Error": "404-Page-Not-Found"}
+                headers={
+                    "Cache-Control": "no-cache",
+                    "X-PathLab-Error": "404-Page-Not-Found",
+                },
             )
 
     # 3. Structured JSON for API routes and non-HTML requests
@@ -164,7 +176,16 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 async def value_error_handler(request: Request, exc: ValueError):
     req_id = _generate_request_id()
     logger.warning(f"ValueError on {request.method} {request.url}: {exc} (req_id: {req_id})")
-    clean_msg = str(exc) if str(exc) else "A validation error occurred. Please check your inputs."
+    raw_msg = str(exc or "").strip()
+    if (
+        not raw_msg
+        or "\n" in raw_msg
+        or len(raw_msg) > 220
+        or any(tok in raw_msg.lower() for tok in ("traceback", "select ", "insert ", "update ", "sqlalchemy", "psycopg", "/app/", "c:\\"))
+    ):
+        clean_msg = "Invalid input provided. Please check your request and try again."
+    else:
+        clean_msg = raw_msg
     return JSONResponse(
         status_code=422,
         content={

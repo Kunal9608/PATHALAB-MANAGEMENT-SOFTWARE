@@ -1,4 +1,5 @@
 """Staff & admin directory router."""
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -115,6 +116,9 @@ def create_staff(
     admin=Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    from backend.app.core.limiter import require_prod_limiter_ready
+    if getattr(payload, "role", "staff") == "admin":
+        require_prod_limiter_ready()
     try:
         return staff_service.create_staff(db, payload, admin.id, background_tasks)
     except PermissionError as e:
@@ -122,41 +126,51 @@ def create_staff(
 
 
 @router.get("/{staff_id}")
-def get_staff(staff_id: str, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
-    import uuid
+def get_staff(staff_id: uuid.UUID, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    from fastapi import HTTPException
     from backend.app.models.user import RoleEnum
 
-    target_uuid = uuid.UUID(staff_id)
-    if current_user.role != RoleEnum.admin and current_user.id != target_uuid:
+    if current_user.role != RoleEnum.admin and current_user.id != staff_id:
         raise HTTPException(
             status_code=403,
             detail="You are not authorized to view this profile",
         )
-    return staff_service.get_staff(db, target_uuid)
+    try:
+        return staff_service.get_staff(db, staff_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.patch("/{staff_id}")
 def update_staff(
-    staff_id: str,
+    staff_id: uuid.UUID,
     payload: StaffUpdate,
     admin=Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    import uuid
+    from fastapi import HTTPException
     try:
-        return staff_service.update_staff(db, uuid.UUID(staff_id), payload, admin.id)
+        return staff_service.update_staff(db, staff_id, payload, admin.id)
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        msg = str(e)
+        status_code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=status_code, detail=msg)
 
 
 @router.delete("/{staff_id}")
 def deactivate_staff(
-    staff_id: str,
+    staff_id: uuid.UUID,
     admin=Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    import uuid
+    from fastapi import HTTPException
     try:
-        return staff_service.deactivate_staff(db, uuid.UUID(staff_id), admin.id)
+        return staff_service.deactivate_staff(db, staff_id, admin.id)
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        msg = str(e)
+        status_code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=status_code, detail=msg)

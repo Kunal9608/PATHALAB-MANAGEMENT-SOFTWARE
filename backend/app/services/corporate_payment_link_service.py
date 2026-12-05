@@ -15,6 +15,7 @@ import io
 import logging
 import threading
 import uuid
+import weakref
 from datetime import datetime, time, timedelta, timezone, date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
@@ -343,7 +344,7 @@ def _queue_corporate_refund_whatsapp(
     bank_reference: Optional[str] = None,
     refund_reason: Optional[str] = None,
 ) -> None:
-    """Queue non-blocking corporate refund WhatsApp alert for company phone if configured."""
+    """Queue durable corporate refund WhatsApp alert for company phone if configured."""
     company = getattr(invoice, "company", None) if invoice else None
     if company is None and link_row.company_id:
         company = db.query(CorporateCompany).filter(CorporateCompany.id == link_row.company_id).first()
@@ -353,8 +354,9 @@ def _queue_corporate_refund_whatsapp(
     clean_mobile = "".join(filter(str.isdigit, str(raw_phone or "")))
     if not clean_mobile:
         return
-    queue = db.info.setdefault("_corp_refund_wa_events", [])
-    evt = (
+    from backend.app.services import payment_service
+    payment_service._queue_whatsapp_event(
+        db,
         "corporate_refund_update",
         clean_mobile,
         {
@@ -369,7 +371,6 @@ def _queue_corporate_refund_whatsapp(
             "refund_reason": refund_reason or link_row.refund_reason,
         },
     )
-    queue.append(evt)
 
 
 def pop_corporate_refund_whatsapp(db: Session) -> list:
@@ -377,11 +378,11 @@ def pop_corporate_refund_whatsapp(db: Session) -> list:
 
 
 def flush_corporate_refund_whatsapp(db: Session) -> None:
-    events = pop_corporate_refund_whatsapp(db)
-    if not events:
-        return
     from backend.app.services import payment_service
-    payment_service._WHATSAPP_EXECUTOR.submit(payment_service._dispatch_whatsapp_events_list, events)
+    events = pop_corporate_refund_whatsapp(db)
+    if events:
+        payment_service._WHATSAPP_EXECUTOR.submit(payment_service._dispatch_whatsapp_events_list, events)
+    payment_service._flush_whatsapp_events(db)
 
 
 def apply_corporate_refund_status_locked(
@@ -399,7 +400,12 @@ def apply_corporate_refund_status_locked(
 ) -> None:
     """Apply authoritative Cashfree refund status to a CorporatePaymentLink & rebalance invoice + queue email."""
     norm_status = str(r_status or "").strip().upper()
-    if norm_status == "SUCCESS" and link_row.status == "REFUNDED" and str(link_row.refund_status or "").upper() == "SUCCESS":
+    prior_status = link_row.status
+    prior_refund_status = str(link_row.refund_status or "").strip().upper()
+    already_deducted = (prior_status == "REFUNDED") or (
+        prior_status == "REFUND_PENDING" and prior_refund_status != "INITIATING"
+    )
+    if norm_status == "SUCCESS" and prior_status == "REFUNDED" and prior_refund_status == "SUCCESS":
         return
     if norm_status:
         link_row.refund_status = norm_status
@@ -425,9 +431,8 @@ def apply_corporate_refund_status_locked(
     actor_id = actor_user_id or link_row.created_by or (invoice.created_by if invoice else None)
     from backend.app.services import corporate_email_service
 
-    if norm_status == "SUCCESS" and link_row.status in ("PAID", "REFUND_PENDING", "REFUNDED"):
-        was_pending_or_refunded = link_row.status in ("REFUND_PENDING", "REFUNDED")
-        if not was_pending_or_refunded:
+    if norm_status == "SUCCESS" and prior_status in ("PAID", "REFUND_PENDING", "REFUNDED"):
+        if not already_deducted:
             _rebalance_invoice_for_refund_locked(
                 db,
                 invoice,
@@ -477,8 +482,8 @@ def apply_corporate_refund_status_locked(
             refund_status=norm_status, refund_amount=eff_amt,
             refund_id=link_row.refund_id, bank_reference=refund_arn,
         )
-    elif norm_status in ("FAILED", "CANCELLED") and link_row.status in ("REFUND_PENDING", "PAID"):
-        was_pending = link_row.status == "REFUND_PENDING"
+    elif norm_status in ("FAILED", "CANCELLED") and prior_status in ("REFUND_PENDING", "PAID"):
+        was_pending = already_deducted and prior_status == "REFUND_PENDING"
         if was_pending:
             _rebalance_invoice_for_refund_locked(
                 db, invoice, eff_amt, deduct=False, actor_user_id=actor_id
@@ -574,7 +579,7 @@ def reconcile_corporate_link_locked(
                 if (link_row.refund_id and r.get("refund_id") == link_row.refund_id)
                 or (link_row.cf_refund_id and str(r.get("cf_refund_id") or "") == str(link_row.cf_refund_id))
             ),
-            refunds[0] if refunds else None,
+            refunds[0] if (refunds and not link_row.refund_id and not link_row.cf_refund_id) else None,
         )
         if matched:
             r_status = str(matched.get("refund_status") or "").upper()
@@ -785,7 +790,7 @@ def create_or_reuse_corporate_payment_link(
 
     notify_url = (settings.CASHFREE_WEBHOOK_URL or "").strip() or None
 
-    purpose = f"Invoice {invoice.invoice_number or 'Corporate Bill'} - {comp.company_name if comp else 'Akriti PathLab'}"
+    purpose = f"Invoice {invoice.invoice_number or 'Corporate Bill'} - {comp.company_name if comp else 'PATHLAB'}"
     try:
         gw_res = cashfree_gateway.create_payment_link(
             link_id=link_id,
@@ -943,7 +948,12 @@ def cancel_corporate_payment_link(
     return _to_link_response(link_row, reused=True, message="Cashfree payment link cancelled.")
 
 
-def process_corporate_link_webhook_event(db: Session, payload: Dict[str, Any]) -> Dict[str, Any]:
+def process_corporate_link_webhook_event(
+    db: Session,
+    payload: Dict[str, Any],
+    *,
+    auto_commit: bool = True,
+) -> Dict[str, Any]:
     """Process Cashfree PAYMENT_LINK_EVENT webhook idempotently and credit linked invoice."""
     data = payload.get("data") or {}
     link_id = str(data.get("link_id") or "").strip()
@@ -960,6 +970,17 @@ def process_corporate_link_webhook_event(db: Session, payload: Dict[str, Any]) -
 
     if not link_row:
         return {"status": "unmatched", "link_id": link_id}
+
+    # Currency verification
+    wh_currency = str(data.get("link_currency") or order.get("order_currency") or "").strip().upper()
+    expected_currency = str(link_row.currency or "INR").strip().upper()
+    if wh_currency and wh_currency != expected_currency:
+        logger.warning("Corporate link %s currency mismatch: expected %s got %s", link_row.link_id, expected_currency, wh_currency)
+        return {"status": "rejected_currency_mismatch", "link_id": link_row.link_id, "link_status": link_row.status}
+
+    # Never allow delayed PAYMENT_LINK_EVENT webhooks to overwrite refunded/refund-pending state back to PAID
+    if link_row.status in ("REFUNDED", "REFUND_PENDING"):
+        return {"status": "ignored_refund_state", "link_id": link_row.link_id, "link_status": link_row.status}
 
     now = datetime.now(timezone.utc)
     link_row.last_verified_at = now
@@ -986,11 +1007,14 @@ def process_corporate_link_webhook_event(db: Session, payload: Dict[str, Any]) -
     elif link_status in ("EXPIRED", "CANCELLED", "TERMINATED") and link_row.status != "PAID":
         link_row.status = "EXPIRED" if link_status == "EXPIRED" else "CANCELLED"
 
-    db.commit()
-    if not db.info.get("_defer_notifications"):
-        from backend.app.services import corporate_email_service
-        corporate_email_service.flush_all_corporate_emails(db)
-    db.refresh(link_row)
+    if auto_commit:
+        db.commit()
+        if not db.info.get("_defer_notifications"):
+            from backend.app.services import corporate_email_service
+            corporate_email_service.flush_all_corporate_emails(db)
+        db.refresh(link_row)
+    else:
+        db.flush()
     return {"status": "processed", "link_id": link_row.link_id, "link_status": link_row.status}
 
 
@@ -1150,7 +1174,7 @@ def initiate_corporate_refund(
 
 _CORP_INV_LOCKS: Dict[str, threading.Lock] = {}
 _CORP_INV_LOCKS_GUARD = threading.Lock()
-_CORP_INV_ASYNC_LOCKS: Dict[tuple[int, str], asyncio.Lock] = {}
+_CORP_INV_ASYNC_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, asyncio.Lock]]" = weakref.WeakKeyDictionary()
 
 
 def _get_corp_invoice_mutex(invoice_id: uuid.UUID) -> threading.Lock:
@@ -1164,12 +1188,17 @@ def _get_corp_invoice_mutex(invoice_id: uuid.UUID) -> threading.Lock:
 
 
 def _get_corp_invoice_async_lock(invoice_id: uuid.UUID) -> asyncio.Lock:
-    key = (id(asyncio.get_running_loop()), str(invoice_id))
+    loop = asyncio.get_running_loop()
+    inv_key = str(invoice_id)
     with _CORP_INV_LOCKS_GUARD:
-        lk = _CORP_INV_ASYNC_LOCKS.get(key)
+        loop_map = _CORP_INV_ASYNC_LOCKS.get(loop)
+        if loop_map is None:
+            loop_map = {}
+            _CORP_INV_ASYNC_LOCKS[loop] = loop_map
+        lk = loop_map.get(inv_key)
         if lk is None:
             lk = asyncio.Lock()
-            _CORP_INV_ASYNC_LOCKS[key] = lk
+            loop_map[inv_key] = lk
         return lk
 
 
@@ -1238,6 +1267,8 @@ async def _acreate_or_reuse_corporate_payment_link_inner(
             return [(l.id, l.link_id, l.status, l.cashfree_order_id) for l in links]
 
     active_list = await run_in_threadpool(_p1)
+    all_rc: List[Dict[str, Any]] = []
+    all_rf: List[Dict[str, Any]] = []
     # Reconcile active links OUTSIDE DB locks using async Cashfree client
     if active_list:
         for rec_id, lid, st, oid in active_list:
@@ -1297,7 +1328,11 @@ async def _acreate_or_reuse_corporate_payment_link_inner(
                         db.commit()
                         return corporate_email_service.pop_pending_corporate_emails(db)
 
-                await run_in_threadpool(_apply_rec)
+                rec_rc, rec_rf = await run_in_threadpool(_apply_rec)
+                if rec_rc:
+                    all_rc.extend(rec_rc)
+                if rec_rf:
+                    all_rf.extend(rec_rf)
 
     # Phase 2: evaluate reuse vs cancel+rotate
     def _p2():
@@ -1311,6 +1346,17 @@ async def _acreate_or_reuse_corporate_payment_link_inner(
                 .with_for_update()
                 .first()
             )
+            if not inv:
+                raise HTTPException(status_code=404, detail="Corporate invoice not found")
+            if inv.status in (
+                InvoiceStatusEnum.draft.value,
+                InvoiceStatusEnum.cancelled.value,
+                InvoiceStatusEnum.paid.value,
+            ) or _q2(inv.outstanding_amount) < p2["target_amt"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Invoice state or balance changed concurrently; sync and retry.",
+                )
             if not inv:
                 raise HTTPException(status_code=404, detail="Corporate invoice not found")
             outstanding = _q2(inv.outstanding_amount)
@@ -1376,7 +1422,7 @@ async def _acreate_or_reuse_corporate_payment_link_inner(
                 exp_dt = min_exp
             expiry_iso = exp_dt.astimezone(IST).strftime("%Y-%m-%dT%H:%M:%S+05:30")
             notify_url = (settings.CASHFREE_WEBHOOK_URL or "").strip() or None
-            purpose = f"Invoice {inv.invoice_number or 'Corporate Bill'} - {comp.company_name if comp else 'Akriti PathLab'}"
+            purpose = f"Invoice {inv.invoice_number or 'Corporate Bill'} - {comp.company_name if comp else 'PATHLAB'}"
             return {
                 "action": "create",
                 "to_cancel": to_cancel,
@@ -1395,7 +1441,7 @@ async def _acreate_or_reuse_corporate_payment_link_inner(
     if p2["action"] == "already_paid":
         raise HTTPException(status_code=409, detail="This corporate invoice has already been paid in full.")
     if p2["action"] == "return":
-        return p2["resp"], p2["rc"], p2["rf"]
+        return p2["resp"], all_rc + (p2["rc"] or []), all_rf + (p2["rf"] or [])
 
     # Cancel old active links OUTSIDE DB locks cleanly
     cancelled_ids: List[uuid.UUID] = []
@@ -1445,6 +1491,17 @@ async def _acreate_or_reuse_corporate_payment_link_inner(
                 .with_for_update()
                 .first()
             )
+            if not inv:
+                raise HTTPException(status_code=404, detail="Corporate invoice not found")
+            if inv.status in (
+                InvoiceStatusEnum.draft.value,
+                InvoiceStatusEnum.cancelled.value,
+                InvoiceStatusEnum.paid.value,
+            ) or _q2(inv.outstanding_amount) < p2["target_amt"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Invoice state or balance changed concurrently; sync and retry.",
+                )
             now_local = datetime.now(timezone.utc)
             link_row = CorporatePaymentLink(
                 invoice_id=inv.id,
@@ -1486,7 +1543,7 @@ async def _acreate_or_reuse_corporate_payment_link_inner(
             )
 
     resp = await run_in_threadpool(_p3)
-    return resp, [], []
+    return resp, all_rc, all_rf
 
 
 def _mark_links_cancelled(db: Session, ids: List[uuid.UUID]) -> None:
@@ -1581,11 +1638,17 @@ async def ainitiate_corporate_refund(
             db.info["_defer_notifications"] = True
             link_row = _lock_invoice_then_link(db, link_record_id=link_record_id)
             link_row.cf_refund_id = str(gw_ref.get("cf_refund_id") or "") or None
-            gw_ref_status = str(gw_ref.get("refund_status") or "PENDING").upper()
+            gw_ref_status = str(gw_ref.get("refund_status") or "PENDING").upper() or "PENDING"
+            if gw_ref_status == "INITIATING":
+                gw_ref_status = "PENDING"
             gw_ref_arn = str(gw_ref.get("refund_arn") or gw_ref.get("bank_reference") or "") or None
             link_row.refund_status = gw_ref_status
             invoice = link_row.invoice
             if gw_ref_status in ("FAILED", "CANCELLED"):
+                if link_row.status == "REFUNDED":
+                    db.commit()
+                    rc, rf = corporate_email_service.pop_pending_corporate_emails(db)
+                    return _to_link_response(link_row, reused=True, message="Refund already settled by gateway."), rc, rf, [], False
                 link_row.status = "PAID"
                 audit_service.log(
                     db,
@@ -1602,13 +1665,21 @@ async def ainitiate_corporate_refund(
                 )
                 db.commit()
                 rc, rf = corporate_email_service.pop_pending_corporate_emails(db)
-                return _to_link_response(link_row, reused=True, message=f"Refund {gw_ref_status}."), rc, rf
+                return _to_link_response(link_row, reused=True, message=f"Refund {gw_ref_status}."), rc, rf, [], False
 
-            link_row.status = "REFUNDED" if gw_ref_status == "SUCCESS" else "REFUND_PENDING"
-            _rebalance_invoice_for_refund_locked(
-                db, invoice, refund_amt, deduct=True, refund_reason=payload.refund_reason,
-                actor_user_id=current_admin.id, r_status=gw_ref_status,
-            )
+            # Guard against webhook already having transitioned link_row to REFUNDED & deducted invoice
+            already_refunded_by_webhook = link_row.status == "REFUNDED"
+            if not already_refunded_by_webhook:
+                link_row.status = "REFUNDED" if gw_ref_status == "SUCCESS" else "REFUND_PENDING"
+                _rebalance_invoice_for_refund_locked(
+                    db, invoice, refund_amt, deduct=True, refund_reason=payload.refund_reason,
+                    actor_user_id=current_admin.id, r_status=gw_ref_status,
+                )
+            else:
+                link_row.refund_status = "SUCCESS"
+                db.commit()
+                rc, rf = corporate_email_service.pop_pending_corporate_emails(db)
+                return _to_link_response(link_row, reused=True, message="Refund already settled by gateway."), rc, rf, [], False
             audit_service.log(
                 db,
                 "corporate_invoice.cashfree_refund_initiated",
@@ -1735,17 +1806,18 @@ def _apply_admin_corp_filters(
 
     search = (q or "").strip()
     if search:
-        pat = f"%{search}%"
+        escaped_search = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pat = f"%{escaped_search}%"
         query = query.filter(
             or_(
-                CorporatePaymentLink.link_id.ilike(pat),
-                CorporatePaymentLink.cf_link_id.ilike(pat),
-                CorporatePaymentLink.cashfree_order_id.ilike(pat),
-                CorporatePaymentLink.cf_payment_id.ilike(pat),
-                CorporatePaymentLink.bank_reference.ilike(pat),
-                CorporatePaymentLink.recipient_email.ilike(pat),
-                CorporateInvoice.invoice_number.ilike(pat),
-                CorporateCompany.company_name.ilike(pat),
+                CorporatePaymentLink.link_id.ilike(pat, escape="\\"),
+                CorporatePaymentLink.cf_link_id.ilike(pat, escape="\\"),
+                CorporatePaymentLink.cashfree_order_id.ilike(pat, escape="\\"),
+                CorporatePaymentLink.cf_payment_id.ilike(pat, escape="\\"),
+                CorporatePaymentLink.bank_reference.ilike(pat, escape="\\"),
+                CorporatePaymentLink.recipient_email.ilike(pat, escape="\\"),
+                CorporateInvoice.invoice_number.ilike(pat, escape="\\"),
+                CorporateCompany.company_name.ilike(pat, escape="\\"),
             )
         )
     return query
@@ -1933,6 +2005,7 @@ def reconcile_stale_corporate_links_batch(limit: int = 25) -> tuple[int, bool]:
     now = datetime.now(timezone.utc)
     stale_cutoff = now - timedelta(seconds=20)
     with SessionLocal() as db:
+        initiating_cutoff = now - timedelta(seconds=30)
         refund_rows = (
             db.query(
                 CorporatePaymentLink.id,
@@ -1941,7 +2014,14 @@ def reconcile_stale_corporate_links_batch(limit: int = 25) -> tuple[int, bool]:
                 CorporatePaymentLink.refund_id,
                 CorporatePaymentLink.cf_refund_id,
             )
-            .filter(CorporatePaymentLink.status == "REFUND_PENDING")
+            .filter(
+                CorporatePaymentLink.status == "REFUND_PENDING",
+                or_(
+                    CorporatePaymentLink.refund_status != "INITIATING",
+                    CorporatePaymentLink.refund_status.is_(None),
+                    func.coalesce(CorporatePaymentLink.updated_at, CorporatePaymentLink.created_at) <= initiating_cutoff,
+                ),
+            )
             .order_by(func.coalesce(CorporatePaymentLink.last_verified_at, CorporatePaymentLink.created_at).asc())
             .limit(max(1, min(limit, 50)))
             .all()
@@ -1985,7 +2065,7 @@ def reconcile_stale_corporate_links_batch(limit: int = 25) -> tuple[int, bool]:
                     if (ref_id and r.get("refund_id") == ref_id)
                     or (cf_ref_id and str(r.get("cf_refund_id") or "") == str(cf_ref_id))
                 ),
-                refunds[0] if refunds else None,
+                refunds[0] if (refunds and not ref_id and not cf_ref_id) else None,
             )
             return (rid, eff_oid, matched)
         except Exception:
@@ -2027,12 +2107,7 @@ def reconcile_stale_corporate_links_batch(limit: int = 25) -> tuple[int, bool]:
     with SessionLocal() as db:
         db.info["_defer_notifications"] = True
         for rid, eff_oid, matched in refund_snaps:
-            link_row = (
-                db.query(CorporatePaymentLink)
-                .filter(CorporatePaymentLink.id == rid)
-                .with_for_update(skip_locked=True)
-                .first()
-            )
+            link_row = _lock_invoice_then_link(db, link_record_id=rid)
             if not link_row or link_row.status != "REFUND_PENDING":
                 continue
             if eff_oid and not link_row.cashfree_order_id:
@@ -2059,12 +2134,7 @@ def reconcile_stale_corporate_links_batch(limit: int = 25) -> tuple[int, bool]:
                 remaining_refund_pending = True
 
         for rid, gl, od, pd in active_snaps:
-            link_row = (
-                db.query(CorporatePaymentLink)
-                .filter(CorporatePaymentLink.id == rid)
-                .with_for_update(skip_locked=True)
-                .first()
-            )
+            link_row = _lock_invoice_then_link(db, link_record_id=rid)
             if not link_row or link_row.status not in ("ACTIVE", "PARTIALLY_PAID"):
                 continue
             before = (link_row.status, link_row.corporate_payment_id)

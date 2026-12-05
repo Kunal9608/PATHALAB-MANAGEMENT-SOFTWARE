@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
 
-  <title>My Profile — Akriti Diagnostics Center</title>
+  <title>My Profile — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <meta name="description" content="View and update your profile, security credentials, and account details">
@@ -32,8 +32,9 @@
       box-shadow: var(--shadow-sm);
     }
     [data-theme="dark"] .profile-header-banner {
-      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
-      border: 1px solid rgba(212, 255, 36, 0.25);
+      background: linear-gradient(135deg, #08090B 0%, #1558C9 100%);
+      border: 1px solid rgba(160, 0, 168, 0.42);
+      border-bottom: 3px solid #A000A8;
     }
     .profile-header-banner h2 {
       font-size: var(--text-2xl, 1.5rem);
@@ -73,9 +74,9 @@
       letter-spacing: 0.05em;
     }
     [data-theme="dark"] .profile-banner-pill {
-      background: rgba(212, 255, 36, 0.14);
-      border-color: rgba(212, 255, 36, 0.38);
-      color: #D4FF24;
+      background: rgba(160, 0, 168, 0.24);
+      border-color: rgba(255, 255, 255, 0.32);
+      color: #FFFFFF;
     }
 
     /* ── Main Profile Grid ────────────────────────────────────────────────── */
@@ -105,8 +106,8 @@
       border-bottom: 3px solid #1558C9;
     }
     [data-theme="dark"] .profile-hero {
-      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
-      border-bottom: 1px solid rgba(212, 255, 36, 0.28);
+      background: linear-gradient(135deg, #08090B 0%, #1558C9 100%);
+      border-bottom: 2px solid #A000A8;
     }
 
     .profile-avatar-wrap {
@@ -132,10 +133,10 @@
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     }
     [data-theme="dark"] .profile-avatar {
-      background: rgba(212, 255, 36, 0.14);
-      border-color: rgba(212, 255, 36, 0.6);
-      color: #D4FF24;
-      box-shadow: 0 0 24px rgba(212, 255, 36, 0.18);
+      background: rgba(160, 0, 168, 0.28);
+      border-color: #A000A8;
+      color: #FFFFFF;
+      box-shadow: 0 0 24px rgba(160, 0, 168, 0.36);
     }
 
     .profile-avatar-dot {
@@ -149,7 +150,7 @@
       border: 2.5px solid #1B1B1D;
     }
     [data-theme="dark"] .profile-avatar-dot {
-      border-color: #0B0E17;
+      border-color: #10131A;
     }
     .profile-avatar-dot.inactive {
       background: var(--color-error);
@@ -186,9 +187,9 @@
       text-transform: uppercase;
     }
     [data-theme="dark"] .profile-role-badge {
-      background: rgba(212, 255, 36, 0.14);
-      border-color: rgba(212, 255, 36, 0.35);
-      color: #D4FF24;
+      background: rgba(160, 0, 168, 0.28);
+      border-color: rgba(255, 255, 255, 0.32);
+      color: #FFFFFF;
     }
 
     .profile-meta {
@@ -225,9 +226,9 @@
       flex-shrink: 0;
     }
     [data-theme="dark"] .profile-meta-icon {
-      background: rgba(21, 88, 201, 0.2);
-      color: #93C5FD;
-      border: 1px solid rgba(21, 88, 201, 0.35);
+      background: rgba(21, 88, 201, 0.22);
+      color: #FFFFFF;
+      border: 1px solid rgba(21, 88, 201, 0.45);
     }
 
     .profile-meta-body {
@@ -281,9 +282,9 @@
       flex-shrink: 0;
     }
     [data-theme="dark"] .section-icon-badge {
-      background: rgba(21, 88, 201, 0.2);
-      color: #93C5FD;
-      border: 1px solid rgba(21, 88, 201, 0.35);
+      background: rgba(21, 88, 201, 0.22);
+      color: #FFFFFF;
+      border: 1px solid rgba(21, 88, 201, 0.45);
     }
 
     .section-subtitle {
@@ -385,10 +386,11 @@
       box-shadow: 0 2px 8px rgba(21, 88, 201, 0.28);
     }
     [data-theme="dark"] .verify-option.active {
-      background: #D4FF24;
-      color: #030407;
+      background: #A000A8;
+      color: #FFFFFF;
       font-weight: 700;
-      box-shadow: 0 2px 10px rgba(212, 255, 36, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
     }
 
     /* ── Password Input & Strength Meter ──────────────────────────────────── */
@@ -1115,7 +1117,7 @@
       requestPwOtpBtn.textContent = 'Sending...';
       try {
         const recaptcha_token = await getRecaptchaToken('otp_request');
-        await API.post('/api/v1/auth/otp/request', { email: me.email, purpose: 'password_change', recaptcha_token });
+        await API.post('/api/v1/auth/me/password-otp/request', { recaptcha_token });
         Toast.show('OTP request accepted. Please check your registered email.', 'success');
         startPwOtpTimer(60);
       } catch (err) {

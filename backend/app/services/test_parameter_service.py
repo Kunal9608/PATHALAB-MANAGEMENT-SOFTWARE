@@ -103,9 +103,11 @@ def submit_report_entry(db: Session, patient_id: uuid.UUID, payload: ReportEntry
             {
                 "parameter_id": item.parameter_id,
                 "entered_value": item.entered_value,
-                "interpretation_note": item.interpretation_note,
+                "interpretation_note": item.interpretation_note or (
+                    test_group.interpretation_note if idx == 0 else None
+                ),
             }
-            for item in test_group.results
+            for idx, item in enumerate(test_group.results)
         ]
         saved = test_parameter_repo.save_patient_test_results(db, patient_id, test_id, items, user_id)
         saved_total_count += len(saved)

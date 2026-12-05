@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
 
-  <title>Add Patient — Akriti Diagnostics Center</title>
+  <title>Add Patient — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/assets/css/skeleton.css">
   <link rel="stylesheet" href="/assets/css/layout.css">
   <script src="/assets/js/theme.js"></script>
-  <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
+  <script src="https://sdk.cashfree.com/js/v3/cashfree.js" async></script>
   <style>
     .form-card {
       background: var(--color-surface);
@@ -48,14 +48,14 @@
       box-shadow: 0 4px 16px rgba(42, 42, 42, 0.22);
     }
     [data-theme="dark"] .billing-total-bar {
-      background: linear-gradient(135deg, #0B0E17 0%, #1558C9 100%);
-      border: 1px solid rgba(212, 255, 36, 0.28);
-      border-left: 4px solid #D4FF24;
-      box-shadow: 0 6px 20px rgba(21, 88, 201, 0.28);
+      background: linear-gradient(135deg, #08090B 0%, #1558C9 100%);
+      border: 1px solid rgba(160, 0, 168, 0.45);
+      border-left: 4px solid #A000A8;
+      box-shadow: 0 6px 20px rgba(21, 88, 201, 0.34);
     }
     .billing-total-label { font-size: var(--text-sm); font-weight: 600; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.05em; }
     .billing-total-value { font-family: var(--font-mono); font-size: 32px; font-weight: 700; color: #ffffff; font-variant-numeric: tabular-nums; }
-    [data-theme="dark"] .billing-total-value { color: #F5F7FA; }
+    [data-theme="dark"] .billing-total-value { color: #FFFFFF; }
     #qr-code-canvas img, #qr-code-canvas canvas { display: block; margin: 0 auto; }
     
     /* Popular Test Chips */
@@ -89,7 +89,7 @@
     }
     .wizard-step { display: flex; align-items: center; gap: 10px; color: var(--color-ink-muted); font-size: var(--text-sm); font-weight: 500; transition: color 0.2s; }
     .wizard-step.active { color: var(--color-primary); font-weight: 700; }
-    [data-theme="dark"] .wizard-step.active { color: #93C5FD; }
+    [data-theme="dark"] .wizard-step.active { color: #FFFFFF; }
     .wizard-step.completed { color: var(--color-ink); }
     .wizard-step-num {
       width: 26px; height: 26px; border-radius: 50%;
@@ -98,7 +98,7 @@
       font-size: 11px; font-weight: 700; color: var(--color-ink-faint); transition: background 0.2s, border-color 0.2s, color 0.2s;
     }
     .wizard-step.active .wizard-step-num { background: var(--color-primary); border-color: var(--color-primary); color: var(--on-primary, #fff); box-shadow: 0 0 10px rgba(21,88,201,0.28); }
-    [data-theme="dark"] .wizard-step.active .wizard-step-num { background: #D4FF24; border-color: #D4FF24; color: #030407; box-shadow: 0 0 12px rgba(212,255,36,0.35); }
+    [data-theme="dark"] .wizard-step.active .wizard-step-num { background: #A000A8; border-color: #A000A8; color: #FFFFFF; box-shadow: 0 0 12px rgba(160, 0, 168, 0.55); }
     .wizard-step.completed .wizard-step-num { background: var(--color-primary-tint); border-color: var(--color-primary); color: var(--color-primary); }
     .wizard-step-line { flex: 1; height: 2px; background: var(--color-border); margin: 0 16px; transition: background 0.2s; }
     .wizard-step-line.completed { background: var(--color-primary); }
@@ -382,10 +382,20 @@
   const recoverId = urlParams.get('recover_id');
   const recoverRef = urlParams.get('recover_ref');
 
+  let currentOwnerId = null;
+  try {
+    currentOwnerId = JSON.parse(localStorage.getItem('akriti_current_user') || 'null')?.id || null;
+  } catch (_) {}
+
   let recoverDraft = null;
   const draftRaw = localStorage.getItem('akriti_patient_draft');
   if (draftRaw) {
     try { recoverDraft = JSON.parse(draftRaw); } catch (_) {}
+  }
+  if (recoverDraft && recoverDraft.owner_id && currentOwnerId && String(recoverDraft.owner_id) !== String(currentOwnerId)) {
+    recoverDraft = null;
+    localStorage.removeItem('akriti_patient_draft');
+    localStorage.removeItem('akriti_patient_draft_id');
   }
   const hasResumableDraft = Boolean(
     recoverDraft && (
@@ -474,6 +484,7 @@
     }
     if (editId || _draftExplicitlyCleared) return;
     const data = PatientForm.getFormData({
+      owner_id: currentOwnerId || undefined,
       current_step: typeof currentStep === 'number' ? currentStep : 1,
       ...(activeRecoverMeta || {}),
       updated_at: Date.now(),
@@ -563,8 +574,10 @@
       document.getElementById('patient-name').value        = p.name || '';
       document.getElementById('patient-mobile').value      = p.mobile || '';
       document.getElementById('patient-age').value         = p.age || '';
-      document.getElementById('patient-gender').value      = p.gender || '';
-      document.getElementById('patient-doctor').value      = p.doctor_id || '';
+      if (typeof PatientForm.setGender === 'function') PatientForm.setGender(p.gender || '');
+      else document.getElementById('patient-gender').value = p.gender || '';
+      if (typeof PatientForm.setDoctor === 'function') PatientForm.setDoctor(p.doctor_id || '');
+      else document.getElementById('patient-doctor').value = p.doctor_id || '';
       document.getElementById('patient-sample-date').value = p.sample_date ? p.sample_date.substring(0,10) : today;
       document.getElementById('amount-paid').value         = p.amount_paid || 0;
       document.getElementById('payment-mode').value        = p.payment_mode || 'cash';
@@ -839,7 +852,8 @@
         const confirmPromise = window.Modal.confirm('Duplicate Detected', content, {
           confirmText: 'Keep Both (Force Save)',
           cancelText: 'Cancel Save',
-          danger: true
+          danger: true,
+          allowHtml: true
         });
         setTimeout(() => {
           const reasonInput = document.getElementById('duplicate-override-reason');
@@ -862,14 +876,21 @@
           const localAll = await OfflineQueue.getAll(true);
           const item = localAll.find(i => String(i.id) === String(activeRecoverId).replace('local-', ''));
           if (item) {
-            item.payload = { ...item.payload, ...payload };
-            item.status = 'PENDING';
-            item.failureReason = null;
-            await OfflineQueue.resolveConflict(item.id, 'force');
+            const localRes = await OfflineQueue.updateAndResetItem(item.id, payload);
+            if (localRes && localRes.status === 'CONFLICT') {
+              const decision = await promptDuplicateForceSave(payload.mobile, localRes.existingPatient || {});
+              if (!decision.confirmed) {
+                Toast.show('Save cancelled — local offline registration remains paused for review.', 'warning', 4500);
+                return;
+              }
+              await OfflineQueue.resolveConflict(item.id, 'force', decision.reason);
+            } else if (localRes && !localRes.success) {
+              throw new Error(localRes.reason || 'Offline recovery retry failed');
+            }
           }
           _draftExplicitlyCleared = true;
           localStorage.removeItem('akriti_patient_draft');
-          Toast.show('Offline registration corrected. Synchronizing...', 'success');
+          Toast.show('Offline registration corrected and synchronized.', 'success');
           setTimeout(() => window.location.href = '/staff/failed-patients', 1200);
           return;
         } else {
@@ -955,11 +976,12 @@
           await PatientForm.checkPaymentStatusNow?.(true);
           return;
         } else {
-          const isNetworkErr = !navigator.onLine || saveErr.status === 0 ||
-            saveErr.message === 'No internet connection' ||
-            saveErr.message === 'Server is unreachable' ||
-            saveErr.message?.includes('fetch') ||
-            saveErr.message?.includes('Failed to fetch');
+          const isNetworkErr = Boolean(
+            saveErr?.isNetworkError ||
+            ['NETWORK_ERROR', 'OFFLINE', 'SERVER_UNREACHABLE', 'TIMEOUT'].includes(saveErr?.category) ||
+            !navigator.onLine || saveErr?.status === 0 ||
+            saveErr?.message?.includes('fetch')
+          );
           if (isNetworkErr) {
             const tempRef = await OfflineQueue.enqueue(
               editId ? `/api/v1/patients/${editId}` : '/api/v1/offline-patients',

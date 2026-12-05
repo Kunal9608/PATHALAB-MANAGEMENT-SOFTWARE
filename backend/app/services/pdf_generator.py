@@ -1,4 +1,5 @@
 import io
+import re
 from datetime import datetime
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
@@ -70,14 +71,17 @@ def generate_patients_pdf(patients) -> bytes:
 
     try:
         from backend.app.core.lab_settings import get_effective_lab_settings
-        lab_name = get_effective_lab_settings().get("lab_name") or "AKRITI DIAGNOSTICS CENTER"
+        lab_name = get_effective_lab_settings().get("lab_name") or "PATHLAB"
     except Exception:
         from backend.app.config import settings
-        lab_name = getattr(settings, "LAB_NAME", "AKRITI DIAGNOSTICS CENTER")
+        lab_name = getattr(settings, "LAB_NAME", "PATHLAB")
 
     # Header
     import html as _html
-    story.append(Paragraph(_html.escape(lab_name.upper()), title_style))
+    def _xs(v):
+        return _html.escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(v if v is not None else "")))
+
+    story.append(Paragraph(_xs(lab_name.upper()), title_style))
     story.append(Paragraph(
         f"Patient Records Backup (Past 15 Days) — Generated on {datetime.now().strftime('%d-%b-%Y %H:%M:%S')}<br/>"
         f"Total Records: {len(patients)}",
@@ -110,15 +114,14 @@ def generate_patients_pdf(patients) -> bytes:
         if disc > 0:
             billing_text = f"Net: {net:.0f}\n" + billing_text
             
-        import html
         data.append([
             Paragraph(p.created_at.strftime('%d-%b-%Y') if p.created_at else "—", cell_style),
-            Paragraph(html.escape(str(p.patient_code)), cell_bold_style),
-            Paragraph(html.escape(str(p.name)), cell_bold_style),
-            Paragraph(html.escape(f"{p.age} y / {p.gender.value[0].upper() if hasattr(p.gender, 'value') else str(p.gender)[0].upper() if p.gender else '—'}"), cell_style),
-            Paragraph(html.escape(str(p.mobile or "—")), cell_style),
-            Paragraph(html.escape(str(test_names or "—")), cell_style),
-            Paragraph(html.escape(billing_text).replace("\n", "<br/>"), cell_style)
+            Paragraph(_xs(str(p.patient_code)), cell_bold_style),
+            Paragraph(_xs(str(p.name)), cell_bold_style),
+            Paragraph(_xs(f"{p.age} y / {p.gender.value[0].upper() if hasattr(p.gender, 'value') else str(p.gender)[0].upper() if p.gender else '—'}"), cell_style),
+            Paragraph(_xs(str(p.mobile or "—")), cell_style),
+            Paragraph(_xs(str(test_names or "—")), cell_style),
+            Paragraph(_xs(billing_text).replace("\n", "<br/>"), cell_style)
         ])
 
         

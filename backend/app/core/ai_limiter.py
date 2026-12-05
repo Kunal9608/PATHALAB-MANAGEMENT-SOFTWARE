@@ -110,6 +110,7 @@ local has_idem = (ARGV[10] == '1')
 -- 1. Purge all expired slots (score <= now_ms - window_ms)
 local cutoff = now_ms - window_ms
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', cutoff)
+redis.call('ZREMRANGEBYSCORE', KEYS[6], '-inf', cutoff)
 
 -- 2. Idempotency dedupe before consuming any slot or queue spot
 if has_idem and redis.call('EXISTS', KEYS[3]) == 1 then
@@ -118,31 +119,53 @@ if has_idem and redis.call('EXISTS', KEYS[3]) == 1 then
         return {'conflict', '', 0, 0, redis.call('ZCARD', KEYS[1])}
     end
     local existing_req_id = redis.call('HGET', KEYS[3], 'request_id') or req_id
-    local existing_status = redis.call('HGET', KEYS[3], 'status') or 'accepted'
+    local existing_status = redis.call('HGET', KEYS[3], 'status') or ''
     local cached_resp = redis.call('HGET', KEYS[3], 'response') or ''
     local active = redis.call('ZCARD', KEYS[1])
     if cached_resp ~= '' then
         return {'completed_replay', existing_req_id, 0, 0, active, cached_resp}
     end
-    local qrank = redis.call('ZRANK', KEYS[2], existing_req_id)
-    if qrank ~= false then
-        local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
-        local eta = 1000
-        if #oldest >= 2 then
-            eta = math.max(1, (tonumber(oldest[2]) + window_ms) - now_ms)
+    if existing_status == 'failed' or existing_status == 'cancelled' or existing_status == 'timed_out' then
+        redis.call('DEL', KEYS[3])
+    else
+        local qrank = redis.call('ZRANK', KEYS[2], existing_req_id)
+        if qrank ~= false then
+            local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+            local eta = 1000
+            if #oldest >= 2 then
+                eta = math.max(1, (tonumber(oldest[2]) + window_ms) - now_ms)
+            end
+            return {'queued_replay', existing_req_id, qrank + 1, eta, active}
         end
-        return {'queued_replay', existing_req_id, qrank + 1, eta, active}
+        local slot_score = redis.call('ZSCORE', KEYS[1], existing_req_id)
+        if slot_score ~= false then
+            return {'in_progress', existing_req_id, 0, 0, active}
+        end
+        redis.call('DEL', KEYS[3])
     end
-    return {'accepted_replay', existing_req_id, 0, 0, active}
 end
 
 local active = redis.call('ZCARD', KEYS[1])
 local qlen = redis.call('ZCARD', KEYS[2])
+local user_limit = tonumber(ARGV[11] or '0')
+if user_limit and user_limit > 0 then
+    local u_active = redis.call('ZCARD', KEYS[6])
+    if u_active >= user_limit then
+        local u_oldest = redis.call('ZRANGE', KEYS[6], 0, 0, 'WITHSCORES')
+        local u_retry_ms = 5000
+        if #u_oldest >= 2 then
+            u_retry_ms = math.max(1000, (tonumber(u_oldest[2]) + window_ms) - now_ms)
+        end
+        return {'user_rate_limited', req_id, 0, u_retry_ms, active}
+    end
+end
 
 -- 3. Immediate admission ONLY if under global cap AND queue is empty (strict FIFO fairness)
 if active < global_limit and qlen == 0 then
     redis.call('ZADD', KEYS[1], now_ms, req_id)
     redis.call('PEXPIRE', KEYS[1], window_ms + 60000)
+    redis.call('ZADD', KEYS[6], now_ms, req_id)
+    redis.call('PEXPIRE', KEYS[6], window_ms + 60000)
 
     redis.call('HSET', KEYS[4],
         'status', 'accepted',
@@ -181,6 +204,8 @@ local fifo_seq = redis.call('INCR', KEYS[5])
 redis.call('EXPIRE', KEYS[5], 86400)
 redis.call('ZADD', KEYS[2], fifo_seq, req_id)
 redis.call('EXPIRE', KEYS[2], req_ttl + 300)
+redis.call('ZADD', KEYS[6], now_ms, req_id)
+redis.call('PEXPIRE', KEYS[6], window_ms + 60000)
 
 redis.call('HSET', KEYS[4],
     'status', 'queued',
@@ -378,12 +403,19 @@ class GlobalAIAdmissionController:
         max_wait_seconds: Optional[int] = None,
         max_inflight: Optional[int] = None,
         provider_max_inflight: Optional[int] = None,
+        user_limit: Optional[int] = None,
         heartbeat_timeout_seconds: int = 12,
         key_prefix: str = "",
         redis_getter: Optional[Callable[[], Any]] = None,
         now_ms_fn: Optional[Callable[[], int]] = None,
     ):
         self.limit = int(limit if limit is not None else getattr(settings, "AI_GLOBAL_LIMIT_PER_WINDOW", 100))
+        if user_limit is not None:
+            self.user_limit = int(user_limit)
+        elif limit is not None:
+            self.user_limit = self.limit
+        else:
+            self.user_limit = int(getattr(settings, "AI_USER_LIMIT_PER_WINDOW", 40))
         self.window_ms = int(
             (window_seconds if window_seconds is not None else getattr(settings, "AI_GLOBAL_WINDOW_SECONDS", 60))
             * 1000
@@ -432,7 +464,9 @@ class GlobalAIAdmissionController:
         try:
             return r.eval(script, len(keys), *keys, *args)
         except Exception as exc:
-            reset_redis()
+            err_cls = type(exc).__name__
+            if isinstance(exc, (OSError, TimeoutError, ConnectionError)) or "Connection" in err_cls or "Timeout" in err_cls:
+                reset_redis()
             raise AIRateLimiterUnavailableError(
                 "AI admission check failed due to Redis communication error."
             ) from exc
@@ -461,6 +495,7 @@ class GlobalAIAdmissionController:
         idem_clean = str(idempotency_key).strip()[:160] if has_idem else "__none__"
         idem_key = self._k(f"{self.IDEM_PREFIX}{user_id}:{idem_clean}")
         req_key = self._k(f"{self.REQ_PREFIX}{req_id}")
+        user_zset_key = self._k(f"ai:user:{user_id}:zset")
 
         res = self._eval_lua(
             r,
@@ -471,6 +506,7 @@ class GlobalAIAdmissionController:
                 idem_key,
                 req_key,
                 self._k(self.QUEUE_SEQ_KEY),
+                user_zset_key,
             ],
             [
                 self._now_override(),
@@ -483,6 +519,7 @@ class GlobalAIAdmissionController:
                 600,
                 max(180, (self.max_wait_ms // 1000) + 120),
                 "1" if has_idem else "0",
+                self.user_limit,
             ],
         )
 
@@ -495,6 +532,16 @@ class GlobalAIAdmissionController:
         if status == "conflict":
             raise AIIdempotencyConflictError(
                 "Idempotency-Key was already used with a different request payload."
+            )
+        if status == "in_progress":
+            raise AIIdempotencyConflictError(
+                "A request with this Idempotency-Key is currently in progress."
+            )
+        if status == "user_rate_limited":
+            retry_s = max(1, (eta_ms + 999) // 1000)
+            raise AIQueueFullError(
+                f"Per-user AI rate limit reached. Please retry in {retry_s}s.",
+                retry_after_seconds=retry_s,
             )
         if status == "queue_full":
             retry_s = max(1, (eta_ms + 999) // 1000)
@@ -511,15 +558,6 @@ class GlobalAIAdmissionController:
                 limit=self.limit,
                 window_ms=self.window_ms,
                 cached_response=cached,
-                idempotent_replay=True,
-            )
-        if status == "accepted_replay":
-            return AdmissionDecision(
-                state="accepted",
-                request_id=out_req_id,
-                active_slots=active,
-                limit=self.limit,
-                window_ms=self.window_ms,
                 idempotent_replay=True,
             )
         if status == "queued_replay":
@@ -749,10 +787,11 @@ async def wait_for_global_slot_async(
         if is_disconnected is not None:
             disconnected = await is_disconnected() if asyncio.iscoroutinefunction(is_disconnected) else is_disconnected()
             if disconnected:
-                controller.cancel(decision.request_id, user_id=user_id)
+                await asyncio.to_thread(controller.cancel, decision.request_id, user_id=user_id)
                 raise AIRequestCancelledError("Client disconnected while queued for AI response.")
 
-        poll = controller.poll_queued(
+        poll = await asyncio.to_thread(
+            controller.poll_queued,
             request_id=decision.request_id,
             user_id=user_id,
             idempotency_key=idempotency_key,

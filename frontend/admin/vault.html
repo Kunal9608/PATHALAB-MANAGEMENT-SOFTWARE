@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <title>Important Documents Vault — Akriti Diagnostics Center</title>
+  <title>Important Documents Vault — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Crect x='9' y='14' width='14' height='10' rx='2' fill='none' stroke='%23D4FF24' stroke-width='2'/%3E%3Cpath d='M12 14v-3a4 4 0 0 1 8 0v3' fill='none' stroke='%23D4FF24' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
@@ -63,7 +63,7 @@
       height: 74px;
       border-radius: 22px;
       background: linear-gradient(145deg, rgba(21, 88, 201, 0.22), rgba(21, 88, 201, 0.05));
-      border: 1.5px solid rgba(212, 255, 36, 0.45);
+      border: 1.5px solid rgba(160, 0, 168, 0.55);
       color: var(--color-primary);
       display: inline-flex;
       align-items: center;
@@ -124,7 +124,7 @@
     }
     .vault-password-input:focus {
       border-color: var(--primary-action) !important;
-      box-shadow: 0 0 0 3px var(--accent-volt-tint, rgba(21, 88, 201, 0.18)) !important;
+      box-shadow: 0 0 0 3px var(--accent-volt-tint, rgba(160, 0, 168, 0.24)) !important;
     }
     .pw-toggle-btn {
       position: absolute;
@@ -166,13 +166,13 @@
     }
     .btn-unlock {
       background: var(--primary-action) !important;
-      color: var(--on-primary, #030407) !important;
+      color: var(--on-primary, #FFFFFF) !important;
       height: 46px !important;
       font-size: 14.5px !important;
       font-weight: 700 !important;
       border-radius: var(--radius-md, 10px) !important;
-      border: none !important;
-      box-shadow: 0 6px 20px rgba(212, 255, 36, 0.22) !important;
+      border: 1px solid rgba(255, 255, 255, 0.16) !important;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45) !important;
       cursor: pointer !important;
       display: inline-flex !important;
       align-items: center !important;
@@ -464,8 +464,8 @@
       justify-content: center;
       flex-shrink: 0;
     }
-    .vault-icon-doc { background: rgba(21, 88, 201, 0.16); color: #60A5FA; border: 1px solid rgba(96, 165, 250, 0.25); }
-    .vault-icon-note { background: rgba(168, 85, 247, 0.14); color: #C084FC; border: 1px solid rgba(192, 132, 252, 0.25); }
+    .vault-icon-doc { background: rgba(21, 88, 201, 0.18); color: #7FB2FF; border: 1px solid rgba(21, 88, 201, 0.38); }
+    .vault-icon-note { background: rgba(160, 0, 168, 0.18); color: #DF66E6; border: 1px solid rgba(160, 0, 168, 0.38); }
     .vault-icon-fin { background: rgba(16, 185, 129, 0.14); color: #34D399; border: 1px solid rgba(52, 211, 153, 0.25); }
     .vault-icon-legal { background: rgba(245, 158, 11, 0.14); color: #FBBF24; border: 1px solid rgba(251, 191, 36, 0.25); }
     :root:not([data-theme="dark"]) .vault-icon-doc { color: #1558C9; border-color: rgba(21, 88, 201, 0.28); }
@@ -987,6 +987,15 @@
   let currentUser = null;
   let previewNoteItemId = null;
   let activePreviewBlobUrl = null;
+  let vaultUnlockToken = null;
+
+  function getVaultHeaders(extra = {}) {
+    return vaultUnlockToken ? { ...extra, 'X-Vault-Unlock-Token': vaultUnlockToken } : { ...extra };
+  }
+
+  window.addEventListener('pagehide', () => {
+    vaultUnlockToken = null;
+  });
 
   function escapeHtml(str) {
     if (str === null || str === undefined) return '';
@@ -1090,7 +1099,8 @@
     }
 
     try {
-      await API.post('/api/v1/admin/vault/verify-unlock', { password }, { silent: true });
+      const res = await API.post('/api/v1/admin/vault/verify-unlock', { password }, { silent: true });
+      vaultUnlockToken = (res && res.unlock_token) ? String(res.unlock_token) : null;
       if (!currentUser || !currentUser.id) {
         currentUser = await API.get('/api/v1/auth/me', { silent: true, cache: false });
       }
@@ -1316,11 +1326,14 @@
           filename_iv: encryptedFilename.ivHex
         }));
 
+        const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+          ? window.API.fetchWithAuthRetry
+          : fetch;
         const csrfToken = window.API && window.API.getCsrfToken ? window.API.getCsrfToken() : '';
-        const uploadRes = await fetch('/api/v1/admin/vault/documents', {
+        const uploadRes = await fetchFn('/api/v1/admin/vault/documents', {
           method: 'POST',
           credentials: 'include',
-          headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {},
+          headers: getVaultHeaders(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
           body: formData
         });
 
@@ -1375,10 +1388,10 @@
         };
 
         if (editId) {
-          await API.put(`/api/v1/admin/vault/${editId}`, payload);
+          await API.put(`/api/v1/admin/vault/${editId}`, payload, { headers: getVaultHeaders() });
           Toast.show('Note updated successfully', 'success');
         } else {
-          await API.post('/api/v1/admin/vault/notes', payload);
+          await API.post('/api/v1/admin/vault/notes', payload, { headers: getVaultHeaders() });
           Toast.show('Encrypted note saved successfully', 'success');
         }
 
@@ -1473,7 +1486,7 @@
     emptyState.style.display = 'none';
 
     try {
-      vaultItems = await API.get('/api/v1/admin/vault', { cache: false });
+      vaultItems = await API.get('/api/v1/admin/vault', { cache: false, headers: getVaultHeaders() });
       decryptedItems = await Promise.all((vaultItems || []).map(async (item) => {
         let decTitle = '[Encrypted Title]';
         let decContent = '';
@@ -1637,9 +1650,12 @@
   }
 
   async function fetchAndDecryptDocumentBlob(item) {
-    const response = await fetch(`/api/v1/admin/vault/${item.id}/content`, {
+    const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+      ? window.API.fetchWithAuthRetry
+      : fetch;
+    const response = await fetchFn(`/api/v1/admin/vault/${item.id}/content`, {
       credentials: 'include',
-      headers: { 'Accept': 'application/octet-stream' }
+      headers: getVaultHeaders({ 'Accept': 'application/octet-stream' })
     });
     if (!response.ok) throw new Error(`Failed to retrieve ciphertext (HTTP ${response.status})`);
     const ciphertextArrayBuffer = await response.arrayBuffer();
@@ -1679,7 +1695,8 @@
       dlBtn.disabled = false;
       dlBtn.onclick = () => triggerBlobDownload(blob, fname);
 
-      if (mime.startsWith('image/')) {
+      const safeRasterMimes = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+      if (safeRasterMimes.has(String(mime).toLowerCase())) {
         bodyEl.innerHTML = `<img src="${activePreviewBlobUrl}" alt="${escapeHtml(item.decTitle)}" style="max-width:100%;max-height:60vh;border-radius:10px;border:1px solid var(--color-border);object-fit:contain;">`;
       } else if (mime.startsWith('text/')) {
         const text = new TextDecoder().decode(decryptedBuffer);
@@ -1717,13 +1734,13 @@
   async function deleteVaultItem(id, title) {
     const ok = await Modal.confirm(
       'Permanently Delete Item',
-      `Are you sure you want to delete "${escapeHtml(title)}"? This will cryptographically erase the ciphertext from storage and delete the database record. This action cannot be undone.`,
+      `Are you sure you want to delete "${title || ''}"? This will cryptographically erase the ciphertext from storage and delete the database record. This action cannot be undone.`,
       { confirmText: 'Delete Permanently', cancelText: 'Cancel', danger: true }
     );
     if (!ok) return;
 
     try {
-      await API.delete(`/api/v1/admin/vault/${id}`);
+      await API.delete(`/api/v1/admin/vault/${id}`, { headers: getVaultHeaders() });
       Toast.show('Vault item permanently deleted', 'success');
       await loadVaultItems();
     } catch (err) {

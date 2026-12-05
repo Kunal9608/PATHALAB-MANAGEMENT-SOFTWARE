@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
 
-  <title>Revenue — Akriti Diagnostics Center</title>
+  <title>Revenue — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <link rel="stylesheet" href="/assets/css/tokens.css">
@@ -56,7 +56,7 @@
       <div class="chart-card">
         <div class="chart-header">
           <div class="chart-title">Daily Revenue</div>
-          <div style="display:flex;gap:8px;align-items:center">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <input type="date" class="form-input" id="daily-from" style="height:34px;font-size:13px;width:140px">
             <input type="date" class="form-input" id="daily-to" style="height:34px;font-size:13px;width:140px">
             <button class="btn btn-secondary btn-sm" id="daily-refresh">Refresh</button>
@@ -140,7 +140,7 @@
           datasets: [{
             label: 'Revenue',
             data: rev.data.map(d => d.revenue),
-            backgroundColor: isDark ? 'rgba(212, 255, 36, 0.85)' : 'rgba(21, 88, 201, 0.88)',
+            backgroundColor: isDark ? '#A000A8' : 'rgba(21, 88, 201, 0.88)',
             hoverBackgroundColor: isDark ? '#1558C9' : '#2A2A2A',
             borderRadius: 4,
           }],
@@ -150,12 +150,12 @@
           plugins: { legend: { display: false } },
           scales: {
             y: {
-              grid: { color: isDark ? 'rgba(28, 36, 56, 0.8)' : 'rgba(192, 192, 192, 0.45)' },
-              ticks: { color: isDark ? '#A3AEBE' : '#52525B', callback: v => '₹' + v.toLocaleString('en-IN') }
+              grid: { color: isDark ? 'rgba(35, 42, 59, 0.8)' : 'rgba(192, 192, 192, 0.45)' },
+              ticks: { color: isDark ? '#C2C9D6' : '#52525B', callback: v => '₹' + v.toLocaleString('en-IN') }
             },
             x: {
-              grid: { color: isDark ? 'rgba(28, 36, 56, 0.5)' : 'rgba(192, 192, 192, 0.3)' },
-              ticks: { color: isDark ? '#A3AEBE' : '#52525B' }
+              grid: { color: isDark ? 'rgba(35, 42, 59, 0.5)' : 'rgba(192, 192, 192, 0.3)' },
+              ticks: { color: isDark ? '#C2C9D6' : '#52525B' }
             }
           },
         },
@@ -190,7 +190,7 @@
           datasets: [{
             label: 'Revenue',
             data: rev.data.map(d => d.revenue),
-            backgroundColor: isDark ? 'rgba(212, 255, 36, 0.85)' : 'rgba(21, 88, 201, 0.88)',
+            backgroundColor: isDark ? '#A000A8' : 'rgba(21, 88, 201, 0.88)',
             hoverBackgroundColor: isDark ? '#1558C9' : '#2A2A2A',
             borderRadius: 4,
           }],
@@ -200,12 +200,12 @@
           plugins: { legend: { display: false } },
           scales: {
             y: {
-              grid: { color: isDark ? 'rgba(28, 36, 56, 0.8)' : 'rgba(192, 192, 192, 0.45)' },
-              ticks: { color: isDark ? '#A3AEBE' : '#52525B', callback: v => '₹' + v.toLocaleString('en-IN') }
+              grid: { color: isDark ? 'rgba(35, 42, 59, 0.8)' : 'rgba(192, 192, 192, 0.45)' },
+              ticks: { color: isDark ? '#C2C9D6' : '#52525B', callback: v => '₹' + v.toLocaleString('en-IN') }
             },
             x: {
-              grid: { color: isDark ? 'rgba(28, 36, 56, 0.5)' : 'rgba(192, 192, 192, 0.3)' },
-              ticks: { color: isDark ? '#A3AEBE' : '#52525B' }
+              grid: { color: isDark ? 'rgba(35, 42, 59, 0.5)' : 'rgba(192, 192, 192, 0.3)' },
+              ticks: { color: isDark ? '#C2C9D6' : '#52525B' }
             }
           },
         },
@@ -238,7 +238,7 @@
           labels: ['Cash', 'QR/UPI'],
           datasets: [{
             data: [split.cash_amount, split.qr_amount],
-            backgroundColor: isDark ? ['#D4FF24', '#1558C9'] : ['#1558C9', '#2A2A2A'],
+            backgroundColor: isDark ? ['#A000A8', '#1558C9'] : ['#1558C9', '#2A2A2A'],
             borderWidth: 0
           }],
         },
@@ -249,7 +249,7 @@
             legend: {
               position: 'bottom',
               labels: {
-                color: isDark ? '#F4F6FB' : '#2A2A2A',
+                color: isDark ? '#FFFFFF' : '#2A2A2A',
                 font: { family: 'Inter', size: 12 }
               }
             }
@@ -278,8 +278,11 @@
       // Use the new streaming export endpoint to avoid backend OOM on millions of rows
       const exportUrl = `/api/v1/patients/export?date_from=${from}&date_to=${to}`;
 
-      // We fetch the blob directly using HttpOnly session cookies
-      const res = await fetch(exportUrl, {
+      // We fetch the blob directly using HttpOnly session cookies (with automatic 401 refresh)
+      const fetchFn = (window.API && typeof window.API.fetchWithAuthRetry === 'function')
+        ? window.API.fetchWithAuthRetry
+        : fetch;
+      const res = await fetchFn(exportUrl, {
         credentials: 'include'
       });
       

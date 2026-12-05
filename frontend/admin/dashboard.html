@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
 
-  <title>Dashboard — Akriti Diagnostics Center</title>
+  <title>Dashboard — PATHLAB</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231558C9'/%3E%3Cpath d='M12 7h8M14 7v5.5L9.5 21a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L18 12.5V7' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <meta name="description" content="Admin dashboard — KPIs, revenue charts, recent patients">
@@ -328,8 +328,8 @@
     const ctx = canvas.getContext('2d');
     const grad = ctx.createLinearGradient(0, 0, 0, 220);
     if (isDark) {
-      grad.addColorStop(0, 'rgba(212, 255, 36, 0.16)');
-      grad.addColorStop(1, 'rgba(212, 255, 36, 0.00)');
+      grad.addColorStop(0, 'rgba(160, 0, 168, 0.26)');
+      grad.addColorStop(1, 'rgba(160, 0, 168, 0.00)');
     } else {
       grad.addColorStop(0, 'rgba(21, 88, 201, 0.14)');
       grad.addColorStop(1, 'rgba(21, 88, 201, 0.00)');
@@ -345,13 +345,13 @@
         datasets: [{
           label: 'Revenue',
           data: cachedRevData.map(d => d.revenue),
-          borderColor: isDark ? '#D4FF24' : '#1558C9',
+          borderColor: isDark ? '#D946EF' : '#1558C9',
           backgroundColor: grad,
           borderWidth: 2,
           pointRadius: 0,
           pointHoverRadius: 4,
-          pointHoverBackgroundColor: isDark ? '#D4FF24' : '#1558C9',
-          pointHoverBorderColor: isDark ? '#0B0E17' : '#FFFFFF',
+          pointHoverBackgroundColor: isDark ? '#A000A8' : '#1558C9',
+          pointHoverBorderColor: isDark ? '#FFFFFF' : '#FFFFFF',
           pointHoverBorderWidth: 2,
           fill: true,
           tension: 0.32,
@@ -364,8 +364,8 @@
         plugins: {
           legend: { display: false },
           tooltip: {
-            backgroundColor: isDark ? '#111624' : '#1F2937',
-            borderColor: isDark ? '#1C2438' : 'transparent',
+            backgroundColor: isDark ? '#171B24' : '#1F2937',
+            borderColor: isDark ? '#232A3B' : 'transparent',
             borderWidth: 1,
             padding: 10,
             cornerRadius: 8,
@@ -379,13 +379,13 @@
           y: {
             beginAtZero: true,
             border: { display: false },
-            grid: { color: isDark ? 'rgba(28, 36, 56, 0.65)' : 'rgba(192, 192, 192, 0.35)' },
-            ticks: { color: isDark ? '#9BA7C0' : '#525252', font: { size: 11 }, callback: v => '₹' + v.toLocaleString('en-IN') }
+            grid: { color: isDark ? 'rgba(35, 42, 59, 0.75)' : 'rgba(192, 192, 192, 0.35)' },
+            ticks: { color: isDark ? '#C2C9D6' : '#525252', font: { size: 11 }, callback: v => '₹' + v.toLocaleString('en-IN') }
           },
           x: {
             border: { display: false },
             grid: { display: false },
-            ticks: { color: isDark ? '#9BA7C0' : '#525252', font: { size: 11 }, maxTicksLimit: 8 }
+            ticks: { color: isDark ? '#C2C9D6' : '#525252', font: { size: 11 }, maxTicksLimit: 8 }
           },
         },
       },
@@ -424,8 +424,8 @@
         labels: ['Cash', 'QR / UPI'],
         datasets: [{
           data: [cachedSplitData.cash_amount, cachedSplitData.qr_amount],
-          backgroundColor: isDark ? ['#D4FF24', '#1558C9'] : ['#1558C9', '#2A2A2A'],
-          borderColor: isDark ? '#0B0E17' : '#ECEEF2',
+          backgroundColor: isDark ? ['#A000A8', '#1558C9'] : ['#1558C9', '#2A2A2A'],
+          borderColor: isDark ? '#08090B' : '#ECEEF2',
           borderWidth: 2,
           hoverOffset: 3,
         }],
@@ -442,12 +442,12 @@
               usePointStyle: true,
               pointStyle: 'circle',
               boxWidth: 8,
-              color: isDark ? '#F5F7FA' : '#2A2A2A',
+              color: isDark ? '#FFFFFF' : '#2A2A2A',
               font: { family: 'Inter', size: 12, weight: '500' }
             }
           },
           tooltip: {
-            backgroundColor: isDark ? '#111624' : '#1F2937',
+            backgroundColor: isDark ? '#171B24' : '#1F2937',
             padding: 10,
             cornerRadius: 8,
             callbacks: {

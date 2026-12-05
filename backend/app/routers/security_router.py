@@ -1,11 +1,12 @@
 """Security router — sessions, login history, audit logs."""
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 from typing import Optional
 from datetime import date
 import uuid
 
 from backend.app.core.db import get_db
+from backend.app.core.limiter import limiter
 from backend.app.dependencies import get_current_user, require_admin
 from backend.app.repositories import session_repo, audit_repo
 from backend.app.services.audit_service import verify_chain
@@ -51,6 +52,8 @@ def revoke_session(session_id: uuid.UUID, current_user=Depends(get_current_user)
 
     ok = session_repo.revoke_session(db, session_id)
     db.commit()
+    from backend.app.dependencies import invalidate_cached_auth_session
+    invalidate_cached_auth_session(session_id)
     return {"message": "Session revoked"}
 
 
@@ -159,7 +162,8 @@ def list_audit_logs(
 
 
 @audit_router.get("/verify-chain")
-def check_chain_integrity(admin=Depends(require_admin), db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def check_chain_integrity(request: Request, admin=Depends(require_admin), db: Session = Depends(get_db)):
     from backend.app.services.audit_service import flush_audit_outbox_batch
     try:
         flush_audit_outbox_batch(200)

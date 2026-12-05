@@ -1,15 +1,24 @@
 """Finance service — expenses, revenue aggregation, profit/loss."""
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional, List
+from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from backend.app.models.expense import Expense
-from backend.app.models.patient import Patient
+from backend.app.models.patient import Patient, PatientStatusEnum
 from backend.app.repositories import audit_repo
 from backend.app.services import audit_service
 from backend.app.core import scale_cache
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _ist_range_utc(date_from: date, date_to: date) -> tuple[datetime, datetime]:
+    start_dt = datetime.combine(date_from, time.min).replace(tzinfo=IST).astimezone(timezone.utc)
+    end_dt = datetime.combine(date_to, time.max).replace(tzinfo=IST).astimezone(timezone.utc)
+    return start_dt, end_dt
 
 
 def create_expense(db: Session, payload, actor_id: uuid.UUID) -> dict:
@@ -43,10 +52,11 @@ def list_expenses(db: Session, date_from: Optional[date] = None,
         q = q.filter(Expense.expense_date <= date_to)
     if category:
         q = q.filter(Expense.category == category)
-    if search_query:
-        search = f"%{search_query.strip()}%"
+    if search_query and search_query.strip():
+        esc_q = search_query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        search = f"%{esc_q}%"
         q = q.filter(
-            Expense.description.ilike(search) | Expense.paid_to.ilike(search)
+            Expense.description.ilike(search, escape="\\") | Expense.paid_to.ilike(search, escape="\\")
         )
     total = q.count()
     items = q.order_by(Expense.expense_date.desc()).offset((page - 1) * page_size).limit(page_size).all()
@@ -61,8 +71,7 @@ def _run_with_db(db: Optional[Session], db_factory, fn):
 
 
 def _compute_profit_loss_raw(session: Session, date_from: date, date_to: date) -> dict:
-    start_dt = datetime.combine(date_from, datetime.min.time())
-    end_dt = datetime.combine(date_to, datetime.max.time())
+    start_dt, end_dt = _ist_range_utc(date_from, date_to)
 
     pat_row = session.query(
         func.coalesce(func.sum(Patient.amount_paid), 0),
@@ -71,6 +80,7 @@ def _compute_profit_loss_raw(session: Session, date_from: date, date_to: date) -
         Patient.created_at >= start_dt,
         Patient.created_at <= end_dt,
         Patient.deleted_at.is_(None),
+        Patient.status != PatientStatusEnum.cancelled,
     ).one()
     revenue = pat_row[0] or 0
     commissions = pat_row[1] or 0
@@ -108,8 +118,7 @@ def get_profit_loss(db: Optional[Session], date_from: date, date_to: date, *, db
 
 
 def _compute_daily_revenue_raw(session: Session, date_from: date, date_to: date) -> dict:
-    start_dt = datetime.combine(date_from, datetime.min.time())
-    end_dt = datetime.combine(date_to, datetime.max.time())
+    start_dt, end_dt = _ist_range_utc(date_from, date_to)
 
     rows = session.query(
         func.date(func.timezone('Asia/Kolkata', Patient.created_at)).label("day"),
@@ -119,6 +128,7 @@ def _compute_daily_revenue_raw(session: Session, date_from: date, date_to: date)
         Patient.created_at >= start_dt,
         Patient.created_at <= end_dt,
         Patient.deleted_at.is_(None),
+        Patient.status != PatientStatusEnum.cancelled,
     ).group_by(func.date(func.timezone('Asia/Kolkata', Patient.created_at))).order_by("day").all()
 
     data = [{"period": str(r.day), "revenue": float(r.revenue or 0), "patient_count": r.count} for r in rows]
@@ -137,18 +147,18 @@ def get_daily_revenue(db: Optional[Session], date_from: date, date_to: date, *, 
 
 
 def _compute_monthly_revenue_raw(session: Session, year: int) -> dict:
-    start_dt = datetime(year, 1, 1, 0, 0, 0)
-    end_dt = datetime(year, 12, 31, 23, 59, 59)
+    start_dt, end_dt = _ist_range_utc(date(year, 1, 1), date(year, 12, 31))
 
     rows = session.query(
-        func.extract("month", Patient.created_at).label("month"),
+        func.extract("month", func.timezone('Asia/Kolkata', Patient.created_at)).label("month"),
         func.sum(Patient.amount_paid).label("revenue"),
         func.count(Patient.id).label("count"),
     ).filter(
         Patient.created_at >= start_dt,
         Patient.created_at <= end_dt,
         Patient.deleted_at.is_(None),
-    ).group_by(func.extract("month", Patient.created_at)).order_by("month").all()
+        Patient.status != PatientStatusEnum.cancelled,
+    ).group_by(func.extract("month", func.timezone('Asia/Kolkata', Patient.created_at))).order_by("month").all()
 
     months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
     data = [{"period": months[int(r.month)-1], "revenue": float(r.revenue or 0), "patient_count": r.count} for r in rows]
@@ -167,8 +177,7 @@ def get_monthly_revenue(db: Optional[Session], year: int, *, db_factory=None) ->
 
 
 def _compute_payment_split_raw(session: Session, date_from: date, date_to: date) -> dict:
-    start_dt = datetime.combine(date_from, datetime.min.time())
-    end_dt = datetime.combine(date_to, datetime.max.time())
+    start_dt, end_dt = _ist_range_utc(date_from, date_to)
 
     rows = session.query(
         Patient.payment_mode,
@@ -178,6 +187,7 @@ def _compute_payment_split_raw(session: Session, date_from: date, date_to: date)
         Patient.created_at >= start_dt,
         Patient.created_at <= end_dt,
         Patient.deleted_at.is_(None),
+        Patient.status != PatientStatusEnum.cancelled,
         Patient.payment_mode.in_(["cash", "qr"])
     ).group_by(Patient.payment_mode).all()
 
@@ -207,7 +217,7 @@ def _compute_dashboard_stats_raw(session: Session) -> dict:
     from backend.app.repositories.patient_repo import get_today_stats
     from backend.app.repositories.user_repo import count_active_staff
 
-    today = date.today()
+    today = datetime.now(IST).date()
     today_stats = get_today_stats(session)
     month_start = today.replace(day=1)
     pl = get_profit_loss(session, month_start, today)
@@ -228,7 +238,7 @@ def _compute_dashboard_stats_raw(session: Session) -> dict:
 
 def get_dashboard_stats(db: Optional[Session] = None, *, db_factory=None) -> dict:
     """Dashboard summary with two-tier L1+Redis singleflight cache-aside (30s Redis / 2s L1)."""
-    today = date.today()
+    today = datetime.now(IST).date()
     return scale_cache.get_or_compute(
         "finance",
         f"dashboard:{today.isoformat()}",

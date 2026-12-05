@@ -20,7 +20,7 @@ const config = {
   // Service configuration
   enabled: process.env.WHATSAPP_ENABLED !== 'false',
   port: parseInt(process.env.WHATSAPP_SERVICE_PORT || '8005', 10),
-  host: process.env.WHATSAPP_SERVICE_HOST || '0.0.0.0',
+  host: process.env.WHATSAPP_SERVICE_HOST || '127.0.0.1',
   serviceToken: process.env.WHATSAPP_SERVICE_TOKEN || '',
 
   // Session persistence path (defaults to root/WHATSAPP/session)
@@ -42,12 +42,12 @@ const config = {
     .map(o => o.trim()),
 
   // Lab metadata
-  labName: process.env.LAB_NAME || 'Akriti Diagnostics Center',
+  labName: process.env.LAB_NAME || 'PATHLAB',
   labPhone: process.env.LAB_PHONE || '9876543210'
 };
 
 function validateConfig(cfg = config) {
-  const isProd = process.env.NODE_ENV === 'production' || process.env.ENVIRONMENT === 'production';
+  const isProd = process.env.NODE_ENV === 'production' || process.env.ENVIRONMENT === 'production' || Boolean(process.env.RENDER);
   if (isProd && cfg.enabled) {
     const knownInsecure = ['pathlab_wa_sec_token_9f83a21b47c0e6', 'change_me', 'secret', 'password'];
     if (!cfg.serviceToken || knownInsecure.includes(cfg.serviceToken) || cfg.serviceToken.length < 16) {
@@ -57,7 +57,7 @@ function validateConfig(cfg = config) {
 }
 
 // Perform validation on load if production
-if (process.env.NODE_ENV === 'production' || process.env.ENVIRONMENT === 'production') {
+if (process.env.NODE_ENV === 'production' || process.env.ENVIRONMENT === 'production' || Boolean(process.env.RENDER)) {
   validateConfig(config);
 }
 

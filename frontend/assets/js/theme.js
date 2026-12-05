@@ -35,14 +35,44 @@ const Theme = (() => {
     return localStorage.getItem(KEY) || LIGHT;
   }
 
-  function apply(theme) {
-    if (theme === DARK) {
-      document.documentElement.setAttribute('data-theme', 'dark');
-    } else {
-      document.documentElement.removeAttribute('data-theme');
+  const MOTION = {
+    duration: {
+      ripple: 620,
+      fallback: 520,
+      pulse: 560,
+    },
+    easing: {
+      sweep: 'cubic-bezier(0.4, 0, 0.2, 1)',
+      smooth: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    },
+  };
+
+  let _transitionSeq = 0;
+  let _activeVT = null;
+  let _fallbackTimer = null;
+
+  function _shouldAnimate() {
+    if (typeof window === 'undefined') return false;
+    if (document.visibilityState === 'hidden') return false;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return false;
     }
-    localStorage.setItem(KEY, theme);
-    // Sync all toggle button icons
+    return true;
+  }
+
+  function _spawnOriginPulse(x, y) {
+    if (!document.body) return;
+    const ripple = document.createElement('span');
+    ripple.className = 'theme-switch-ripple';
+    ripple.style.left = `${x}px`;
+    ripple.style.top = `${y}px`;
+    document.body.appendChild(ripple);
+    setTimeout(() => {
+      ripple.remove();
+    }, MOTION.duration.pulse + 40);
+  }
+
+  function _syncButtons(theme) {
     document.querySelectorAll('[data-theme-toggle]').forEach(btn => {
       if (btn.classList.contains('toggle')) {
         if (theme === DARK) {
@@ -53,14 +83,177 @@ const Theme = (() => {
       } else {
         btn.innerHTML = theme === DARK ? ICON_SUN : ICON_MOON;
       }
+      btn.setAttribute('aria-pressed', theme === DARK ? 'true' : 'false');
       btn.setAttribute('aria-label', theme === DARK ? 'Switch to light mode' : 'Switch to dark mode');
     });
-    // Dispatch custom event for charts or components that need to live-update
-    window.dispatchEvent(new CustomEvent('akriti-theme-change', { detail: { theme } }));
   }
 
-  function toggle() {
-    apply(current() === DARK ? LIGHT : DARK);
+  function _commitTheme(theme, { deferEvent = false } = {}) {
+    if (theme === DARK) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
+    localStorage.setItem(KEY, theme);
+    _syncButtons(theme);
+    const dispatch = () => {
+      window.dispatchEvent(new CustomEvent('akriti-theme-change', { detail: { theme } }));
+    };
+    if (deferEvent) {
+      return dispatch;
+    }
+    dispatch();
+    return null;
+  }
+
+  function _getOrigin(options) {
+    if (options && typeof options.x === 'number' && typeof options.y === 'number') {
+      return { x: options.x, y: options.y };
+    }
+    const el = options && options.sourceEl;
+    if (el && typeof el.getBoundingClientRect === 'function') {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }
+    }
+    return { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  }
+
+  function apply(theme, options = {}) {
+    const nextTheme = theme === DARK ? DARK : LIGHT;
+    const prevTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? DARK : LIGHT;
+    const shouldAnimate = options.animate === true && _shouldAnimate();
+
+    // If a View Transition is currently mid-flight, reverse it smoothly instead of snapping/colliding
+    if (shouldAnimate && _activeVT) {
+      if (nextTheme === _activeVT.desiredTheme) return;
+      _activeVT.desiredTheme = nextTheme;
+      _syncButtons(nextTheme);
+      localStorage.setItem(KEY, nextTheme);
+      if (_activeVT.anim && _activeVT.anim.playState === 'running') {
+        _activeVT.anim.reverse();
+      }
+      return;
+    }
+
+    if (nextTheme === prevTheme && !options.forceSync) {
+      _syncButtons(nextTheme);
+      return;
+    }
+
+    if (!shouldAnimate || nextTheme === prevTheme) {
+      _commitTheme(nextTheme);
+      return;
+    }
+
+    const { x, y } = _getOrigin(options);
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y)
+    );
+    const isToDark = nextTheme === DARK;
+
+    if (typeof document.startViewTransition === 'function') {
+      const seq = ++_transitionSeq;
+      document.documentElement.setAttribute(
+        'data-theme-transition',
+        isToDark ? 'to-dark' : 'to-light'
+      );
+
+      let deferredDispatch = null;
+      const transition = document.startViewTransition(() => {
+        deferredDispatch = _commitTheme(nextTheme, { deferEvent: true });
+      });
+
+      const vtState = {
+        seq,
+        transition,
+        anim: null,
+        targetTheme: nextTheme,
+        desiredTheme: nextTheme,
+      };
+      _activeVT = vtState;
+
+      transition.ready
+        .then(() => {
+          if (seq !== _transitionSeq) return;
+          const anim = document.documentElement.animate(
+            {
+              clipPath: isToDark
+                ? [
+                    `circle(0px at ${x}px ${y}px)`,
+                    `circle(${endRadius}px at ${x}px ${y}px)`,
+                  ]
+                : [
+                    `circle(${endRadius}px at ${x}px ${y}px)`,
+                    `circle(0px at ${x}px ${y}px)`,
+                  ],
+            },
+            {
+              duration: MOTION.duration.ripple,
+              easing: MOTION.easing.sweep,
+              fill: 'both',
+              pseudoElement: isToDark
+                ? '::view-transition-new(root)'
+                : '::view-transition-old(root)',
+            }
+          );
+          vtState.anim = anim;
+
+          // If user clicked back before transition.ready resolved, reverse immediately from start
+          if (vtState.desiredTheme !== vtState.targetTheme) {
+            anim.reverse();
+          }
+
+          anim.finished
+            .then(() => {
+              if (seq !== _transitionSeq) return;
+              // If reversed back to original theme, sync DOM quietly while overlay hides it
+              if (vtState.desiredTheme !== vtState.targetTheme) {
+                deferredDispatch = _commitTheme(vtState.desiredTheme, { deferEvent: true });
+              }
+            })
+            .catch(() => {});
+        })
+        .catch(() => {});
+
+      transition.finished
+        .finally(() => {
+          if (seq === _transitionSeq) {
+            document.documentElement.removeAttribute('data-theme-transition');
+            _activeVT = null;
+          }
+          if (typeof deferredDispatch === 'function') {
+            requestAnimationFrame(deferredDispatch);
+          }
+        });
+      return;
+    }
+
+    // CSS transition fallback for browsers without View Transitions API
+    _spawnOriginPulse(x, y);
+    if (_fallbackTimer) clearTimeout(_fallbackTimer);
+    document.documentElement.classList.add('theme-animating');
+    requestAnimationFrame(() => {
+      _commitTheme(nextTheme);
+    });
+    _fallbackTimer = setTimeout(() => {
+      document.documentElement.classList.remove('theme-animating');
+      _fallbackTimer = null;
+    }, MOTION.duration.fallback + 60);
+  }
+
+  function toggle(event) {
+    const sourceEl = event && event.currentTarget ? event.currentTarget : null;
+    const hasCoords = event && typeof event.clientX === 'number' && typeof event.clientY === 'number' && (event.clientX !== 0 || event.clientY !== 0);
+    const options = { animate: true, sourceEl };
+    if (hasCoords && !sourceEl) {
+      options.x = event.clientX;
+      options.y = event.clientY;
+    }
+    const activeCurrent = _activeVT ? _activeVT.desiredTheme : current();
+    apply(activeCurrent === DARK ? LIGHT : DARK, options);
   }
 
   /**
@@ -73,8 +266,8 @@ const Theme = (() => {
       btn.parentNode.replaceChild(fresh, btn);
       fresh.addEventListener('click', toggle);
     });
-    // Sync icon to current state immediately after binding
-    apply(current());
+    // Sync icon/state immediately on bind without triggering a transition animation
+    apply(current(), { animate: false });
   }
 
   // Initial bind on DOMContentLoaded (for any static [data-theme-toggle] in HTML)

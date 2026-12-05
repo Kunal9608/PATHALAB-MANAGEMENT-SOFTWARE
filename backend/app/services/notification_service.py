@@ -24,8 +24,8 @@ class NotificationProvider(ABC):
 
 
 class EmailProvider(NotificationProvider):
-    BRAND = "Akriti Diagnostics Center"
-    BRAND_SHORT = "Akriti Diagnostics"
+    BRAND = "PATHLAB"
+    BRAND_SHORT = "PATHLAB"
     # Obsidian / Electric Cobalt / Volt Lime dark theme matching the redesigned app UI.
     COLORS = {
         "page": "#030407",
@@ -76,9 +76,9 @@ class EmailProvider(NotificationProvider):
     def _lab_brand() -> tuple[str, str]:
         try:
             from backend.app.core.lab_settings import get_effective_lab_settings
-            name = get_effective_lab_settings().get("lab_name") or settings.LAB_NAME or "Akriti Diagnostics Center"
+            name = get_effective_lab_settings().get("lab_name") or settings.LAB_NAME or "PATHLAB"
         except Exception:
-            name = getattr(settings, "LAB_NAME", None) or "Akriti Diagnostics Center"
+            name = getattr(settings, "LAB_NAME", None) or "PATHLAB"
         mark = next((ch.upper() for ch in str(name) if ch.isalnum()), "A")
         return str(name), mark
 
@@ -652,25 +652,22 @@ class EmailProvider(NotificationProvider):
             raw_inv = self._value(context, "invoice_number")
             raw_comp = self._value(context, "company_name", "Valued Organization")
             subject = self._subject_value(context.get("subject")) or f"Invoice {raw_inv} – {lab_name} | PathLab"
-            if context.get("html_content"):
-                html_body = str(context["html_content"])
-            else:
-                comp_name = self._escape(raw_comp)
-                camp_name = self._escape(self._value(context, "camp_name", "Diagnostic Camp"))
-                inv_no = self._escape(raw_inv)
-                inv_date = self._escape(self._value(context, "invoice_date"))
-                grand_tot = self._escape(self._value(context, "grand_total"))
-                amt_paid = self._escape(self._value(context, "paid_amount"))
-                due_amt = self._escape(self._value(context, "outstanding_amount"))
-                due_date = self._escape(self._value(context, "due_date"))
-                raw_pay_url = str(context.get("payment_link_url") or "").strip()
-                pay_url_safe = self._escape(raw_pay_url) if raw_pay_url.startswith(("https://", "http://")) else ""
-                pay_amt_safe = self._escape(self._value(context, "payment_link_amount") or self._value(context, "outstanding_amount"))
-                pay_link_id = self._escape(self._value(context, "payment_link_id"))
+            comp_name = self._escape(raw_comp)
+            camp_name = self._escape(self._value(context, "camp_name", "Diagnostic Camp"))
+            inv_no = self._escape(raw_inv)
+            inv_date = self._escape(self._value(context, "invoice_date"))
+            grand_tot = self._escape(self._value(context, "grand_total"))
+            amt_paid = self._escape(self._value(context, "paid_amount"))
+            due_amt = self._escape(self._value(context, "outstanding_amount"))
+            due_date = self._escape(self._value(context, "due_date"))
+            raw_pay_url = str(context.get("payment_link_url") or "").strip()
+            pay_url_safe = self._escape(raw_pay_url) if raw_pay_url.startswith(("https://", "http://")) else ""
+            pay_amt_safe = self._escape(self._value(context, "payment_link_amount") or self._value(context, "outstanding_amount"))
+            pay_link_id = self._escape(self._value(context, "payment_link_id"))
 
-                pay_cta_block = ""
-                if pay_url_safe:
-                    pay_cta_block = f'''<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['blue_light']};border-radius:10px;overflow:hidden;">
+            pay_cta_block = ""
+            if pay_url_safe:
+                pay_cta_block = f'''<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['blue_light']};border-radius:10px;overflow:hidden;">
   <tr><td style="padding:16px 18px;">
     <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:{c['blue_light']};margin-bottom:6px;">ONLINE PAYMENT GATEWAY · CASHFREE</div>
     <div style="font-size:15px;font-weight:700;color:{c['ink']};margin-bottom:8px;">Pay ₹{pay_amt_safe} Online Now</div>
@@ -680,7 +677,7 @@ class EmailProvider(NotificationProvider):
   </td></tr>
 </table>'''
 
-                content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
 <p style="margin:0 0 10px;color:{c['body']};">Greetings from {lab_name_html}.</p>
 <p style="margin:0 0 18px;color:{c['body']};">Please find attached the commercial invoice for the diagnostic services provided during <strong style="color:{c['ink']};">{camp_name}</strong>.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['surface_elevated']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['surface_elevated']};border:1px solid {c['border']};border-radius:10px;overflow:hidden;">
@@ -695,15 +692,15 @@ class EmailProvider(NotificationProvider):
 <p style="margin:0 0 10px;color:{c['body']};">Kindly review the attached invoice PDF and arrange payment as per the agreed terms.</p>
 <p style="margin:0 0 12px;font-size:13px;line-height:21px;color:{c['muted']};">For any clarification or assistance, please contact our accounts department.</p>
 <div style="padding:10px 14px;background-color:{c['surface_input']};border:1px solid {c['border']};border-radius:8px;font-size:12px;line-height:18px;color:{c['muted']};">This is a <strong style="color:{c['ink']};">computer-generated bill</strong>. No physical signature or stamp is required.</div>'''
-                html_body = self._layout(
-                    preheader=f"Invoice {inv_no} from {lab_name}.",
-                    title=f"Tax Invoice {inv_no}",
-                    subtitle="Corporate & Institutional Billing",
-                    badge="INVOICE",
-                    badge_tone="cobalt",
-                    content=content,
-                    footer_note=f"Computer-generated official invoice from {lab_name}. No physical signature required.",
-                )
+            html_body = self._layout(
+                preheader=f"Invoice {inv_no} from {lab_name}.",
+                title=f"Tax Invoice {inv_no}",
+                subtitle="Corporate & Institutional Billing",
+                badge="INVOICE",
+                badge_tone="cobalt",
+                content=content,
+                footer_note=f"Computer-generated official invoice from {lab_name}. No physical signature required.",
+            )
 
             text_body = context.get("text_content") or f"Dear {raw_comp},\n\nPlease find attached the invoice for diagnostic services.\nInvoice Number: {raw_inv}\nTotal: ₹{self._value(context, 'grand_total')}\nAmount Paid: ₹{self._value(context, 'paid_amount')}\nOutstanding Amount: ₹{self._value(context, 'outstanding_amount')}\nDue Date: {self._value(context, 'due_date')}\n\nKindly review and arrange payment.\n\nNote: This is a computer-generated bill. No physical signature or stamp is required.\n\nAccounts Department — {lab_name}"
 
@@ -719,35 +716,32 @@ class EmailProvider(NotificationProvider):
             )
             subject = self._subject_value(context.get("subject")) or default_subj
 
-            if context.get("html_content"):
-                html_body = str(context["html_content"])
-            else:
-                comp_name = self._escape(raw_comp)
-                camp_name = self._escape(self._value(context, "camp_name", "Corporate Diagnostic Services"))
-                inv_no = self._escape(raw_inv)
-                amt_now = self._escape(raw_amt_now)
-                pay_mode = self._escape(self._value(context, "payment_mode_label", "Online Payment"))
-                pay_date = self._escape(self._value(context, "payment_date_display"))
-                utr_ref = self._escape(self._value(context, "bank_reference"))
-                grand_tot = self._escape(self._value(context, "grand_total"))
-                total_paid = self._escape(self._value(context, "paid_amount"))
-                due_amt = self._escape(self._value(context, "outstanding_amount"))
-                att_name = self._escape(self._value(context, "attachment_name"))
+            comp_name = self._escape(raw_comp)
+            camp_name = self._escape(self._value(context, "camp_name", "Corporate Diagnostic Services"))
+            inv_no = self._escape(raw_inv)
+            amt_now = self._escape(raw_amt_now)
+            pay_mode = self._escape(self._value(context, "payment_mode_label", "Online Payment"))
+            pay_date = self._escape(self._value(context, "payment_date_display"))
+            utr_ref = self._escape(self._value(context, "bank_reference"))
+            grand_tot = self._escape(self._value(context, "grand_total"))
+            total_paid = self._escape(self._value(context, "paid_amount"))
+            due_amt = self._escape(self._value(context, "outstanding_amount"))
+            att_name = self._escape(self._value(context, "attachment_name"))
 
-                utr_row = (
-                    f'<tr><td style="padding:11px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Bank / UTR Reference</td>'
-                    f'<td align="right" style="padding:11px 16px;border-bottom:1px solid {c["border"]};font-family:\'Courier New\',Courier,monospace;font-size:13px;font-weight:700;color:{c["ink"]};">{utr_ref}</td></tr>'
-                    if utr_ref else ""
-                )
-                balance_color = c["success"] if is_fully_paid else c["warning"]
-                balance_text = f"₹{due_amt} (Settled in Full)" if is_fully_paid else f"₹{due_amt}"
-                intro_copy = (
-                    f"We confirm with thanks that your payment of <strong style=\"color:{c['ink']};\">₹{amt_now}</strong> has been received and Invoice <strong style=\"color:{c['ink']};\">{inv_no}</strong> is now <strong style=\"color:{c['success']};\">FULLY PAID</strong>."
-                    if is_fully_paid
-                    else f"We confirm with thanks that your payment of <strong style=\"color:{c['ink']};\">₹{amt_now}</strong> against Invoice <strong style=\"color:{c['ink']};\">{inv_no}</strong> has been received and credited."
-                )
+            utr_row = (
+                f'<tr><td style="padding:11px 16px;border-bottom:1px solid {c["border"]};font-size:13px;color:{c["muted"]};">Bank / UTR Reference</td>'
+                f'<td align="right" style="padding:11px 16px;border-bottom:1px solid {c["border"]};font-family:\'Courier New\',Courier,monospace;font-size:13px;font-weight:700;color:{c["ink"]};">{utr_ref}</td></tr>'
+                if utr_ref else ""
+            )
+            balance_color = c["success"] if is_fully_paid else c["warning"]
+            balance_text = f"₹{due_amt} (Settled in Full)" if is_fully_paid else f"₹{due_amt}"
+            intro_copy = (
+                f"We confirm with thanks that your payment of <strong style=\"color:{c['ink']};\">₹{amt_now}</strong> has been received and Invoice <strong style=\"color:{c['ink']};\">{inv_no}</strong> is now <strong style=\"color:{c['success']};\">FULLY PAID</strong>."
+                if is_fully_paid
+                else f"We confirm with thanks that your payment of <strong style=\"color:{c['ink']};\">₹{amt_now}</strong> against Invoice <strong style=\"color:{c['ink']};\">{inv_no}</strong> has been received and credited."
+            )
 
-                content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
+            content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
 <p style="margin:0 0 18px;color:{c['body']};">{intro_copy}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{c['success_bg']}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{c['success_bg']};border:1px solid {c['success_border']};border-radius:10px;overflow:hidden;">
   <tr><td style="padding:16px 20px;">
@@ -769,15 +763,15 @@ class EmailProvider(NotificationProvider):
 <p style="margin:0 0 12px;color:{c['body']};">{'Your updated Paid Tax Invoice & Payment Receipt PDF' + (f' ({att_name})' if att_name else '') + ' is attached to this email for your financial records.' if att_name else 'Your updated invoice ledger has been synchronized.'}</p>
 <div style="padding:10px 14px;background-color:{c['surface_input']};border:1px solid {c['border']};border-radius:8px;font-size:12px;line-height:18px;color:{c['muted']};">This is a <strong style="color:{c['ink']};">computer-generated payment receipt</strong>. No physical signature or stamp is required.</div>'''
 
-                html_body = self._layout(
-                    preheader=f"Payment of ₹{raw_amt_now} confirmed for Invoice {raw_inv}.",
-                    title="Payment Received & Confirmed" if is_fully_paid else "Partial Payment Received",
-                    subtitle=f"Corporate Billing · {raw_inv}",
-                    badge="PAID IN FULL" if is_fully_paid else "PAYMENT RECEIVED",
-                    badge_tone="success",
-                    content=content,
-                    footer_note=f"Official automated payment confirmation from {lab_name}.",
-                )
+            html_body = self._layout(
+                preheader=f"Payment of ₹{raw_amt_now} confirmed for Invoice {raw_inv}.",
+                title="Payment Received & Confirmed" if is_fully_paid else "Partial Payment Received",
+                subtitle=f"Corporate Billing · {raw_inv}",
+                badge="PAID IN FULL" if is_fully_paid else "PAYMENT RECEIVED",
+                badge_tone="success",
+                content=content,
+                footer_note=f"Official automated payment confirmation from {lab_name}.",
+            )
 
             text_body = context.get("text_content") or (
                 f"Dear {raw_comp},\n\n"
@@ -911,10 +905,7 @@ class EmailProvider(NotificationProvider):
                     preheader = f"Update on corporate refund for Invoice {raw_inv}: {raw_ref_status or 'FAILED'}."
 
                 subject = self._subject_value(context.get("subject")) or default_subj
-                if context.get("html_content"):
-                    html_body = str(context["html_content"])
-                else:
-                    content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
+                content = f'''<p style="margin:0 0 8px;font-size:16px;font-weight:700;color:{c['ink']};">Dear {comp_name},</p>
 <p style="margin:0 0 18px;color:{c['body']};">{intro}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{banner_bg}" style="width:100%;border-collapse:separate;border-spacing:0;margin:0 0 18px;background-color:{banner_bg};border:1px solid {banner_bd};border-radius:10px;overflow:hidden;">
   <tr><td style="padding:16px 20px;">
@@ -927,15 +918,15 @@ class EmailProvider(NotificationProvider):
   {rows_html}
 </table>
 {callout_html}'''
-                    html_body = self._layout(
-                        preheader=preheader,
-                        title=hero_title,
-                        subtitle=f"Corporate Billing · {raw_inv}",
-                        badge=badge_txt,
-                        badge_tone=badge_tone,
-                        content=content,
-                        footer_note=f"Official automated refund notification from {lab_name}.",
-                    )
+                html_body = self._layout(
+                    preheader=preheader,
+                    title=hero_title,
+                    subtitle=f"Corporate Billing · {raw_inv}",
+                    badge=badge_txt,
+                    badge_tone=badge_tone,
+                    content=content,
+                    footer_note=f"Official automated refund notification from {lab_name}.",
+                )
                 text_body = context.get("text_content") or (
                     f"Dear {raw_comp},\n\n{hero_title} for Invoice {raw_inv} — ₹{raw_ref_amt}.\n"
                     f"Refund Reference: {raw_refund_id}\nStatus: {raw_ref_status or hero_title}\n"
@@ -962,7 +953,11 @@ class EmailProvider(NotificationProvider):
     def send(self, event_type: str, recipient_email: str, context: Dict[str, Any]) -> bool:
         try:
             target_email = str((context or {}).get("email") or recipient_email or "").strip()
-            if not target_email or "@" not in target_email:
+            if (
+                not target_email
+                or "@" not in target_email
+                or any(ch in target_email for ch in ("\r", "\n", "\x00"))
+            ):
                 return False
 
             # --- BREVO CONFIG CHECK ---
@@ -1012,7 +1007,7 @@ class EmailProvider(NotificationProvider):
             #     html_body = body_map.get(event_type, f"<p>{context}</p>")
             #     msg.attach(MIMEText(html_body, "html"))
             #
-            # msg["Subject"] = subject_map.get(event_type, "Notification from Akriti Diagnostics")
+            # msg["Subject"] = subject_map.get(event_type, "Notification from PATHLAB")
             # msg["From"] = f"{settings.MAIL_FROM_NAME} <{settings.MAIL_FROM}>"
             # msg["To"] = recipient_email
             #
@@ -1127,7 +1122,7 @@ class WhatsAppProvider(NotificationProvider):
 
     def _build_whatsapp_message(self, event_type: str, context: Dict[str, Any]) -> str:
         from backend.app.core.lab_settings import get_effective_lab_settings
-        lab_name = get_effective_lab_settings().get("lab_name") or settings.LAB_NAME or "Akriti Diagnostics Center"
+        lab_name = get_effective_lab_settings().get("lab_name") or settings.LAB_NAME or "PATHLAB"
         patient_name = context.get("patient_name", "Patient")
         patient_code = context.get("patient_code", "")
         clean_mobile = "".join(filter(str.isdigit, str(context.get("mobile", ""))))
@@ -1416,7 +1411,8 @@ class WhatsAppProvider(NotificationProvider):
                     patient_name=patient_name,
                     patient_code=patient_code,
                     pdf_bytes=attachment_bytes,
-                    file_name=attachment_name
+                    file_name=attachment_name,
+                    idempotency_key=context.get("idempotency_key"),
                 )
 
             # 2. Patient Registration Event — SEND NAME, NUMBER, AGE, PATIENT ID, BILL & UPI TXN DETAILS
@@ -1510,18 +1506,25 @@ PROVIDER_REGISTRY: Dict[str, list] = {
 
 
 def notify(event_type: str, recipient_email: str, context: Dict[str, Any]):
-    print(f"  [MAIL START] notify() called: {event_type} -> {recipient_email}")
+    logger.debug("notify() called: %s -> %s", event_type, recipient_email)
     """
     Single call point for all notifications throughout the system.
-    Never call provider.send() directly — always go through this function.
+    Email toggle disables EmailProvider only; WhatsAppProvider runs independently when enabled.
     """
-    if not EMAIL_NOTIFICATIONS_ENABLED:
-        print(f"  [MAIL SKIP] Notification skipped (emails disabled globally): {event_type} -> {recipient_email}")
-        logger.info(f"Notification skipped (emails disabled globally): {event_type} -> {recipient_email}")
-        return
+    email_enabled = bool(EMAIL_NOTIFICATIONS_ENABLED)
+    try:
+        from backend.app.core.lab_settings import get_effective_lab_settings
+        eff_val = get_effective_lab_settings().get("email_notifications_enabled")
+        if eff_val is not None:
+            email_enabled = bool(eff_val) and bool(EMAIL_NOTIFICATIONS_ENABLED)
+    except Exception:
+        pass
 
     providers = PROVIDER_REGISTRY.get(event_type, [])
     for provider in providers:
+        if isinstance(provider, EmailProvider) and not email_enabled:
+            logger.info("Email notification skipped (emails disabled globally): %s -> %s", event_type, recipient_email)
+            continue
         try:
             provider.send(event_type, recipient_email, context)
         except NotImplementedError:
